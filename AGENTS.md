@@ -21,13 +21,13 @@ de combat local sert à décider des fights, et Prometheus/Grafana exposent les 
 ```bash
 export JAVA_HOME=$(/usr/libexec/java_home -v 25)   # JDK 25 OBLIGATOIRE (jvmTarget=25)
 
-mvn -B -DskipTests compile   # compilation seule
+mvn -B -DskipTests compile   # compilation seule (ou ./mvnw, wrapper versionné 3.3.4)
 mvn -B test                  # suite complète : 483 tests ; Docker requis (Testcontainers)
 mvn spring-boot:run          # lancement local (port 8888)
 ```
 
-- **`./mvnw` est cassé.** `.mvn/wrapper/` n'existe pas et ses deux fichiers sont dans `.gitignore`.
-  Utilise `mvn` (Maven 3.9+), ou corrige `.gitignore` puis commite le wrapper.
+- Le wrapper est versionné (`.mvn/wrapper/maven-wrapper.properties`, `only-script`, Maven 3.9.9) :
+  `./mvnw` fonctionne sur un clone propre. Ne ré-ignore pas `.mvn/wrapper` dans `.gitignore`.
 - **JDK 25 requis pour exécuter.** Le bytecode produit est en version 69 (Java 25). Avec un JDK 23,
   `compile` passe (aucune source Java) mais `mvn test` échoue en `UnsupportedClassVersionError`
   (« only recognizes class file versions up to 67.0 »). Vérifie que Maven utilise bien le 25 avec `mvn -v`.

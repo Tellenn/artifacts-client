@@ -13,7 +13,8 @@ no character thread calls these services while playing, except the bank sync re-
   document is missing or when `storedVersion != serverStatus.version` (string equality,
   `ServerVersionService.kt:27-50`). No partial/diff sync: a version bump re-downloads everything.
 - Paginated services wrap `PaginatedSyncUtils` (in `utils/`): `Item`, `Monster`, `Effect`, `Resource`,
-  `Raid` syncs follow `clearFn` → `fetchPage` → `persistFn`, page size 50, 500 ms between pages.
+  `Raid` syncs call `collectAll` (every page in memory) then `clearFn` then `persistFn`, page size 50,
+  500 ms between pages.
 - `MapSyncService` is not a plain wrapper: it deletes, collects all pages in memory
   (`collectAll`), then rewrites `region` with a BFS over 4-neighbours on the same layer
   (`MapSyncService.kt:45-95`). Spawn `(0, 0, "overworld")` is always region `1`; a neighbour joins a
@@ -22,17 +23,17 @@ no character thread calls these services while playing, except the bank sync re-
 - `TransitionMapperSyncService` rebuilds `transition_mappers` from the maps already stored
   (`findAll()` then one `findByMapId` per transition), embedding full source/destination map documents.
   `manualMappers()` (hard-coded keyed portals, `!!` on missing maps) and `getAllMappers()` are dead code.
-- `BankItemSyncService` paginates itself (`while (response.pages > response.page)`) and joins each
-  bank line via `items.filter { it.code == item.code }[0]` — an unknown code throws
-  `IndexOutOfBoundsException`, swallowed by `catch (e: Exception)` (partial count, no rethrow).
+- `BankItemSyncService` paginates itself (`while (response.pages > response.page)`), collects every page
+  into a local list, resolves codes through a one-shot `associateBy { it.code }` map, skips unknown codes
+  with a `warn`, then `deleteAll` + `saveAll`. It rethrows on failure: a bank sync never leaves a
+  truncated cache behind.
 - `CharacterSyncService` touches no collection: it maps `CharacterConfig.getPredefinedCharacters()`
   to `ArtifactsCharacter`, creating missing ones via `AccountClient`, returning an in-memory map
   `Map<CharacterConfig, ArtifactsCharacter>` rebuilt on every call.
 - Target collections: `itemDetails`, `mapData`, `monsterData` (default Mongo naming, those models carry
   no `@Document`), `effects`, `resources`, `raids`, `transition_mappers`, `bankItems`, `server_versions`.
-  They have no Jackson annotations either, so a renamed API field silently lands as `null`/`0`. Sync
-  methods are `@Transactional`, but Mongo transactions need a replica set — standalone `mongod` leaves
-  "delete then insert" non-atomic.
+  They carry `@param:JsonProperty` on every field (strict JSON names). Sync methods are `@Transactional`,
+  but Mongo transactions need a replica set — standalone `mongod` leaves "delete then insert" non-atomic.
 
 ## Flow
 
@@ -52,12 +53,12 @@ Boot sequence, driven by `MainRuntime.run` (`MainRuntime.kt:59-143`):
    Character creation (`characterSyncService.syncPredefinedCharacters()`) is the very last step,
    inlined into `startCharacterThreads` (`:141`).
 
-Pagination loop (`PaginatedSyncUtils.syncAll`, `PaginatedSyncUtils.kt:12-41`): `clearFn()` runs once
-*before* the loop, then pages 1..`response.pages` are fetched, persisted page by page, and the loop
-breaks on the first exception. The clear is the destructive point: an interruption (`sleep`, API
-error) between `clearFn` and the end leaves a truncated collection that still looks "synced" once the
-version is bumped. `collectAll` (`:43-66`) has the same shape minus persistence, so `MapSyncService`
-clears before its first insert.
+Pagination (`PaginatedSyncUtils.syncAll`, `PaginatedSyncUtils.kt:12-40`): `collectAll` fetches pages
+1..`response.pages` into memory first, then `clearFn()` runs once, then `persistFn(all)`. Nothing is
+cleared while pages are still being fetched: an interruption or API error propagates (the interrupt
+flag is restored) instead of breaking into a truncated collection that would look "synced" once the
+version is bumped. `MapSyncService` follows the same order (collect + BFS enrich, then delete, then
+save).
 
 ## Integration
 

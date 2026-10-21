@@ -25,8 +25,8 @@ subclasses for bot-internal failures (lost battle, corrupt bank, unknown job, un
   and outside the API's range; `CharacterMax…Utilites…Equiped` / `…ITEM_ALREADY_EQUIPED` keep the
   API's original `equiped` typo; several KDoc comments are copy-pasted and wrong (both
   `CharacterInCooldownException` and `UnknownMapException` carry a foreign description);
-  `CharacterInCooldownException` is **unreachable** in practice (499 is intercepted and slept on
-  before mapping); `CharacterLockedException` (486) and `CharacterNotFoundException` (498) are
+  `CharacterInCooldownException` is reachable again since the 499 retry budget is bounded to 3;
+  `CharacterLockedException` (486) and `CharacterNotFoundException` (498) are
   never caught outside the mapping — a 486 kills the character thread and falls into the restart
   backoff of `ThreadService`, which is exactly the double-thread risk the lock signals.
 
@@ -34,8 +34,9 @@ subclasses for bot-internal failures (lost battle, corrupt bank, unknown job, un
 
 `BaseArtifactsClient.sendGetRequest` / `sendPostRequest`:
 
-1. Non-2xx response → `499` is slept on (`handle499Cooldown`, "N seconds remaining") and retried;
-   `502` retried once; `429` retried with bounded backoff; rate-limit headers
+1. Non-2xx response → `499` is slept on (`handle499Cooldown`, "N seconds remaining", floor 1 s) and
+   retried at most 3 times before `CharacterInCooldownException`;
+   `502` retried once (GET only, never POST); `429` retried with bounded backoff; rate-limit headers
    (`x-ratelimit-remaining-{hour,minute,second}`) trigger a sleep + replay **before** the code is
    inspected.
 2. Any other failure → `mapResponseCodeToException(code, "Request failed with status code $code")`,

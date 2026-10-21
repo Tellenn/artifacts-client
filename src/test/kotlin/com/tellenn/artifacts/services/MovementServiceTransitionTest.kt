@@ -73,6 +73,47 @@ class MovementServiceTransitionTest {
         `when`(movementClient.transition(name)).thenReturn(resp)
     }
 
+    private fun stubMove(name: String, mapId: Int, moved: ArtifactsCharacter) {
+        val moveResp = mock(com.tellenn.artifacts.clients.responses.MovementResponseBody::class.java)
+        `when`(moveResp.character).thenReturn(moved)
+        @Suppress("UNCHECKED_CAST")
+        val resp = mock(com.tellenn.artifacts.clients.responses.ArtifactsResponseBody::class.java)
+            as com.tellenn.artifacts.clients.responses.ArtifactsResponseBody<com.tellenn.artifacts.clients.responses.MovementResponseBody>
+        `when`(resp.data).thenReturn(moveResp)
+        `when`(movementClient.move(name, mapId)).thenReturn(resp)
+    }
+
+    @Test
+    fun `transition legs start from the character returned by the ferry funding`() {
+        // given : le ferry coûte 1000 or. Le financer impose un aller-retour à la banque :
+        // moveToBank dépose Kepo sur la banque (334) et withdrawMoney renvoie ce personnage-là.
+        val character = buildCharacter(mapId = 500)
+        val atBank = buildCharacter(mapId = 334)
+        val backOnTransition = buildCharacter(mapId = 500)
+        val destinationMap = mapAt(1229, region = 20)
+        val originMap = mapAt(500, region = 1)
+
+        `when`(mapService.findTransitionPath(1, 20)).thenReturn(listOf(goldCostTransition(sourceMapId = 500)))
+        `when`(bankService.getBankDetails()).thenReturn(BankDetails(gold = 5000, nextExpansionCost = 0, expansions = 0, slots = 0))
+        `when`(mapService.findClosestMap(character, contentCode = "bank", checkAchievement = true))
+            .thenReturn(mapAt(334, region = 1))
+        `when`(mapService.findByMapId(500)).thenReturn(originMap)
+        `when`(mapService.findByMapId(334)).thenReturn(mapAt(334, region = 1))
+        stubMove("Kepo", 334, atBank)
+        stubMove("Kepo", 500, backOnTransition)
+        `when`(bankService.withdrawMoney(atBank, 1000)).thenReturn(atBank)
+        stubTransition("Kepo", buildCharacter(mapId = 1229))
+
+        // when
+        val result = service.transitionsFromRegions(character, originMap, destinationMap)
+
+        // then : la jambe de transition part du personnage post-retrait (à la banque), il faut
+        // donc revenir sur la case du transit. Avec l'ancien snapshot périmé (déjà en 500), le
+        // déplacement était sauté et la transition échouait (598) après avoir payé le ferry.
+        verify(movementClient).move("Kepo", 500)
+        assertEquals(1229, result.mapId)
+    }
+
     @Test
     fun `transition with a gold cost passes when the bank holds enough gold`() {
         // given : Kepo est déjà sur la case du transit (mapId 500) pour court-circuiter les déplacements,

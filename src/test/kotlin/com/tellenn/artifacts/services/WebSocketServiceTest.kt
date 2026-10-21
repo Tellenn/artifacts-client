@@ -8,10 +8,15 @@ import com.tellenn.artifacts.config.CharacterConfig.Companion.getPredefinedChara
 import com.tellenn.artifacts.models.ArtifactsCharacter
 import com.tellenn.artifacts.services.battlesim.BattleSimulatorService
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.*
+import okhttp3.WebSocket
+import java.io.IOException
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 
 class WebSocketServiceTest {
 
@@ -168,6 +173,57 @@ class WebSocketServiceTest {
     @Test
     fun `an unrelated resource event dispatches nobody`() {
         assertNull(webSocketService.apparitionGathererFor("iron_rocks"))
+    }
+
+    // ── reconnection ───────────────────────────────────────────────────────
+
+    @Test
+    fun `a failed handshake frees the connecting flag so a reconnection is actually scheduled`() {
+        // given : un handshake est en vol, `connect()` a donc laissé isConnecting à true.
+        val scheduler = mock(ScheduledExecutorService::class.java)
+        webSocketService.reconnectScheduler = scheduler
+        webSocketService.isConnecting.set(true)
+
+        // when
+        webSocketService.createWebSocketListener()
+            .onFailure(mock(WebSocket::class.java), IOException("handshake failed"), null)
+
+        // then : sans libération du flag, le CAS de scheduleReconnect échouait
+        // (« Reconnection already in progress ») et le socket restait mort jusqu'au redémarrage.
+        verify(scheduler).schedule(any(Runnable::class.java), eq(1000L), eq(TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun `an abnormal closure frees the connecting flag and schedules a reconnection`() {
+        // given
+        val scheduler = mock(ScheduledExecutorService::class.java)
+        webSocketService.reconnectScheduler = scheduler
+        webSocketService.isConnecting.set(true)
+
+        // when
+        webSocketService.createWebSocketListener()
+            .onClosed(mock(WebSocket::class.java), 1006, "abnormal closure")
+
+        // then
+        verify(scheduler).schedule(any(Runnable::class.java), eq(1000L), eq(TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun `the connecting flag is released once the reconnection attempts are exhausted`() {
+        // given
+        val scheduler = mock(ScheduledExecutorService::class.java)
+        webSocketService.reconnectScheduler = scheduler
+
+        // when : six échecs d'affilée, soit une tentative de plus que le plafond.
+        repeat(6) {
+            webSocketService.isConnecting.set(true)
+            webSocketService.handleConnectionLost()
+        }
+
+        // then : cinq tentatives planifiées, la sixième abandonne mais libère le flag pour
+        // qu'un `connect()` manuel ne reste pas bloqué sur « already in progress ».
+        verify(scheduler, times(5)).schedule(any(Runnable::class.java), anyLong(), eq(TimeUnit.MILLISECONDS))
+        assertFalse(webSocketService.isConnecting.get())
     }
 
     private fun stubGatherer(name: String, miningLevel: Int = 0, woodcuttingLevel: Int = 0) {

@@ -16,12 +16,17 @@ Five files, four of them Spring-configured:
   string is the dispatch key for `ThreadService.runDefaultBehavior`; an unknown value produces
   `UnknownJobException` at runtime, not at compile time. `skin` is only forwarded to sync
   (`CharacterSyncService`). `getPredefinedCharactersMap()` is defined but **never called**.
-- `SecurityConfig` — `SecurityFilterChain` with `anyRequest().permitAll()`, CSRF disabled, and a
-  `CorsConfigurationSource` registered on `/**` (origins: localhost:4200/8080/8081 and
-  `https://ui-artifacts.tellenn.com`; all methods incl. `CONNECT`; headers `*`;
-  `allowCredentials = true`; maxAge 3600).
+- `SecurityConfig` — `SecurityFilterChain` driven by `ApiSecurityProperties`
+  (`artifacts.api.security`). Token empty: historical behaviour (all routes open) plus a startup
+  `WARN` listing mutating endpoints. Token set: POST/PUT/PATCH/DELETE on `MUTATING_ROUTES`
+  (`/grand-exchange`, `/merchant`, `/simulate`, `/characters`, `/bank`) and `/actuator/**` require the
+  `X-Api-Token` header (constant-time compare); GET routes in `READ_ROUTES` stay open; `anyRequest()`
+  falls through to `denyAll`, so a new endpoint must be added to one of the two lists. CSRF disabled,
+  stateless, 401 without body.
+- `ApiSecurityProperties` — `@ConfigurationProperties("artifacts.api.security")`: `token` (empty
+  default), `allowedOrigins` (4 fixed origins, shared by CORS and STOMP).
 - `WebSocketConfig` — `@EnableWebSocketMessageBroker`, simple broker on `/topic`, app prefix
-  `/app`, STOMP endpoint `/ws` with SockJS and `setAllowedOriginPatterns("*")`.
+  `/app`, STOMP endpoint `/ws` with SockJS restricted to `ApiSecurityProperties.allowedOrigins`.
 - `CraftingProperties` — `@ConfigurationProperties("artifacts.crafting")`, bound by
   `@ConfigurationPropertiesScan` on the application. Defaults: 9 rare materials
   (gems, crystals, `enchanted_fabric`, `magical_cure`), `defaultRareReserve = 10`, per-code

@@ -4,6 +4,7 @@ import com.tellenn.artifacts.clients.BankClient
 import com.tellenn.artifacts.db.documents.BankItemDocument
 import com.tellenn.artifacts.db.repositories.BankItemRepository
 import com.tellenn.artifacts.db.repositories.ItemRepository
+import com.tellenn.artifacts.models.SimpleItem
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
@@ -17,8 +18,13 @@ class BankItemSyncService(
     private val logger = LoggerFactory.getLogger(BankItemSyncService::class.java)
 
     /**
-     * Empties the items collection in MongoDB and fills it with all items from the API.
-     * Handles pagination to fetch all items.
+     * Replaces the bankItems collection with the bank content returned by the API.
+     * Handles pagination to fetch all pages.
+     *
+     * Every page is fetched before the collection is touched, so a failed or interrupted
+     * fetch can never leave a truncated bank cache behind. Bank items missing from the
+     * items collection (typically an item added by a server update before the item sync
+     * ran) are skipped with a warning instead of failing the whole sync.
      *
      * @return The number of items synced
      */
@@ -26,36 +32,35 @@ class BankItemSyncService(
     fun syncAllItems(): Int {
         logger.debug("Starting bank sync process")
 
-        // Empty the database
-        logger.debug("Emptying bank collection")
-        bankRepository.deleteAll()
+        // Collect every page first: nothing is deleted until the full dataset is in hand.
+        val bankedItems = mutableListOf<SimpleItem>()
+        var response = bankClient.getBankedItems()
+        bankedItems.addAll(response.data)
 
-        var count = 0
-        try {
-            var response = bankClient.getBankedItems()
-            val items = itemRepository.findAll()
-
-            response.data.forEach { item ->
-                val matchingItem = items.filter { i -> i.code == item.code }[0]
-                bankRepository.insert<BankItemDocument>(BankItemDocument.fromItemDetails(matchingItem, item.quantity))
-                count++
-            }
-
-            while(response.pages > response.page) {
-                response = bankClient.getBankedItems(page = response.page + 1)
-                response.data.forEach { item ->
-                    val matchingItem = items.filter { i -> i.code == item.code }[0]
-                    bankRepository.insert<BankItemDocument>(BankItemDocument.fromItemDetails(matchingItem, item.quantity))
-                    count++
-                }
-            }
-
-            logger.debug("Bank sync completed and server version updated")
-
-        } catch (e: Exception) {
-            logger.error("Failed to fetch bank items", e)
+        while (response.pages > response.page) {
+            response = bankClient.getBankedItems(page = response.page + 1)
+            bankedItems.addAll(response.data)
         }
 
-        return count
+        // Resolve item details once instead of scanning the list for every bank entry.
+        val itemsByCode = itemRepository.findAll().associateBy { it.code }
+
+        val documents = bankedItems.mapNotNull { bankedItem ->
+            val matchingItem = itemsByCode[bankedItem.code]
+            if (matchingItem == null) {
+                logger.warn("Bank item '{}' is missing from the items collection, skipping it", bankedItem.code)
+                null
+            } else {
+                BankItemDocument.fromItemDetails(matchingItem, bankedItem.quantity)
+            }
+        }
+
+        logger.debug("Replacing bank collection with {} items", documents.size)
+        bankRepository.deleteAll()
+        bankRepository.saveAll(documents)
+
+        logger.debug("Bank sync completed")
+
+        return documents.size
     }
 }

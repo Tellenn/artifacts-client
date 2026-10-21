@@ -1,21 +1,33 @@
 package com.tellenn.artifacts.services.sync
 
 import com.tellenn.artifacts.clients.MapClient
+import com.tellenn.artifacts.clients.responses.ArtifactsArrayResponseBody
 import com.tellenn.artifacts.db.repositories.MapRepository
 import com.tellenn.artifacts.models.Access
 import com.tellenn.artifacts.models.MapData
 import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.mockito.ArgumentMatchers.anyInt
+import org.mockito.ArgumentMatchers.anyList
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.ArgumentMatchers.isNull
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.`when`
 
 class MapSyncServiceTest {
 
+    private lateinit var mapClient: MapClient
+    private lateinit var mapRepository: MapRepository
     private lateinit var mapSyncService: MapSyncService
 
     @BeforeEach
     fun setUp() {
-        mapSyncService = MapSyncService(mock(MapClient::class.java), mock(MapRepository::class.java))
+        mapClient = mock(MapClient::class.java)
+        mapRepository = mock(MapRepository::class.java)
+        mapSyncService = MapSyncService(mapClient, mapRepository)
     }
 
     private val invokeAutoEnrichMaps: (List<MapData>) -> List<MapData> = { maps ->
@@ -148,6 +160,33 @@ class MapSyncServiceTest {
         assertNotEquals(-1, caveRegion)
         assertNotEquals(overworldRegion, caveRegion)
         assertEquals(caveRegion, enriched[Triple(1, 0, "cave")]?.region)
+    }
+
+    @Test
+    fun `syncWholeMap persists every map after fetching all pages`() {
+        `when`(mapClient.getMaps(name = isNull(), content_type = isNull(), content_code = isNull(), page = eq(1), size = anyInt()))
+            .thenReturn(ArtifactsArrayResponseBody(listOf(createMap(0, 0, "overworld")), total = 2, page = 1, size = 1, pages = 2))
+        `when`(mapClient.getMaps(name = isNull(), content_type = isNull(), content_code = isNull(), page = eq(2), size = anyInt()))
+            .thenReturn(ArtifactsArrayResponseBody(listOf(createMap(1, 0, "overworld")), total = 2, page = 2, size = 1, pages = 2))
+
+        val count = mapSyncService.syncWholeMap()
+
+        assertEquals(2, count)
+        verify(mapRepository).deleteAll()
+        verify(mapRepository).saveAll(anyList())
+    }
+
+    @Test
+    fun `syncWholeMap leaves the map collection untouched when a page fetch fails`() {
+        `when`(mapClient.getMaps(name = isNull(), content_type = isNull(), content_code = isNull(), page = eq(1), size = anyInt()))
+            .thenReturn(ArtifactsArrayResponseBody(listOf(createMap(0, 0, "overworld")), total = 2, page = 1, size = 1, pages = 2))
+        `when`(mapClient.getMaps(name = isNull(), content_type = isNull(), content_code = isNull(), page = eq(2), size = anyInt()))
+            .thenThrow(IllegalStateException("API unavailable"))
+
+        assertThrows(IllegalStateException::class.java) { mapSyncService.syncWholeMap() }
+
+        verify(mapRepository, never()).deleteAll()
+        verify(mapRepository, never()).saveAll(anyList())
     }
 
     private fun createMap(x: Int, y: Int, layer: String, access: Access? = null) = MapData(

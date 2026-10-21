@@ -12,13 +12,13 @@ formatting, and a standalone launcher. No business logic, no persistence, no HTT
   `now()` (`:23`) returns `Instant.now().plus(offset)`. Also exposed as `currentOffset` (`:13`).
   Not thread-safe by construction, but written once at boot and read-only afterwards.
 - `PaginatedSyncUtils.kt:7` — Kotlin `object`, two generic entry points:
-  - `syncAll(logger, label, pageSize, clearFn, fetchPage, persistFn)` (`:12`) — `clearFn()`
-    first, then page 1..N, `persistFn` per page, `sleep(500)` between pages (`SYNC_PAGE_DELAY_MS`,
-    `:9`). Returns the number of persisted items.
-  - `collectAll(logger, label, pageSize, fetchPage)` (`:43`) — same loop, accumulates in memory.
-  - `DEFAULT_PAGE_SIZE = 50` (`:10`). Both loops `break` on any exception after logging
-    (`:34-37`, `:60-63`), so a partial sync returns a truncated count rather than throwing —
-    callers cannot distinguish "small dataset" from "aborted midway".
+  - `syncAll(logger, label, pageSize, clearFn, fetchPage, persistFn)` (`:12`) — `collectAll` first
+    (every page in memory), then `clearFn()`, then `persistFn(all)`. Nothing is cleared while pages
+    are still being fetched.
+  - `collectAll(logger, label, pageSize, fetchPage)` (`:43`) — fetches page 1..N, accumulates in memory.
+  - `DEFAULT_PAGE_SIZE = 50` (`:10`). Both loops rethrow on failure (and restore the interrupt flag on
+    `InterruptedException`) instead of `break`ing, so a partial sync can no longer be persisted or
+    mistaken for a small dataset.
 - `DurationFormat.kt:10` — extension `Duration.toHumanReadable()`, builds day/hour/minute/second
   parts then keeps the **two most significant** ones (`parts.take(2)`), `"0s"` for empty/zero.
 - `ItemSyncUtil.kt:10` — `object` with a `@JvmStatic main` (`:18`) booting the Spring app with

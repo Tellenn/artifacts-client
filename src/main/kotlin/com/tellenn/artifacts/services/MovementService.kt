@@ -169,7 +169,7 @@ class MovementService(
                 }
             }
         }
-        var currentCharacter = character
+        var currentCharacter = newCharacter
         path.forEach { transitionMapper ->
             // Move to the map where the transition is located
             currentCharacter = moveCharacterToCell( transitionMapper.sourceMapData.mapId,currentCharacter)

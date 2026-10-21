@@ -75,8 +75,10 @@ class WebSocketService(
     private var webSocket: WebSocket? = null
 
     // Reconnection related fields
-    private val isConnecting = AtomicBoolean(false)
-    private val reconnectScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    // `internal val` : les tests vérifient que le flag est bien libéré après un échec.
+    internal val isConnecting = AtomicBoolean(false)
+    // `internal var` : les tests substituent un scheduler mocké pour ne pas ouvrir de socket.
+    internal var reconnectScheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
     private val maxReconnectAttempts = 5
     private var reconnectAttempts = 0
     private val initialReconnectDelayMs = 1000L // 1 second
@@ -206,9 +208,22 @@ class WebSocketService(
     }
 
     /**
+     * Tears down the dead socket and schedules a reconnection.
+     *
+     * [isConnecting] **must** be released before calling [scheduleReconnect]: the latter reserves
+     * the flag with a CAS, so leaving it `true` (as a failed handshake did) made every attempt bail
+     * out on "Reconnection already in progress" and left the socket dead until a restart.
+     */
+    internal fun handleConnectionLost() {
+        webSocket = null
+        isConnecting.set(false)
+        scheduleReconnect()
+    }
+
+    /**
      * Creates a WebSocketListener to handle WebSocket events.
      */
-    private fun createWebSocketListener(): WebSocketListener {
+    internal fun createWebSocketListener(): WebSocketListener {
         return object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
                 logger.info("WebSocket connection established")
@@ -361,19 +376,16 @@ class WebSocketService(
                 logger.info("WebSocket closed: $code - $reason")
                 // If this wasn't a normal closure, attempt to reconnect
                 if (code != 1000) {
-                    this@WebSocketService.webSocket = null
-                    scheduleReconnect()
+                    handleConnectionLost()
                 } else {
+                    this@WebSocketService.webSocket = null
                     isConnecting.set(false)
                 }
             }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 logger.error("WebSocket failure", t)
-                // Clean up the failed connection
-                this@WebSocketService.webSocket = null
-                // Schedule a reconnection attempt
-                scheduleReconnect()
+                handleConnectionLost()
             }
         }
     }

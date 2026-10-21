@@ -6,6 +6,7 @@ import com.tellenn.artifacts.clients.requests.EquipRequest
 import com.tellenn.artifacts.clients.requests.UnequipRequest
 import com.tellenn.artifacts.clients.responses.ArtifactsResponseBody
 import com.tellenn.artifacts.clients.responses.ClaimPendingItemResponseBody
+import com.tellenn.artifacts.clients.responses.DeleteItemResponseBody
 import com.tellenn.artifacts.clients.responses.EquipmentResponseBody
 import com.tellenn.artifacts.clients.responses.RestResponseBody
 import com.tellenn.artifacts.clients.responses.UseItemResponseBody
@@ -52,13 +53,14 @@ class CharacterClient(deps: BaseClientDependencies) : BaseArtifactsClient(deps) 
         }
     }
 
-    fun destroy(characterName: String, code: String, quantity: Int) : ArtifactsResponseBody<UseItemResponseBody> {
+    fun destroy(characterName: String, code: String, quantity: Int) : ArtifactsResponseBody<DeleteItemResponseBody> {
         waitForCooldown(characterName)
+        // `/action/delete` attend un objet SimpleItemSchema, pas un tableau (422 sinon).
         val request = SimpleItem(code, quantity)
-        val requestBody = objectMapper.writeValueAsString(listOf(request))
+        val requestBody = objectMapper.writeValueAsString(request)
         return sendPostRequest("/my/$characterName/action/delete", requestBody).use { response ->
             val responseBody = response.body!!.string()
-            objectMapper.readValue<ArtifactsResponseBody<UseItemResponseBody>>(responseBody)
+            objectMapper.readValue<ArtifactsResponseBody<DeleteItemResponseBody>>(responseBody)
         }
     }
 

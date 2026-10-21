@@ -18,8 +18,9 @@ class MapSyncService(
     @Transactional
     fun syncWholeMap(pageSize: Int = PaginatedSyncUtils.DEFAULT_PAGE_SIZE, forceSync: Boolean = false): Int {
         logger.info("Starting map sync")
-        mapRepository.deleteAll()
 
+        // Fetch and enrich everything before clearing: an interruption or an API failure
+        // must not leave a truncated map cache that the server version gate would trust.
         val allMaps = PaginatedSyncUtils.collectAll(
             logger = logger,
             label = "maps",
@@ -30,6 +31,7 @@ class MapSyncService(
         logger.info("Enriching ${allMaps.size} maps")
         val enrichedMaps = autoEnrichMaps(allMaps)
         logger.info("Saving ${enrichedMaps.size} enriched maps")
+        mapRepository.deleteAll()
         mapRepository.saveAll(enrichedMaps)
         return enrichedMaps.size
     }

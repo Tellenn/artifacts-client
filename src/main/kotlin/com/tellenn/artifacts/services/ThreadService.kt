@@ -71,6 +71,9 @@ class ThreadService(
 
         /** Slice between re-interrupts while waiting for a thread to die. */
         private const val JOIN_SLICE_MS = 1000L
+
+        /** Budget global d'attente de mort des threads au shutdown (@PreDestroy ne doit pas bloquer). */
+        private const val STOP_ALL_BUDGET_MS = 15_000L
     }
 
     private val restartBackoff = RestartBackoff(RESTART_DELAY_MS, MAX_RESTART_DELAY_MS, HEALTHY_UPTIME_MS)
@@ -84,6 +87,27 @@ class ThreadService(
 
     // Map to store character threads by character name
     private val characterThreads = ConcurrentHashMap<String, ManagedCharacterThread>()
+
+    /**
+     * Verrou de publication des threads.
+     *
+     * Deux invariants en dépendent :
+     * 1. l'entrée de [characterThreads] doit être visible AVANT `thread.start()` : un job qui meurt
+     *    dans sa première instruction doit se retrouver lui-même dans la map, sinon il se croit
+     *    remplacé et ne se redémarre jamais (personnage mort définitivement) ;
+     * 2. le test de vivacité et l'enregistrement doivent être atomiques : deux appels concurrents
+     *    créeraient deux threads vivants, le second écrasant la référence du premier (thread
+     *    inarrêtable → 486 « action already in progress » + désyncs).
+     */
+    private val threadRegistryLock = Any()
+
+    /**
+     * Passé à `true` au shutdown : plus aucun (re)démarrage ne doit publier de thread après
+     * [stopAllThreads], sinon un thread démarré pendant le `clear()` survivrait hors de la map
+     * (thread non-daemon → le JVM ne rend pas la main, actions en vol).
+     */
+    @Volatile
+    private var shuttingDown = false
 
     /**
      * Executes the default behavior for a character based on their job.
@@ -150,11 +174,39 @@ class ThreadService(
         restartAfterUnexpectedExit(config, delayMs)
     }
 
-    /** Restarts a character's default behavior after an unexpected exit, leaving the map entry intact. */
+    /**
+     * Restarts a character's default behavior after an unexpected exit, leaving the map entry intact.
+     *
+     * Le backoff est une fenêtre pendant laquelle une mission peut prendre la main (CAS
+     * `isOnMission` puis interruption) ou remplacer l'entrée. Redémarrer sans revérifier
+     * lancerait un thread par défaut EN PLUS du thread de mission sur le même personnage :
+     * 486 « action already in progress » et désyncs position/inventaire.
+     */
     private fun restartAfterUnexpectedExit(config: CharacterConfig, delayMs: Long) {
         try {
             Thread.sleep(delayMs)
-            internalStartThread(config)
+        } catch (_: InterruptedException) {
+            // Arrêt volontaire pendant le backoff (mission ou shutdown) : ne pas se relancer.
+            Thread.currentThread().interrupt()
+            return
+        }
+
+        try {
+            synchronized(threadRegistryLock) {
+                val managed = characterThreads[config.name]
+                if (managed == null || managed.thread !== Thread.currentThread()) {
+                    logger.info("Character ${config.name} default thread was replaced during restart backoff, skipping restart")
+                    return
+                }
+                if (managed.isOnMission.get()) {
+                    logger.info("Character ${config.name} is on a mission, skipping auto-restart")
+                    return
+                }
+                // Défensif : on n'arrive ici que si isOnMission est false, le reset garde
+                // l'invariant « démarrage du comportement par défaut ⇒ aucune mission en cours ».
+                managed.isOnMission.set(false)
+                internalStartThread(config)
+            }
         } catch (restartException: Exception) {
             logger.error("Failed to restart character thread for ${config.name}", restartException)
         }
@@ -164,14 +216,19 @@ class ThreadService(
      * Interrupts a thread and waits for it to actually die, re-interrupting on every slice in case
      * the job consumed the interruption then blocked again (cooldown wait, hung HTTP call).
      *
-     * @return true if the thread is dead, false if it survived [threadDeathTimeoutMs]
+     * @param globalDeadlineMs échéance globale (shutdown) ; par défaut seul [threadDeathTimeoutMs] borne l'attente
+     * @return true if the thread is dead, false if it survived [threadDeathTimeoutMs] (ou l'échéance globale)
      */
-    private fun stopAndAwaitDeath(managedThread: ManagedCharacterThread): Boolean {
+    private fun stopAndAwaitDeath(
+        managedThread: ManagedCharacterThread,
+        globalDeadlineMs: Long = Long.MAX_VALUE,
+    ): Boolean {
         val thread = managedThread.thread
         if (!thread.isAlive) return true
-        val deadline = System.currentTimeMillis() + threadDeathTimeoutMs
-        while (thread.isAlive && System.currentTimeMillis() < deadline) {
+        val deadline = minOf(globalDeadlineMs, System.currentTimeMillis() + threadDeathTimeoutMs)
+        while (thread.isAlive) {
             thread.interrupt()
+            if (System.currentTimeMillis() >= deadline) break
             try {
                 thread.join(JOIN_SLICE_MS)
             } catch (_: InterruptedException) {
@@ -190,33 +247,58 @@ class ThreadService(
      * désyncs de position/inventaire (cluster de minuit). Le thread courant est exempté : le chemin
      * d'auto-redémarrage après crash ([restartAfterUnexpectedExit]) s'exécute sur le thread mourant.
      *
+     * Toute la séquence test de vivacité → enregistrement → `start()` est atomique vis-à-vis des
+     * autres démarrages ([threadRegistryLock]). L'entrée est publiée AVANT le démarrage du thread.
+     *
      * @param config The character configuration
      * @return true if the thread was started, false if a live thread already exists
      */
-    private fun internalStartThread(config: CharacterConfig): Boolean {
+    private fun internalStartThread(config: CharacterConfig): Boolean = synchronized(threadRegistryLock) {
+        if (shuttingDown) {
+            logger.warn("Refusing to start thread for ${config.name}: service is shutting down")
+            return@synchronized false
+        }
         val managedThread = characterThreads[config.name]
         val existingThread = managedThread?.thread
         if (existingThread != null && existingThread.isAlive && existingThread !== Thread.currentThread()) {
             logger.error("Refusing to start a duplicate thread for ${config.name}: previous thread is still alive")
-            return false
+            return@synchronized false
         }
         val isOnMission = managedThread?.isOnMission ?: AtomicBoolean(false)
         val currentPriority = managedThread?.currentPriority ?: AtomicReference(MissionPriority.DEFAULT)
+
+        // Une mission a pu réserver le personnage depuis la dernière vérification : ne pas lancer
+        // un comportement par défaut qui jouerait en concurrence avec elle.
+        if (isOnMission.get()) {
+            logger.warn("Refusing to start default thread for ${config.name}: character is on a mission")
+            return@synchronized false
+        }
 
         val thread = Thread {
             runDefaultBehavior(config)
         }
         thread.name = config.name
-        thread.start()
 
-        characterThreads[config.name] = ManagedCharacterThread(config, thread, isOnMission, currentPriority)
+        // Publication AVANT start() : le job doit pouvoir se retrouver lui-même via
+        // characterThreads[name].thread === Thread.currentThread() dès sa première instruction.
+        val managed = ManagedCharacterThread(config, thread, isOnMission, currentPriority)
+        characterThreads[config.name] = managed
+        try {
+            thread.start()
+        } catch (startFailure: Throwable) {
+            // start() peut échouer (thread natif indisponible) : ne pas laisser une entrée morte
+            // qui bloquerait tout redémarrage futur du personnage.
+            characterThreads.remove(config.name, managed)
+            throw startFailure
+        }
+
         missionMetrics.registerCharacter(
             config.name,
             threadAlive = { characterThreads[config.name]?.thread?.isAlive == true },
             onMission = { characterThreads[config.name]?.isOnMission?.get() == true },
         )
         logger.info("Thread started for character: ${config.name}")
-        return true
+        true
     }
 
     /**
@@ -227,13 +309,16 @@ class ThreadService(
      */
     fun startCharacterThread(config: CharacterConfig): Boolean {
         return try {
-            // Check if a thread already exists for this character
-            if (characterThreads.containsKey(config.name)) {
-                logger.warn("Thread for character ${config.name} already exists")
-                return true
-            }
+            // Test d'existence + insertion atomiques : `containsKey` seul laissait deux appels
+            // concurrents créer deux threads vivants, le second écrasant la référence du premier.
+            synchronized(threadRegistryLock) {
+                if (characterThreads.containsKey(config.name)) {
+                    logger.warn("Thread for character ${config.name} already exists")
+                    return true
+                }
 
-            internalStartThread(config)
+                internalStartThread(config)
+            }
         } catch (e: Exception) {
             logger.error("Failed to start thread for character: ${config.name}", e)
             false
@@ -516,19 +601,33 @@ class ThreadService(
     }
 
     /**
-     * Stops all character threads.
+     * Stops all character threads and waits for them to actually die (budget global borné).
+     *
+     * Au shutdown (@PreDestroy), `interrupt()` sans `join` rend la main alors que des threads sont
+     * encore dans un appel HTTP : l'action part quand même côté serveur et le redémarrage suivant
+     * repart sur une position/inventaire désynchronisés. On réutilise donc [stopAndAwaitDeath].
      */
     fun stopAllThreads() {
-        logger.info("Stopping all character threads (${characterThreads.size} threads)")
-        
-        characterThreads.values.forEach { managedThread ->
+        shuttingDown = true
+        val threadsToStop = characterThreads.values.toList()
+        logger.info("Stopping all character threads (${threadsToStop.size} threads)")
+
+        val globalDeadline = System.currentTimeMillis() + STOP_ALL_BUDGET_MS
+        threadsToStop.forEach { managedThread ->
             try {
-                managedThread.thread.interrupt()
+                // Arrêt volontaire = même convention que les missions (isOnMission) : le thread
+                // mourant ne doit pas se relancer pendant qu'on l'attend.
+                managedThread.isOnMission.set(true)
+                if (!stopAndAwaitDeath(managedThread, globalDeadline)) {
+                    logger.error(
+                        "Thread for ${managedThread.config.name} still alive after ${STOP_ALL_BUDGET_MS}ms of shutdown wait, giving up"
+                    )
+                }
             } catch (e: Exception) {
                 logger.error("Error stopping thread: ${managedThread.thread.name}", e)
             }
         }
-        
+
         characterThreads.clear()
         logger.info("All character threads stopped")
     }

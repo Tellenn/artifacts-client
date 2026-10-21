@@ -5,8 +5,6 @@ import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
 import com.tellenn.artifacts.utils.TimeUtils
 import com.tellenn.artifacts.config.CharacterConfig
-import com.tellenn.artifacts.models.ArtifactsCharacter
-import com.tellenn.artifacts.clients.responses.ArtifactsResponseBody
 import com.tellenn.artifacts.exceptions.*
 import com.tellenn.artifacts.services.ClientErrorService
 import com.tellenn.artifacts.services.ws.MessageService
@@ -72,17 +70,17 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
     }
 
     private fun handle499Cooldown(responseBody: String) {
+        val delayMillis = cooldownDelayMillis(responseBody)
+        log.debug("Character in cooldown: $delayMillis ms remaining. Sleeping thread...")
         try {
-            val cooldownSeconds = """(\d+\.\d+|\d+) seconds remaining""".toRegex()
-                .find(responseBody)?.groupValues?.get(1)?.toDoubleOrNull()
-            if (cooldownSeconds != null && cooldownSeconds > 0) {
-                log.debug("Character in cooldown: $cooldownSeconds seconds remaining. Sleeping thread...")
-                sleep((cooldownSeconds * 1000).toLong())
-                log.debug("Thread resumed after cooldown.")
-            }
-        } catch (e: Exception) {
-            log.error("Failed to parse cooldown information: ${e.message}")
+            sleep(delayMillis)
+        } catch (e: InterruptedException) {
+            // Ne jamais avaler l'interruption : sans ce drapeau, le job croyait la pause terminée et
+            // REJOUAIT l'action alors qu'une mission venait de demander l'arrêt du personnage.
+            Thread.currentThread().interrupt()
+            throw e
         }
+        log.debug("Thread resumed after cooldown.")
     }
 
     fun waitForCooldown(characterName: String) {
@@ -110,7 +108,7 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
         return retryFn()
     }
 
-    private fun mapResponseCodeToException(code: Int, message: String): ArtifactsApiException {
+    internal fun mapResponseCodeToException(code: Int, message: String): ArtifactsApiException {
         return when (code) {
             // General
             ErrorCodes.INVALID_PAYLOAD -> InvalidPayloadException(message)
@@ -191,7 +189,12 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
         }
     }
 
-    fun sendGetRequest(path: String, retried: Boolean = false, rateLimitAttempt: Int = 0): Response {
+    fun sendGetRequest(
+        path: String,
+        retried: Boolean = false,
+        rateLimitAttempt: Int = 0,
+        cooldownAttempt: Int = 0
+    ): Response {
         val request = Request.Builder()
             .url(url + path)
             .header("Authorization", "Bearer $key")
@@ -202,21 +205,26 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
             val response = clientMetrics.executeTimed(clientType, "GET", path) {
                 client.newCall(request).execute()
             }
-            checkRateLimit(response, "hour") { sendGetRequest(path) }?.let { return it }
-            checkRateLimit(response, "minute") { sendGetRequest(path) }?.let { return it }
-            checkRateLimit(response, "second") { sendGetRequest(path) }?.let { return it }
+            // On propage l'état des re-tentatives : sinon chaque reprise après attente d'un quota
+            // repartait avec un budget 429 et un état 502 neufs (boucle potentiellement infinie).
+            checkRateLimit(response, "hour") { sendGetRequest(path, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
+            checkRateLimit(response, "minute") { sendGetRequest(path, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
+            checkRateLimit(response, "second") { sendGetRequest(path, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
 
             if (!response.isSuccessful) {
                 val responseBodyString = response.body?.string() ?: ""
                 if (response.code == ErrorCodes.CHARACTER_IN_COOLDOWN) {
+                    val nextAttempt = nextCooldownAttempt(cooldownAttempt) ?: logAndThrowError(
+                        response, clientType, path, "GET", path, null, responseBodyString
+                    )
                     handle499Cooldown(responseBodyString)
                     log.debug("Thread resumed after cooldown. Retrying request...")
-                    return sendGetRequest(path)
+                    return sendGetRequest(path, retried, rateLimitAttempt, nextAttempt)
                 }
                 if (response.code == 502 && !retried) {
                     response.close()
                     log.warn("502 Bad Gateway on GET $path, retrying once...")
-                    return sendGetRequest(path, retried = true)
+                    return sendGetRequest(path, retried = true, rateLimitAttempt = rateLimitAttempt, cooldownAttempt = cooldownAttempt)
                 }
                 if (response.code == ErrorCodes.TOO_MANY_REQUESTS && rateLimitAttempt < RATE_LIMIT_MAX_RETRIES) {
                     response.close()
@@ -224,7 +232,7 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
                     log.warn("429 rate limit on GET {}, backing off {} ms (retry {}/{})",
                         path, backoff, rateLimitAttempt + 1, RATE_LIMIT_MAX_RETRIES)
                     sleep(backoff)
-                    return sendGetRequest(path, retried, rateLimitAttempt + 1)
+                    return sendGetRequest(path, retried, rateLimitAttempt + 1, cooldownAttempt)
                 }
                 logAndThrowError(response, clientType, path, "GET", path, null, responseBodyString)
             }
@@ -237,14 +245,26 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
             val responseBody = responseBodyString.toByteArray().toResponseBody(mediaType)
             return response.newBuilder().body(responseBody).build()
         } catch (e: Exception) {
-            if (e !is ArtifactsApiException && e !is InterruptedIOException && e !is InterruptedException) {
-                logAndThrowError(null, clientType, path, "GET", path, null, "")
+            // Une exception qui n'est pas une réponse HTTP (I/O, timeout, parsing) est relancée TELLE
+            // QUELLE : la mapper en 999 perdait son type et sa stacktrace, et le `throw e` du dessous
+            // était de toute façon inatteignable puisque logAndThrowError lève.
+            if (e is ArtifactsApiException || e is InterruptedIOException) throw e
+            if (e is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
             }
+            logRequestFailure(e, clientType, path, "GET")
             throw e
         }
     }
 
-    fun sendPostRequest(path: String, body: String, retried: Boolean = false, rateLimitAttempt: Int = 0): Response {
+    fun sendPostRequest(
+        path: String,
+        body: String,
+        retried: Boolean = false,
+        rateLimitAttempt: Int = 0,
+        cooldownAttempt: Int = 0
+    ): Response {
         val mediaType = "application/json; charset=utf-8".toMediaType()
         val requestBody = body.trimIndent().toRequestBody(mediaType)
         val request = Request.Builder()
@@ -258,21 +278,24 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
             val response = clientMetrics.executeTimed(clientType, "POST", path) {
                 client.newCall(request).execute()
             }
-            checkRateLimit(response, "hour") { sendPostRequest(path, body) }?.let { return it }
-            checkRateLimit(response, "minute") { sendPostRequest(path, body) }?.let { return it }
-            checkRateLimit(response, "second") { sendPostRequest(path, body) }?.let { return it }
+            checkRateLimit(response, "hour") { sendPostRequest(path, body, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
+            checkRateLimit(response, "minute") { sendPostRequest(path, body, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
+            checkRateLimit(response, "second") { sendPostRequest(path, body, retried, rateLimitAttempt, cooldownAttempt) }?.let { return it }
 
             if (!response.isSuccessful) {
                 val responseBodyString = response.body?.string() ?: ""
                 if (response.code == ErrorCodes.CHARACTER_IN_COOLDOWN) {
+                    val nextAttempt = nextCooldownAttempt(cooldownAttempt) ?: logAndThrowError(
+                        response, clientType, path, "POST", body, null, responseBodyString
+                    )
                     handle499Cooldown(responseBodyString)
                     log.debug("Thread resumed after cooldown. Retrying request...")
-                    return sendPostRequest(path, body)
+                    return sendPostRequest(path, body, retried, rateLimitAttempt, nextAttempt)
                 }
                 if (response.code == 502 && !retried) {
                     response.close()
                     log.warn("502 Bad Gateway on POST $path, retrying once...")
-                    return sendPostRequest(path, body, retried = true)
+                    return sendPostRequest(path, body, retried = true, rateLimitAttempt = rateLimitAttempt, cooldownAttempt = cooldownAttempt)
                 }
                 if (response.code == ErrorCodes.TOO_MANY_REQUESTS && rateLimitAttempt < RATE_LIMIT_MAX_RETRIES) {
                     response.close()
@@ -280,13 +303,9 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
                     log.warn("429 rate limit on POST {}, backing off {} ms (retry {}/{})",
                         path, backoff, rateLimitAttempt + 1, RATE_LIMIT_MAX_RETRIES)
                     sleep(backoff)
-                    return sendPostRequest(path, body, retried, rateLimitAttempt + 1)
+                    return sendPostRequest(path, body, retried, rateLimitAttempt + 1, cooldownAttempt)
                 }
-                try {
-                    throw mapResponseCodeToException(response.code, "Request failed with status code ${response.code}")
-                } catch (_: ArtifactsApiException) {
-                    logAndThrowError(response, clientType, path, "POST", body, null, responseBodyString)
-                }
+                logAndThrowError(response, clientType, path, "POST", body, null, responseBodyString)
             }
 
             val responseBodyString = response.body?.string() ?: ""
@@ -297,15 +316,28 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
             val responseBody = responseBodyString.toByteArray().toResponseBody(mediaType)
             return response.newBuilder().body(responseBody).build()
         } catch (e: Exception) {
-            if (e !is ArtifactsApiException && e !is InterruptedIOException && e !is InterruptedException) {
-                logAndThrowError(null, clientType, path, "POST", path, null, "")
+            if (e is ArtifactsApiException || e is InterruptedIOException) throw e
+            if (e is InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw e
             }
+            logRequestFailure(e, clientType, path, "POST")
             throw e
         }
     }
 
+    /**
+     * Journalise un échec survenu hors réponse HTTP. Aucun appel réseau ici : l'ancien chemin
+     * d'erreur re-demandait `GET /characters/{name}` pour enrichir le contexte, ce qui récursait
+     * jusqu'au StackOverflowError quand l'API était justement injoignable. Le contexte personnage
+     * est donc omis (le nom reste présent dans le endpoint loggé).
+     */
+    private fun logRequestFailure(e: Exception, clientType: String, path: String, requestMethod: String) {
+        log.error("$clientType $requestMethod $path failed: ${e::class.simpleName}: ${e.message}", e)
+    }
+
     private fun logAndThrowError(
-        response: Response?,
+        response: Response,
         clientType: String,
         path: String,
         requestMethod: String,
@@ -313,37 +345,24 @@ abstract class BaseArtifactsClient(deps: BaseClientDependencies) {
         requestBody: Nothing?,
         responseBodyString: String
     ): Nothing {
-        try {
-            throw mapResponseCodeToException(
-                response?.code ?: 999,
-                "Request failed with status code ${response?.code ?: 999}"
-            )
-        } catch (e: ArtifactsApiException) {
-            log.error("We have an issue with the request at $path", e)
-            val character: ArtifactsCharacter? = CharacterConfig.getPredefinedCharacters()
-                .firstOrNull { path.contains(it.name) }
-                ?.let { getCharacterForError(it.name).data }
-            clientErrorService.logError(
-                clientType = clientType,
-                endpoint = path,
-                requestMethod = requestMethod,
-                requestParams = requestParams,
-                requestBody = requestBody,
-                responseBody = responseBodyString,
-                errorCode = response?.code ?: 999,
-                errorMessage = "Request failed with status code ${response?.code ?: 999}",
-                character = character,
-                stackTrace = e.stackTraceToString()
-            )
-            throw e
-        }
-    }
-
-    private fun getCharacterForError(name: String): ArtifactsResponseBody<ArtifactsCharacter> {
-        return sendGetRequest("/characters/$name").use { response ->
-            val responseBody = response.body!!.string()
-            objectMapper.readValue<ArtifactsResponseBody<ArtifactsCharacter>>(responseBody)
-        }
+        val error = mapResponseCodeToException(
+            response.code,
+            "Request failed with status code ${response.code}"
+        )
+        log.error("We have an issue with the request at $path", error)
+        clientErrorService.logError(
+            clientType = clientType,
+            endpoint = path,
+            requestMethod = requestMethod,
+            requestParams = requestParams,
+            requestBody = requestBody,
+            responseBody = responseBodyString,
+            errorCode = response.code,
+            errorMessage = "Request failed with status code ${response.code}",
+            character = null,
+            stackTrace = error.stackTraceToString()
+        )
+        throw error
     }
 }
 
@@ -364,6 +383,35 @@ internal fun buildArtifactsHttpClient(): OkHttpClient = OkHttpClient.Builder()
 internal const val RATE_LIMIT_MAX_RETRIES = 5
 private const val RATE_LIMIT_BACKOFF_BASE_MS = 1_000L
 private const val RATE_LIMIT_BACKOFF_MAX_MS = 5_000L
+
+/**
+ * Nombre de re-tentatives sur un 499 (`CHARACTER_IN_COOLDOWN`). Sans borne, un personnage bloqué
+ * côté serveur (ou un corps d'erreur sans délai exploitable) faisait rejouer la requête en boucle
+ * serrée jusqu'au StackOverflowError.
+ */
+internal const val COOLDOWN_MAX_RETRIES = 3
+
+/** Plancher de l'attente sur un 499 : jamais de re-tentative immédiate, même sans délai parsable. */
+internal const val COOLDOWN_MIN_DELAY_MS = 1_000L
+
+/**
+ * Attente (ms) avant de re-tenter une requête rejetée en 499. L'API répond par exemple
+ * « 12.5 seconds remaining » ; un corps illisible (ou un délai nul) retombe sur
+ * [COOLDOWN_MIN_DELAY_MS] plutôt que de ne rien attendre.
+ */
+internal fun cooldownDelayMillis(responseBody: String): Long {
+    val seconds = """(\d+\.\d+|\d+) seconds remaining""".toRegex()
+        .find(responseBody)?.groupValues?.get(1)?.toDoubleOrNull()
+    val parsedMillis = seconds?.let { (it * 1000).toLong() }
+    return parsedMillis?.coerceAtLeast(COOLDOWN_MIN_DELAY_MS) ?: COOLDOWN_MIN_DELAY_MS
+}
+
+/**
+ * Numéro de la prochaine re-tentative 499, ou `null` quand le budget est épuisé (l'appelant doit
+ * alors abandonner en levant l'exception typée). Même modèle que [RATE_LIMIT_MAX_RETRIES].
+ */
+internal fun nextCooldownAttempt(currentAttempt: Int): Int? =
+    (currentAttempt + 1).takeIf { currentAttempt < COOLDOWN_MAX_RETRIES }
 
 /**
  * Attente (ms) avant de re-tenter une requête rejetée en 429. Certains endpoints (dont
