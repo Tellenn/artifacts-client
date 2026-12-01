@@ -1,5 +1,14 @@
-/target/*
-/.idea/*
-/.claude/*
-/docs/*
-/logs/*
+# Build output
+target/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+
+# OS
+.DS_Store
+
+# Logs
+*.log
+logs/
