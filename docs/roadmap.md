@@ -103,3 +103,37 @@ progress, activity history, event feed.
 
 Open questions: endpoint shape, polling vs SSE/websocket for the report
 front-end, auth needs.
+
+## 7. Battle simulator
+
+**Status:** in progress — combatant fetch + engine stub landed
+
+Local fight engine + dev harness: fetch a character and a monster from the game
+API, simulate their battle many times in coroutines (the battle count is a
+parameter) and print an aggregate report with a narrated sample fight.
+
+Mechanics pinned from https://docs.artifactsmmo.com/concepts/stats_and_fights/
+(initiative turn order, elemental attack → resistance → crit formulas, 100-turn
+cap). The upstream `simulation/fight` endpoint (`MetaApi.simulateFight`) can
+cross-check our winrate later.
+
+Decisions:
+- **Local engine** (not the upstream simulator endpoint) — full control and
+  per-battle visibility; 1v1 first, shaped for multi-character later.
+- **Monster effects ignored in v1** — the report says so when the target has
+  effects (Burn, Barrier, … are a follow-up, one keyword at a time).
+- **Standalone dev harness** (`simulation/BattleSimulatorMain`), not part of
+  the Spring boot app; token from `ARTIFACTS_API_TOKEN`.
+
+Landed: `BattleSimulator.fetchBattleData` (concurrent character + monster
+fetch), the report (`SimulationReport`/`SampleBattle` + `renderReport`) and
+the engine with its batch runner — `BattleEngine.simulateRound` runs the basic
+fight (damage bonuses → resistances per element, initiative order with
+HP-pool then random tie-breaks, alternating strikes, 100-turn cap) and
+`runSimulation` spreads [iterations] battles over parallel coroutines, seeded
+per battle, filling the whole report (win rate, HP-left lowest/mean/highest,
+execution time, sample battle). Unit-tested against the docs' worked example
+and a mocked thor-vs-chicken pair asserting 100% wins over 100 battles.
+Still mocked/missing: consumables (counted as 0), crits, rewards.
+
+Open questions: none blocking the fetch step; effect keywords are a follow-up.

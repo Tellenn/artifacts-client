@@ -60,7 +60,7 @@ quote the upstream page rather than paraphrasing it loosely.
     achievements, effects, badges, skins, seasonRewards, characters, account,
     grandExchange, leaderboard, accounts, meta).
 - Config: `artifa.game-api.base-url|token|cooldown-safety-margin` in `application.yaml`
-  (token from `ARTIFA_GAME_API_TOKEN`).
+  (token from `ARTIFACTS_API_TOKEN`).
 
 ### Deliberately not wired
 

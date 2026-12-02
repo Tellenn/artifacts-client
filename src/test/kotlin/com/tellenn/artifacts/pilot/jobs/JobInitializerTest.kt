@@ -9,11 +9,11 @@ import com.tellenn.artifacts.api.model.bank.BankGoldActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.api.model.common.DataPage
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.support.sampleCharacter

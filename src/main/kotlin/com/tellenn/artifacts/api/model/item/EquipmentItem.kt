@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.api.model.item
 
+import com.tellenn.artifacts.api.model.shared.ItemSlot
 import kotlinx.serialization.Serializable
 
 /** An equipped item and its slot (EquipmentItemSchema). */

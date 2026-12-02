@@ -128,6 +128,19 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   world-listener feature is planned.
 - **Status:** stub
 
+## SimulationReport / SampleBattle
+
+- **Represents:** the aggregate outcome of a battle-simulation batch — battles,
+  win rate, HP left (lowest/mean/highest), consumables taken, execution time —
+  plus one narrated sample battle for the printed report.
+- **Upstream:** none — local-only, backing the battle simulator
+  ([roadmap.md](roadmap.md) feature #7).
+- **Notes:** `renderReport` prints it, filled by `BattleEngine.runSimulation`
+  (the run closest to the average turn count becomes the sample battle).
+  HP-left statistics are defined on wins; consumables are counted as 0 — not
+  simulated yet.
+- **Status:** pinned — produced by the batch runner; consumables pending.
+
 ---
 
 ## Conventions for this file
