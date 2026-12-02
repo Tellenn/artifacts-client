@@ -5,7 +5,7 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -20,38 +20,6 @@ class CharacterInitializerTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
-	/** A minimal valid Character payload for the mock responses. */
-	private fun character(name: String) = Character(
-		name = name,
-		account = "tellenn",
-		skin = "men",
-		level = 1,
-		xp = 0,
-		maxXp = 100,
-		gold = 0,
-		speed = 8,
-		miningLevel = 1, miningXp = 0, miningMaxXp = 100,
-		woodcuttingLevel = 1, woodcuttingXp = 0, woodcuttingMaxXp = 100,
-		fishingLevel = 1, fishingXp = 0, fishingMaxXp = 100,
-		weaponcraftingLevel = 1, weaponcraftingXp = 0, weaponcraftingMaxXp = 100,
-		gearcraftingLevel = 1, gearcraftingXp = 0, gearcraftingMaxXp = 100,
-		jewelrycraftingLevel = 1, jewelrycraftingXp = 0, jewelrycraftingMaxXp = 100,
-		cookingLevel = 1, cookingXp = 0, cookingMaxXp = 100,
-		alchemyLevel = 1, alchemyXp = 0, alchemyMaxXp = 100,
-		hp = 100, maxHp = 100, haste = 0, criticalStrike = 0, wisdom = 0, prospecting = 0, initiative = 0, threat = 0,
-		attackFire = 0, attackEarth = 0, attackWater = 0, attackAir = 0,
-		dmg = 0, dmgFire = 0, dmgEarth = 0, dmgWater = 0, dmgAir = 0,
-		resFire = 0, resEarth = 0, resWater = 0, resAir = 0,
-		x = 0, y = 0, layer = MapLayer.OVERWORLD, mapId = 1, cooldown = 0,
-		weaponSlot = "", runeSlot = "", shieldSlot = "", helmetSlot = "", bodyArmorSlot = "",
-		legArmorSlot = "", bootsSlot = "", ring1Slot = "", ring2Slot = "", amuletSlot = "",
-		artifact1Slot = "", artifact2Slot = "", artifact3Slot = "",
-		utility1Slot = "", utility1SlotQuantity = 0, utility2Slot = "", utility2SlotQuantity = 0,
-		bagSlot = "",
-		task = "", taskType = "", taskProgress = 0, taskTotal = 0,
-		inventoryMaxItems = 20,
-	)
-
 	/** A [GameApi] backed by a mock transport, plus the captured (path, body) pairs. */
 	private fun gameApi(existingNames: List<String>): Pair<GameApi, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
@@ -62,13 +30,13 @@ class CharacterInitializerTest {
 				"my/characters" -> respond(
 					json.encodeToString(
 						GameEnvelope.serializer(ListSerializer(Character.serializer())),
-						GameEnvelope(existingNames.map { character(it) }),
+						GameEnvelope(existingNames.map { sampleCharacter(it) }),
 					),
 				)
 				"characters/create" -> respond(
 					json.encodeToString(
 						GameEnvelope.serializer(Character.serializer()),
-						GameEnvelope(character("created")),
+						GameEnvelope(sampleCharacter("created")),
 					),
 				)
 				else -> error("unexpected path: $path")

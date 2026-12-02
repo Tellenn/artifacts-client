@@ -63,6 +63,12 @@ Open questions: what is a "plan" (scripted goals? simple state machine? task
 queue)? How are plans started/stopped/replaced — i.e., what does the loop body
 look like once the pilot decides actions?
 
+Landed since: job files stubbed (`pilot/jobs/`, one per role) and the shared
+start-of-job routine `JobInitializer` — per character: fetch data, walk to the
+nearest bank (paginated `/maps?content_type=bank`, same-layer preferred,
+cross-layer by map id), deposit whole inventory then all gold, refresh data;
+`initializeAll()` runs the crew in parallel.
+
 ## 4. Inter-character messaging
 
 **Status:** planned (stub)
