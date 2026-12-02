@@ -137,9 +137,40 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   ([roadmap.md](roadmap.md) feature #7).
 - **Notes:** `renderReport` prints it, filled by `BattleEngine.runSimulation`
   (the run closest to the average turn count becomes the sample battle).
-  HP-left statistics are defined on wins; consumables are counted as 0 — not
-  simulated yet.
-- **Status:** pinned — produced by the batch runner; consumables pending.
+  HP-left statistics are defined on wins; XP/gold means are per win; drops are
+  batch totals.
+- **Status:** pinned — produced by the batch runner.
+
+## EquippedPotion / PotionEffect / BattleData
+
+- **Represents:** the character's equipped utility potions — item effects
+  decoded into engine terms (`restore`, `splash_restore`, `boost_dmg_*`,
+  `boost_res_*`, `boost_hp`, `antipoison`, anything else unsupported) with the
+  equipped quantity — plus the fetched simulation inputs (character, monster,
+  potions).
+- **Upstream:** effect codes and semantics pinned from the live item catalog
+  (`/items/{code}`); quantities from the character's utility slots.
+- **Notes:** boost potions are consumed at fight start (one per fight, effects
+  last the fight); restore potions are drunk at the start of the character's
+  turn when more than half the HP is lost; antipoison potions are drunk while
+  poisoned. Splash-restore is decoded but not simulated in 1v1 engine v1.
+- **Status:** pinned — `EquippedPotion.fromItem` decoding, unit-tested against
+  catalog payloads.
+
+## MonsterEffect
+
+- **Represents:** one monster combat effect, decoded from the monster's
+  `effects` array into engine terms.
+- **Upstream:** codes and descriptions pinned from the `/effects` catalog.
+- **Notes:** all 14 combat keywords are simulated (burn, poison, healing,
+  reconstitution, lifesteal, void_drain, berserker_rage, frenzy, greed,
+  barrier, sun_shield, enchanted_mirror, corrupted, protective_bubble);
+  `shell`, `guard`, `healing_aura`, `vampiric_strike`, `christmas_magic` decode
+  as known-but-unsimulated. Where the catalog leaves details open (burn decay,
+  void-drain basis, frenzy duration, corrupted granularity, bubble re-roll
+  timing), the choice is documented on the effect type.
+- **Status:** pinned — `MonsterEffect.from` decoding, one unit test per
+  simulated effect.
 
 ---
 

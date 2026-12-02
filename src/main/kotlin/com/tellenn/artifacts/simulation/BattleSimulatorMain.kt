@@ -37,7 +37,8 @@ fun main(args: Array<String>) {
 			val simulator = BattleSimulator(api)
 
 			println("Fetching battle data: $characterName vs $monsterCode ...")
-			val (character, monster) = simulator.fetchBattleData(characterName, monsterCode)
+			val data = simulator.fetchBattleData(characterName, monsterCode)
+			val (character, monster, potions) = data
 
 			println()
 			println(describeCharacter(character))
@@ -46,7 +47,7 @@ fun main(args: Array<String>) {
 			println()
 
 			println("Simulating $iterations battles ...")
-			val report = BattleEngine.runSimulation(character, monster, iterations) { completed, total ->
+			val report = BattleEngine.runSimulation(character, monster, potions, iterations) { completed, total ->
 				println("Simulation progress: $completed/$total battles (${completed * 100 / total}%)")
 			}
 			println()
@@ -61,6 +62,11 @@ private fun describeCharacter(character: Character): String = buildString {
 	appendLine("attacks: fire ${character.attackFire}, earth ${character.attackEarth}, water ${character.attackWater}, air ${character.attackAir}")
 	appendLine("bonuses: dmg +${character.dmg}% (fire +${character.dmgFire}%, earth +${character.dmgEarth}%, water +${character.dmgWater}%, air +${character.dmgAir}%)")
 	appendLine("resists: fire ${character.resFire}%, earth ${character.resEarth}%, water ${character.resWater}%, air ${character.resAir}%")
+	val utilities = listOf(
+		character.utility1Slot to character.utility1SlotQuantity,
+		character.utility2Slot to character.utility2SlotQuantity,
+	).filter { (code, _) -> code.isNotBlank() }
+	appendLine("utilities: ${utilities.joinToString { (code, quantity) -> "$code ×$quantity" }.ifEmpty { "none" }}")
 	append("crit ${character.criticalStrike}% · initiative ${character.initiative} · haste ${character.haste}%")
 }
 
@@ -72,6 +78,10 @@ private fun describeMonster(monster: Monster): String = buildString {
 	appendLine("crit ${monster.criticalStrike}% · initiative ${monster.initiative}")
 	appendLine("gold: ${monster.minGold}–${monster.maxGold} · drops: ${monster.drops.size}")
 	if (monster.effects.isNotEmpty()) {
-		appendLine("effects: ${monster.effects.joinToString { it.code }} — ignored by the engine in v1")
+		val notSimulated = monster.effects
+			.map { MonsterEffect.from(it) }
+			.filterIsInstance<MonsterEffect.NotSimulated>()
+			.map { it.code }
+		appendLine("effects: ${monster.effects.joinToString { it.code }}" + if (notSimulated.isEmpty()) "" else " (${notSimulated.joinToString()} not simulated in 1v1)")
 	}
 }

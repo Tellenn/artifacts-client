@@ -125,16 +125,41 @@ Decisions:
 - **Standalone dev harness** (`simulation/BattleSimulatorMain`), not part of
   the Spring boot app; token from `ARTIFACTS_API_TOKEN`.
 
-Landed: `BattleSimulator.fetchBattleData` (concurrent character + monster
-fetch), the report (`SimulationReport`/`SampleBattle` + `renderReport`) and
-the engine with its batch runner — `BattleEngine.simulateRound` runs the basic
-fight (damage bonuses → resistances per element, initiative order with
-HP-pool then random tie-breaks, alternating strikes, 100-turn cap) and
-`runSimulation` spreads [iterations] battles over parallel coroutines, seeded
-per battle, filling the whole report (win rate, HP-left lowest/mean/highest,
-execution time, sample battle) with a progress callback at each tenth of the
-batch. Unit-tested against the docs' worked example
-and a mocked thor-vs-chicken pair asserting 100% wins over 100 battles.
-Still mocked/missing: consumables (counted as 0), crits, rewards.
+Landed: `BattleSimulator.fetchBattleData` (concurrent character, monster and
+utility-item fetches), the report (`SimulationReport`/`SampleBattle` +
+`renderReport`) and the engine with its batch runner — `BattleEngine.simulateRound`
+runs the basic fight (damage bonuses → resistances per element, initiative
+order with HP-pool then random tie-breaks, alternating strikes, 100-turn cap)
+and `runSimulation` spreads [iterations] battles over parallel coroutines,
+seeded per battle, filling the whole report (win rate, HP-left lowest/mean/highest,
+consumables, execution time, sample battle) with a progress callback at each
+tenth of the batch. Equipped potions are simulated: boost potions
+(`boost_dmg_*`, `boost_res_*`, `boost_hp` — one consumed per fight, effects
+last the fight) and health potions (`restore` — drunk at the start of the
+character's turn when more than half the HP is lost, one per qualifying turn);
+effect decoding pinned from the live item catalog. Unit-tested against the
+docs' worked example and a mocked thor-vs-chicken pair asserting 100% wins
+over 100 battles, plus mid-fight potion tests. Critical strikes landed: the
+attacker's crit stat is a % chance rolled per element strike, a crit multiplies
+the post-resistance damage by 1.5 (round half-up) and is logged as `(CRIT)` —
+the thor test now asserts bounds (crits only speed kills up) and a 50%-crit
+rat test pins the statistical behavior. Rewards landed on wins: XP via the
+upstream formula (level penalty 1.0/0.7/0, monster multiplier normal 1.0 /
+elite 1.4 / boss+raid 2.0, wisdom bonus 1 + wisdom × 0.001), gold uniform in
+`[min_gold, max_gold]`, and drop rolls at 1-in-`rate` — pinned from the
+OpenAPI spec ("Chance rate. (1/rate)") — scaled by the prospecting bonus.
+Monster effects landed, decoded from the `/effects` catalog: burn, poison,
+healing, reconstitution (every X played turns, per the catalog), lifesteal,
+void_drain, berserker_rage, frenzy, greed, barrier, sun_shield,
+enchanted_mirror, corrupted, protective_bubble — each unit-tested with a
+pinned scenario; `shell`, `guard`, `healing_aura`, `vampiric_strike` and
+`christmas_magic` are decoded as known-but-unsimulated (multi-character /
+niche). Antipoison potions are now live too (drunk while poisoned).
+Interpretation choices for under-specified upstream details (burn decay
+linear, void-drain % of current HP, frenzy until end of the bearer's next
+turn, corrupted per element strike) are documented on each effect type.
+Not simulated: multi-character fight mechanics (threat targeting, group XP).
+Splash-restore/antipoison potions are decoded but not simulated (1v1, no
+poison yet).
 
 Open questions: none blocking the fetch step; effect keywords are a follow-up.

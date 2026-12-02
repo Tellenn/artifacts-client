@@ -23,6 +23,12 @@ data class SimulationReport(
 	val consumablesTaken: Int,
 	/** Wall-clock time the whole simulation took. */
 	val executionTime: Duration,
+	/** Mean XP per won battle. */
+	val xpMean: Double,
+	/** Mean gold per won battle. */
+	val goldMean: Double,
+	/** Total drops across the batch: item code to total quantity. */
+	val drops: Map<String, Int>,
 	/** One narrated battle shown as an example of how fights play out. */
 	val sampleBattle: SampleBattle,
 )
@@ -36,6 +42,14 @@ data class SampleBattle(
 	val turns: Int,
 	/** Character HP left at the end of the battle. */
 	val hpLeft: Int,
+	/** Potions drunk during this fight — fight-start boosts plus mid-fight restores. */
+	val consumablesTaken: Int,
+	/** XP gained from the win (0 on a loss). */
+	val xp: Int,
+	/** Gold looted from the win (0 on a loss). */
+	val gold: Int,
+	/** Items looted from the win: item code to quantity (empty on a loss). */
+	val drops: Map<String, Int>,
 	val log: List<String>,
 )
 
@@ -48,7 +62,10 @@ fun renderReport(report: SimulationReport): String = buildString {
 	appendLine()
 	appendLine("Win rate          : ${pct(report.winRate)} (${report.wins} wins / $losses losses)")
 	appendLine("HP left           : lowest ${report.hpLeftLowest} · mean ${avg(report.hpLeftMean)} · highest ${report.hpLeftHighest}")
-	appendLine("Consumables taken : ${report.consumablesTaken} — not simulated yet")
+	appendLine("Consumables taken : ${report.consumablesTaken} (${avg2(report.consumablesTaken.toDouble() / report.battles)}/battle)")
+	appendLine("XP gained         : mean ${avg(report.xpMean)} per win")
+	appendLine("Gold looted       : mean ${avg(report.goldMean)} per win")
+	appendLine("Drops             : ${report.drops.entries.sortedByDescending { it.value }.joinToString { "${it.key} ×${it.value}" }.ifEmpty { "none" }}")
 	appendLine()
 	appendLine("--- Sample battle: ${if (report.sampleBattle.won) "win" else "loss"}, ${report.sampleBattle.turns} turns ---")
 	report.sampleBattle.log.forEach { appendLine(it) }
@@ -56,3 +73,4 @@ fun renderReport(report: SimulationReport): String = buildString {
 
 private fun pct(value: Double): String = "%.1f".format(Locale.ROOT, value) + "%"
 private fun avg(value: Double): String = "%.1f".format(Locale.ROOT, value)
+private fun avg2(value: Double): String = "%.2f".format(Locale.ROOT, value)
