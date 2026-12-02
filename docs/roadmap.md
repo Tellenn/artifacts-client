@@ -132,7 +132,8 @@ fight (damage bonuses → resistances per element, initiative order with
 HP-pool then random tie-breaks, alternating strikes, 100-turn cap) and
 `runSimulation` spreads [iterations] battles over parallel coroutines, seeded
 per battle, filling the whole report (win rate, HP-left lowest/mean/highest,
-execution time, sample battle). Unit-tested against the docs' worked example
+execution time, sample battle) with a progress callback at each tenth of the
+batch. Unit-tested against the docs' worked example
 and a mocked thor-vs-chicken pair asserting 100% wins over 100 battles.
 Still mocked/missing: consumables (counted as 0), crits, rewards.
 

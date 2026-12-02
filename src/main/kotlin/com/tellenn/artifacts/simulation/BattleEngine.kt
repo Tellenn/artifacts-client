@@ -7,6 +7,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import java.time.Duration
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -35,12 +36,19 @@ object BattleEngine {
 	/** One element's hit in an attack: the element and its final damage. */
 	private data class ElementStrike(val element: String, val damage: Int)
 
+	/** Serializes [runSimulation]'s progress callbacks; they may fire from any battle worker. */
+	private val progressLock = Any()
+
 	/**
 	 * Runs [iterations] battles between [character] and [monster], one parallel
 	 * coroutine per battle, and aggregates the outcomes into a
 	 * [SimulationReport]. With a [seed] the whole batch is reproducible (each
 	 * battle gets its own derived [Random]); without it, every battle rolls
 	 * independently.
+	 *
+	 * [onProgress] is invoked around each tenth of the batch and at completion,
+	 * with `(completedBattles, totalBattles)`. It fires from the battle
+	 * coroutines but is serialized, so non-thread-safe sinks are safe.
 	 *
 	 * Consumables are not simulated yet — the report counts them as 0. The
 	 * report's sample battle is the run closest to the average turn count.
@@ -50,15 +58,23 @@ object BattleEngine {
 		monster: Monster,
 		iterations: Int,
 		seed: Long? = null,
+		onProgress: ((completed: Int, total: Int) -> Unit)? = null,
 	): SimulationReport {
 		require(iterations > 0) { "iterations must be positive (got $iterations)" }
 		val startedAt = System.nanoTime()
+		val progressStep = (iterations + 9) / 10
+		val completedBattles = AtomicInteger()
 
 		val battles = coroutineScope {
 			(0 until iterations).map { index ->
 				async(Dispatchers.Default) {
 					val random = seed?.let { Random(it * 31 + index) } ?: Random.Default
-					simulateRound(character, monster, random)
+					val battle = simulateRound(character, monster, random)
+					val completed = completedBattles.incrementAndGet()
+					if (completed % progressStep == 0 || completed == iterations) {
+						if (onProgress != null) synchronized(progressLock) { onProgress(completed, iterations) }
+					}
+					battle
 				}
 			}.awaitAll()
 		}

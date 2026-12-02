@@ -45,7 +45,10 @@ fun main(args: Array<String>) {
 			println(describeMonster(monster))
 			println()
 
-			val report = BattleEngine.runSimulation(character, monster, iterations)
+			println("Simulating $iterations battles ...")
+			val report = BattleEngine.runSimulation(character, monster, iterations) { completed, total ->
+				println("Simulation progress: $completed/$total battles (${completed * 100 / total}%)")
+			}
 			println()
 			println(renderReport(report))
 		}

@@ -158,6 +158,21 @@ class BattleEngineTest {
 		assertTrue(report.sampleBattle.log.last().endsWith("wins in 29 turns, 64 HP left."))
 	}
 
+	@Test
+	fun `runSimulation reports progress at each tenth of the batch`() = runTest {
+		val thor = sampleCharacter("thor").copy(maxHp = 120, initiative = 100, attackEarth = 4)
+		val chicken = testMonster(hp = 60, initiative = 50, attackWater = 4)
+
+		val progress = mutableListOf<Int>()
+		BattleEngine.runSimulation(thor, chicken, iterations = 100, seed = 7) { completed, _ ->
+			progress += completed
+		}
+
+		// Fires once per decile, each with the exact battle count; order follows
+		// completion, so compare sorted.
+		assertEquals((10..100 step 10).toList(), progress.sorted())
+	}
+
 	private fun testMonster(
 		hp: Int = 100,
 		initiative: Int = 0,
