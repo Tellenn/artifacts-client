@@ -20,6 +20,9 @@ The Maven wrapper is script-only (`.mvn/wrapper/maven-wrapper.properties`); no s
 - `src/test/kotlin/` — tests
 - `src/main/resources/application.yaml` — config (`spring.application.name: artifa`)
 - `pom.xml` — single source of build truth
+- `docs/` — shared project docs: start at `docs/README.md` (architecture, game-API
+  reference, domain object catalog in `docs/objects.md`, feature roadmap in
+  `docs/roadmap.md`). Update docs in the same change as behaviour they describe.
 
 ## Conventions
 

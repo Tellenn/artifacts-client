@@ -1,3 +1,10 @@
 spring:
   application:
     name: artifa
+
+artifa:
+  game-api:
+    base-url: https://api.artifactsmmo.com
+    token: ${ARTIFA_GAME_API_TOKEN:}
+    # Padded onto every server-reported cooldown expiration to absorb clock skew.
+    cooldown-safety-margin: PT0.25S
