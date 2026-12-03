@@ -1,13 +1,26 @@
 package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.pilot.CharacterRole
+import org.springframework.stereotype.Service
 
 /**
  * The job of the [CharacterRole.WOODWORKER] (Kepo, skin `robin_hood`).
  *
- * Intent: woodcutting gathering — fell trees, bank the wood, and feed craft
- * materials to the crafters when they call for them.
- *
- * Intentionally empty for now; the activity is defined with the character engine.
+ * Starter: work the nearest ash tree — fill the bag with ash wood, saw it
+ * all into ash planks at the woodcutting workshop, bank the planks. Later:
+ * feed craft materials to the crafters when they call for them.
  */
-class WoodworkerJob : CharacterJob
+@Service
+class WoodworkerJob(
+	private val work: ResourceProduction,
+) : CharacterJob {
+
+	override val role: CharacterRole = CharacterRole.WOODWORKER
+
+	override suspend fun pass(name: String) = work.pass(name, SPEC)
+
+	companion object {
+		/** Ash trees → ash planks. Codes pinned from the game encyclopedia. */
+		val SPEC = ResourceProduction.Spec(resource = "ash_tree", product = "ash_plank")
+	}
+}

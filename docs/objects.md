@@ -58,8 +58,16 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Represents:** world grid — layers, content type per tile, access conditions,
   transitions.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/maps_and_movement/
-- **Notes:** we will likely cache a local map graph for pathing/group-up logic.
-- **Status:** pinned — pinned (model `GameMap`, verified against live `/maps` payload; local map cache still to build)
+- **Notes:** the local map cache is **landed, Mongo-backed**: `world/MongoWorldGraph`
+  persists every tile (`world_tiles` — canonical `GameMap` JSON payload +
+  pre-rendered walkable grid id per tile, rendered once per sync by
+  `computeGrids`: connected components over non-blocked tiles, restricted
+  never joining standard). Boots read from Mongo, never from the game;
+  `refresh()` re-syncs. The `WorldGraph` built from those records derives
+  the **grid connectivity** (transition edges a→b, b→c, c→d) and renders
+  all-pairs shortest grid chains once — routing is a lookup. Nearest-tile
+  lookups still query `/maps` live.
+- **Status:** pinned — pinned (model `GameMap`, verified against live `/maps` payload)
 
 ## WorldEvent
 

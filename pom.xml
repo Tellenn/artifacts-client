@@ -38,6 +38,24 @@
 			<version>${kotlin.version}</version>
 		</dependency>
 
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-web</artifactId>
+			<version>4.2.0</version>
+		</dependency>
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+			<version>4.2.0</version>
+		</dependency>
+		<!-- Prometheus exposition for the actuator; 1.18.0 = the version pinned by
+		     the spring-boot-starter-parent 4.2.0 BOM (kept explicit per convention). -->
+		<dependency>
+			<groupId>io.micrometer</groupId>
+			<artifactId>micrometer-registry-prometheus</artifactId>
+			<version>1.18.0</version>
+		</dependency>
+
 		<!-- Game API client -->
 		<dependency>
 			<groupId>io.ktor</groupId>
@@ -99,6 +117,11 @@
 			<plugin>
 				<groupId>org.springframework.boot</groupId>
 				<artifactId>spring-boot-maven-plugin</artifactId>
+				<configuration>
+					<!-- BattleSimulatorMainKt is a standalone dev harness, not the boot
+					     app; pin the main class so repackage stays deterministic. -->
+					<mainClass>com.tellenn.artifacts.ArtifaApplicationKt</mainClass>
+				</configuration>
 			</plugin>
 			<plugin>
 				<groupId>org.jetbrains.kotlin</groupId>

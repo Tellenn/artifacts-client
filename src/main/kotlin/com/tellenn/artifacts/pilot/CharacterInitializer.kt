@@ -2,6 +2,7 @@ package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.AddCharacter
+import org.springframework.stereotype.Service
 
 /**
  * Makes the account match [CharacterRoster]: lists our characters and creates
@@ -13,6 +14,7 @@ import com.tellenn.artifacts.api.model.character.AddCharacter
  * delete characters that are not in the roster, and it is idempotent — safe to
  * re-run.
  */
+@Service
 class CharacterInitializer(private val gameApi: GameApi) {
 
 	/** Outcome of one initialization pass. */

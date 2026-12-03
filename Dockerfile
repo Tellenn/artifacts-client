@@ -19,10 +19,12 @@ RUN ./mvnw -q -B package -DskipTests
 FROM eclipse-temurin:25-jre AS runtime
 WORKDIR /app
 
-# spring.application.name=artifa, artifactId artifa -> artifa-0.0.1-SNAPSHOT.jar
-COPY --from=build /app/target/artifa-0.0.1-SNAPSHOT.jar app.jar
+# spring.application.name=artifa, artifactId+version -> artifacts-client-2.0.0.jar
+COPY --from=build /app/target/artifacts-client-2.0.0.jar app.jar
 
 # Spring Boot default HTTP port
 EXPOSE 8080
 
-ENTRYPOINT ["java", "-jar", "app.jar"]
+# sh -c so the container honours the JAVA_OPTS env var (docker-compose sets
+# -Xmx2g -Xms1g); exec makes java PID 1 so signals reach it directly.
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

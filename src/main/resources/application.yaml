@@ -8,3 +8,15 @@ artifa:
     token: ${ARTIFACTS_API_TOKEN:}
     # Padded onto every server-reported cooldown expiration to absorb clock skew.
     cooldown-safety-margin: PT0.25S
+  boot:
+    # The start-up routine (roadmap #1) runs the boot sequence on application
+    # start. Explicit so the test context (no token, no Mongo) stays inert.
+    run-on-startup: true
+
+# Exposed for the Prometheus scraper (see monitoring/prometheus.yml and
+# docs/deployment.md). health also backs the docker-compose healthcheck.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

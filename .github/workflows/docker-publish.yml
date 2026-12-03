@@ -36,5 +36,5 @@ jobs:
 
       - name: Run docker-compose
         env:
-          ARTIFACTS_API_KEY: ${{ secrets.ARTIFACTS_KEY }}
-        run: docker-compose up -d
+          ARTIFACTS_API_TOKEN: ${{ secrets.ARTIFACTS_KEY }}
+        run: docker compose up -d

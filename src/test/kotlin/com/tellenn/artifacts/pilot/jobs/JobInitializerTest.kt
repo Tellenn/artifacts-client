@@ -16,7 +16,10 @@ import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
+import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.MovementService
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -128,7 +131,7 @@ class JobInitializerTest {
 		val banks = listOf(bankTile(x = 4, y = 5, mapId = 271), bankTile(x = 20, y = 20, mapId = 300))
 		val (gameApi, requests) = gameApi(character, banks)
 
-		val after = JobInitializer(gameApi).initialize("Kepo")
+		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi)).initialize("Kepo")
 
 		assertEquals("Kepo", after.name)
 		assertEquals(
@@ -138,10 +141,10 @@ class JobInitializerTest {
 				"my/Kepo/action/move",
 				"my/Kepo/action/bank/deposit/item",
 				"my/Kepo/action/bank/deposit/gold",
-				"characters/Kepo",
 			),
 			requests.map { it.second },
-			"the call chain must be: fetch, find bank, move, deposit items, deposit gold, refresh",
+			"the call chain must be: fetch, find bank, move, deposit items, deposit gold — " +
+				"the deposit responses carry the refreshed character, no extra fetch needed",
 		)
 
 		val bodies = requests.associate { it.second to it.third }
@@ -156,13 +159,13 @@ class JobInitializerTest {
 		val character = sampleCharacter(name = "Kepo", x = 4, y = 5, mapId = 271, gold = 0)
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		val after = JobInitializer(gameApi).initialize("Kepo")
+		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi)).initialize("Kepo")
 
 		assertEquals("Kepo", after.name)
 		assertEquals(
-			listOf("characters/Kepo", "maps", "characters/Kepo"),
+			listOf("characters/Kepo", "maps"),
 			requests.map { it.second },
-			"no move and no deposits should happen",
+			"no move and no deposits should happen — the snapshot as fetched is the refreshed state",
 		)
 	}
 }

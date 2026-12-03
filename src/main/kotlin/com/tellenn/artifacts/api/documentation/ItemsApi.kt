@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.services.wireName
 
 /**
  * The item catalog (`/items`): reference data, not subject to any cooldown.
@@ -28,22 +29,11 @@ class ItemsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 			minLevel?.let { put("min_level", it.toString()) }
 			maxLevel?.let { put("max_level", it.toString()) }
 			type?.let { put("type", it) }
-			craftSkill?.let { put("craft_skill", it.serialName) }
+			craftSkill?.let { put("craft_skill", it.wireName) }
 			craftMaterial?.let { put("craft_material", it) }
 		},
 	)
 
 	/** One catalog entry by code. */
 	suspend fun get(code: String): Item = fetch("items/$code")
-
-	private val CraftSkill.serialName: String
-		get() = when (this) {
-			CraftSkill.WEAPONCRAFTING -> "weaponcrafting"
-			CraftSkill.GEARCRAFTING -> "gearcrafting"
-			CraftSkill.JEWELRYCRAFTING -> "jewelrycrafting"
-			CraftSkill.COOKING -> "cooking"
-			CraftSkill.WOODCUTTING -> "woodcutting"
-			CraftSkill.MINING -> "mining"
-			CraftSkill.ALCHEMY -> "alchemy"
-		}
 }
