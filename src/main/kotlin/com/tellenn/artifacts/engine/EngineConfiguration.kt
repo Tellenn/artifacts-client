@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.boot.BootRoutine
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
+import com.tellenn.artifacts.realtime.WorldListener
 import com.tellenn.artifacts.world.WorldGraphProvider
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.context.annotation.Bean
@@ -35,5 +36,6 @@ class EngineConfiguration {
 		roster: CharacterInitializer,
 		jobs: JobInitializer,
 		engine: JobEngine,
-	): BootRoutine = BootRoutine(gameApi, world, roster, jobs, engine)
+		listener: WorldListener,
+	): BootRoutine = BootRoutine(gameApi, world, roster, jobs, engine, listener)
 }

@@ -15,6 +15,7 @@ import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
+import com.tellenn.artifacts.realtime.WorldListener
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.support.emptyWorld
@@ -29,6 +30,9 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -131,7 +135,11 @@ class BootRoutineTest {
 		}
 	}
 
-	private fun routine(gameApi: GameApi, world: FakeWorld) = BootRoutine(
+	private fun routine(
+		gameApi: GameApi,
+		world: FakeWorld,
+		listener: WorldListener = mock(WorldListener::class.java),
+	) = BootRoutine(
 		gameApi,
 		world,
 		CharacterInitializer(gameApi),
@@ -139,15 +147,18 @@ class BootRoutineTest {
 		// No jobs: every roster character logs idle, so the boot script stays
 		// deterministic (loop behavior has its own JobEngineTest).
 		JobEngine(CharacterManager(), emptyList()),
+		listener,
 	)
 
 	@Test
 	fun `boot validates the token, syncs the world, ensures the roster and normalizes everyone`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val world = FakeWorld(failFirstRefresh = false)
+		val listener = mock(WorldListener::class.java)
 
-		routine(gameApi, world).awaitBoot()
+		routine(gameApi, world, listener).awaitBoot()
 
+		verify(listener).start()
 		assertEquals(1, world.refreshes, "the world graph must be synced exactly once")
 		assertEquals("my/rates", requests.first(), "token validation must be the first call")
 		assertEquals("my/characters", requests[1], "the roster check must precede any character work")
@@ -176,6 +187,20 @@ class BootRoutineTest {
 
 		assertEquals(2, world.refreshes, "the world sync must be retried after failing once")
 		assertEquals(2, requests.count { it == "my/rates" }, "a retry re-runs the whole sequence, token validation included")
+	}
+
+	@Test
+	fun `a listener start failure does not fail or retry boot`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val world = FakeWorld(failFirstRefresh = false)
+		val listener = mock(WorldListener::class.java)
+		doThrow(IllegalStateException("websocket unavailable")).`when`(listener).start()
+
+		routine(gameApi, world, listener).awaitBoot()
+
+		verify(listener).start()
+		assertEquals(1, world.refreshes)
+		assertEquals(1, requests.count { it == "my/rates" }, "boot must not retry because the listener failed")
 	}
 
 	@Test

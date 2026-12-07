@@ -8,6 +8,16 @@ artifa:
     token: ${ARTIFACTS_API_TOKEN:}
     # Padded onto every server-reported cooldown expiration to absorb clock skew.
     cooldown-safety-margin: PT0.25S
+  realtime:
+    base-url: wss://realtime.artifactsmmo.com
+    subscriptions:
+      - event_spawn
+      - event_removed
+      - announcement
+      - version
+      - account_log
+    # The world listener is report-only and starts best-effort after boot step 5.
+    enabled: true
   boot:
     # The start-up routine (roadmap #1) runs the boot sequence on application
     # start. Explicit so the test context (no token, no Mongo) stays inert.

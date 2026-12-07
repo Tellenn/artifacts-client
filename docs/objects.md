@@ -73,8 +73,12 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 - **Represents:** a time-limited game event (exclusive monsters/resources/NPCs).
   Received via the websocket and/or polled.
-- **Upstream:** https://docs.artifactsmmo.com/concepts/events/
-- **Status:** pinned — pinned (models `Event`/`ActiveEvent`; WS delivery still to plan in the world-listener feature)
+- **Upstream:** https://docs.artifactsmmo.com/concepts/events/ — catalog at
+  `GET /events`, live instances at `GET /events/active`; WS delivery via the
+  `event_spawn`/`event_removed` subscriptions (see
+  [game-api.md](game-api.md)#websocket-realtime).
+- **Status:** pinned — models `Event`/`ActiveEvent`; WS delivery detailed in
+  the world-listener feature (#5)
 
 ## Bank
 
@@ -143,9 +147,28 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 ## WsEnvelope (websocket message)
 
 - **Represents:** the wrapper for messages arriving on the game websocket —
-  world events and notifications. Exact schema pinned from upstream when the
-  world-listener feature is planned.
-- **Status:** stub
+  world events and notifications.
+- **Upstream:** https://docs.artifactsmmo.com/members/websockets/ (verified
+  2026-12): every message is `{ "type": <code>, "data": <schema> }`; `data`
+  reuses the HTTP API schema where one exists.
+- **Shape:** `type` (subscription-code string) + `data` decoded per code —
+  `ActiveEvent` for `event_spawn`/`event_removed`, `GameLog` for
+  `account_log`; `announcement`/`version` are not schema'd upstream, their
+  exact payload is pinned at implementation. Unknown codes decode as raw
+  JSON, are logged and dropped — never fatal.
+- **Status:** pinned — decoded by the world listener (#5).
+
+## WorldEventRecord (event-store document)
+
+- **Represents:** one persisted notification — the log/event store backing
+  #6's event feed and activity history. Local-only object, no upstream.
+- **Shape:** `type` (subscription code), `payload` (decoded data),
+  `receivedAt`. The **active-events view** is derived, never read straight
+  off the feed: `event_spawn`/`event_removed` deltas plus one
+  `GET /events/active` refetch after every (re)connect, so a disconnect
+  cannot leave it stale. Documents are pruned lazily on write past a
+  30-day feed retention (`MongoWorldEventStore.FEED_RETENTION`).
+- **Status:** shaped — defined by the world-listener detailing (#5).
 
 ## SimulationReport / SampleBattle
 

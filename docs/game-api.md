@@ -44,6 +44,24 @@ quote the upstream page rather than paraphrasing it loosely.
   `started_at`, `expiration`, `reason`) — the per-character timegate consumes it.
 - Our current rate limits are visible via `GET /my/rates`.
 
+## Websocket (realtime) — verified 2026-12
+
+- **Members-only** feature: https://docs.artifactsmmo.com/members/websockets/
+  (the artifa account is subscribed). Beta/sandbox servers have their own
+  realtime hosts.
+- Server: `wss://realtime.artifactsmmo.com`.
+- Auth = the **first message after connect**:
+  `{"token": <token>, "subscriptions": [<codes>]}`; omitting `subscriptions`
+  receives every notification.
+- Every server message is `{ "type": <code>, "data": <schema> }` — `data`
+  reuses the HTTP API schema where one exists (`ActiveEventSchema` for the
+  event codes, `LogSchema` for `account_log`, `GEOrderSchema` for GE codes).
+- Codes we subscribe to (v1): `event_spawn`, `event_removed`, `announcement`,
+  `version`, `account_log`. Full catalog on the upstream page (raids,
+  grandexchange, pending items, achievements, season rewards,
+  online_characters, test).
+- Free fallback without membership: poll `GET /events/active`.
+
 ## Client implementation (this repo)
 
 - HTTP stack: **Ktor client (CIO)** + **kotlinx-serialization** — coroutine-native, fits the

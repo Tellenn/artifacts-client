@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.engine.JobEngine
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
+import com.tellenn.artifacts.realtime.WorldListener
 import com.tellenn.artifacts.world.WorldGraphProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -35,6 +36,8 @@ import kotlin.time.Duration.Companion.minutes
  *  5. **loops** — [JobEngine.startAll]: one control loop per roster
  *     character whose role has a job (the fighter and crafter stay idle
  *     until their activities are defined).
+ *  6. **world listener** — best-effort realtime start; a listener failure must
+ *     never fail or retry the boot sequence.
  *
  * Decisions (see docs/roadmap.md #1):
  *  - **Fresh start each boot.** The game server is the persistence layer
@@ -52,6 +55,7 @@ class BootRoutine(
 	private val roster: CharacterInitializer,
 	private val jobs: JobInitializer,
 	private val engine: JobEngine,
+	private val worldListener: WorldListener,
 	private val retryDelay: Duration = 10.minutes,
 ) : ApplicationRunner, AutoCloseable {
 
@@ -79,6 +83,11 @@ class BootRoutine(
 		jobs.initializeAll()
 		log.info("Crew normalized; starting the character loops…")
 		engine.startAll()
+		try {
+			worldListener.start()
+		} catch (failure: Exception) {
+			log.warn("World listener could not be started; continuing without it.", failure)
+		}
 	}
 
 	/**

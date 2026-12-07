@@ -62,7 +62,7 @@ class CharacterInitializerTest {
 		assertEquals(CharacterRole.CRAFTER, CharacterRoster.RENOIR.role)
 		assertEquals(CharacterRole.FIGHTER, CharacterRoster.CLOUD.role)
 		assertEquals(CharacterRole.ALCHEMIST_COOK, CharacterRoster.AERITH.role)
-		assertEquals(CharacterRole.MINER, CharacterRoster.GUSTAVE.role)
+		assertEquals(CharacterRole.MINER, CharacterRoster.TELLENN.role)
 	}
 
 	@Test

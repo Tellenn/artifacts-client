@@ -1,7 +1,10 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.event.ActiveEvent
+import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.pilot.CharacterRole
+import java.time.Instant
 
 /**
  * The report API's view objects (roadmap #6) — exactly what the front-end
@@ -102,3 +105,58 @@ data class BankItemView(
 	val code: String,
 	val quantity: Int,
 )
+
+/** `GET /report/events` — the recent persisted feed plus the derived live view. */
+data class WorldEventsReport(
+	val events: List<WorldEventView>,
+	val activeEvents: List<ActiveEventView>,
+)
+
+/** One persisted notification; [payload] is the raw JSON text of its `data`. */
+data class WorldEventView(
+	val type: String,
+	val payload: String,
+	val receivedAt: Instant,
+)
+
+/** One active world event and the map coordinates the report front-end needs. */
+data class ActiveEventView(
+	val name: String,
+	val code: String,
+	val map: ActiveEventMapView,
+	val previousMap: ActiveEventMapView,
+	val duration: Int,
+	val expiration: String,
+	val createdAt: String,
+) {
+	companion object {
+		fun from(event: ActiveEvent) = ActiveEventView(
+			name = event.name,
+			code = event.code,
+			map = ActiveEventMapView.from(event.map),
+			previousMap = ActiveEventMapView.from(event.previousMap),
+			duration = event.duration,
+			expiration = event.expiration,
+			createdAt = event.createdAt,
+		)
+	}
+}
+
+/** Map reference embedded in an [ActiveEventView]. */
+data class ActiveEventMapView(
+	val mapId: Int,
+	val x: Int,
+	val y: Int,
+	val layer: String,
+	val skin: String,
+) {
+	companion object {
+		fun from(map: GameMap) = ActiveEventMapView(
+			mapId = map.mapId,
+			x = map.x,
+			y = map.y,
+			layer = map.layer.name,
+			skin = map.skin,
+		)
+	}
+}

@@ -3,6 +3,8 @@ package com.tellenn.artifacts.report
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.realtime.ActiveEventState
+import com.tellenn.artifacts.realtime.WorldEventStore
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.engine.CharacterManager
 import org.springframework.stereotype.Service
@@ -20,6 +22,8 @@ class ReportService(
 	private val bus: InterCharacterBus,
 	private val manager: CharacterManager,
 	private val bank: BankService,
+	private val eventStore: WorldEventStore,
+	private val activeEvents: ActiveEventState,
 ) {
 
 	/** The crew and its loops: who runs, who idles. */
@@ -56,4 +60,20 @@ class ReportService(
 	suspend fun bank(): List<BankItemView> = bank.contents()
 		.map { (code, quantity) -> BankItemView(code, quantity) }
 		.sortedByDescending { it.quantity }
+
+	/** The latest world notifications and the separately derived active-event view. */
+	suspend fun events(limit: Int = 100): WorldEventsReport = WorldEventsReport(
+		events = eventStore.recent(limit.coerceIn(1, MAX_EVENT_FEED_SIZE)).map { record ->
+			WorldEventView(
+				type = record.type,
+				payload = record.payload,
+				receivedAt = record.receivedAt,
+			)
+		},
+		activeEvents = activeEvents.snapshot().map { ActiveEventView.from(it) },
+	)
+
+	companion object {
+		const val MAX_EVENT_FEED_SIZE = 500
+	}
 }

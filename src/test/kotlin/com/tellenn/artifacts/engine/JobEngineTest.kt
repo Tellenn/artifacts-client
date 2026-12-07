@@ -14,7 +14,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.time.Duration.Companion.minutes
 
 class JobEngineTest {
 
@@ -61,7 +60,7 @@ class JobEngineTest {
 		}
 		val engine = JobEngine(CharacterManager(), listOf(job))
 
-		launch { engine.loop(CharacterRoster.GUSTAVE, job) }
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
 
 		assertEquals(3, job.passes.get(), "pass 1 fails, pass 2 succeeds, pass 3 stops the loop")

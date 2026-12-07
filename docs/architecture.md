@@ -34,7 +34,7 @@
 | **World store (Mongo)** | Pre-rendered world graph: every tile persisted with its walkable grid, synced once from `/maps` | in progress — sync, grids, routing done; boot-time sync hook pending |
 | **Character engine** | One coroutine-driven control loop per character (5 max), executing its current plan | in progress — `JobEngine` + starter jobs for **all five roles** landed (gatherers, fighter-tasks, crafter-progression); loop interrupt story for #4/#5 open — see [roadmap.md](roadmap.md) |
 | **Inter-character bus** | The chunked work queue between character loops: needs split into ≤80-unit chunks, claimed (locked) and banked by gatherers — locks and progress observable | in progress — material work queue landed, group-up deferred — see [roadmap.md](roadmap.md) |
-| **World listener** | Websocket client receiving world events / notifications, feeding them to the engine | planned |
+| **World listener** | Websocket client (`wss://realtime.artifactsmmo.com`) receiving world events / notifications, persisting them to the event store for the report API; engine reactions deferred | detailed — see [roadmap.md](roadmap.md) |
 | **Report API** | REST endpoints (`/report/...`) consumed by the front-end | in progress — v1 polling endpoints landed (status, work queue with locks, characters, bank) — see [roadmap.md](roadmap.md) |
 
 ## Concurrency model (direction)
@@ -44,7 +44,8 @@
   structured under a single supervisor scope so a crash takes down and restarts
   the affected character only.
 - **Threads** where the runtime wants them (blocking HTTP client dispatcher,
-  Netty/event-loop for the websocket, Mongo driver) — coroutines sit on top.
+  Ktor CIO engine's event loop for the websocket, Mongo driver) —
+  coroutines sit on top.
 - Inter-character messaging via Kotlin `Channel`s / `Flow`s rather than shared
   mutable state; the bus is the only cross-character coordination point.
 

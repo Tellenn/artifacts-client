@@ -184,14 +184,65 @@ multi-character combat.
 
 ## 5. World listener (websocket)
 
-**Status:** planned (stub)
+**Status:** in progress
 
-Connects to the game websocket, receives **world events and notifications**
-(e.g. an event spawning a special monster), and feeds them into the engine /
-report store.
+Connects to `wss://realtime.artifactsmmo.com` (**members-only** — the account
+is subscribed) and persists world events and account notifications into a
+Mongo event store: the log/event store #6 deferred to this feature, source
+of its event feed and activity history. Report-only in v1 — the engine does
+not react to events yet.
 
-Open questions: exact message schema (pin from upstream when detailing),
-reconnect policy, and who consumes events (engine reactions vs report-only).
+- **Transport** — Ktor websocket client (`ktor-client-websockets-jvm` at the
+  pinned `ktor.version`, CIO engine — same stack as the HTTP client). One
+  supervised coroutine under the engine scope, same crash-isolation rule as
+  the character loops: connect → send `{"token", "subscriptions"}` → receive
+  loop. A connect/receive failure logs and reconnects with capped
+  exponential backoff, never propagates — the listener being down never
+  takes boot or the loops with it.
+- **Subscriptions v1** — `event_spawn`, `event_removed` (`ActiveEventSchema`),
+  `announcement`, `version`, `account_log` (a `LogSchema` per action by our
+  characters — the activity-history source #6 wanted). The list is explicit,
+  not "everything": new upstream codes must be reviewed before they leak
+  into the store. GE/raid codes land with their features (#4 group-up).
+- **Envelope** — every message is `{type, data}` (kotlinx-serialization);
+  `data` reuses the HTTP API schemas (`ActiveEvent`, `GameLog`, …). Unknown
+  types are logged and dropped, never fatal.
+- **Reconciliation** — after every (re)connect, one `GET /events/active`
+  refetch rebuilds the active-event view, so spawns/expirations missed
+  while disconnected never leave it stale. The active-events view is derived
+  (spawn/remove deltas + this refetch), never the raw feed alone.
+- **Event store** — Mongo `world_events`: every decoded notification
+  persisted (`type`, `payload`, `receivedAt`), pruned lazily on write past a
+  30-day retention. See the [WorldEventRecord](objects.md) definition.
+- **Report surface** — `GET /report/events` (recent feed + active events)
+  extending `ReportController`/`ReportViews` (#6 follow-up, same change).
+- **Wiring** — `artifa.realtime.base-url|subscriptions|enabled` in
+  `application.yaml`, token shared with the game-api config; the boot
+  routine starts it best-effort after step 5 (listener down ≠ boot down);
+  disabled in the test context like `run-on-startup`.
+
+Decisions:
+- **WS over polling** — the account is a member; polling `GET /events/active`
+  survives only as the reconnect-reconciliation read, not a transport.
+- **Ktor over a second WS stack** (OkHttp/Netty) — one client dependency
+  family, and the receive loop is a coroutine in the engine scope like
+  everything else.
+- **Report-only v1** — engine reactions (the fighter diverting to an event
+  monster, group-up on `raid_started`) stay stubs until #3's
+  pass-interrupt story exists; the store is the seam they will read from.
+
+**Delayed: world-event priority logic** — with engine reactions (#3's
+interrupt story) comes the ranking pass over active events: which events
+are worth reacting to at all (value vs crew capability — monster level
+against the fighter's gate, resource against the gatherers), travel time
+from whoever is free, and remaining duration before expiration — deciding
+who reacts to which event, in what order, and when an event is not worth
+diverting a pass. Needs the event store's data (spawn/expiry history) to
+have anything to rank against; that is what v1 accumulates.
+
+Open questions: none blocking implementation. Event-reaction semantics
+(who may interrupt a pass, for which event) wait on #3's interrupt story —
+the delayed priority logic above is its first consumer.
 
 ## 6. Report API (front-end endpoints)
 

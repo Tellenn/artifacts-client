@@ -12,7 +12,10 @@ import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.support.FakeWorldEventStore
+import com.tellenn.artifacts.support.sampleActiveEvent
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -62,8 +65,13 @@ class ReportServiceTest {
 		return GameApi(GameApiConfig(), GameApiHttp(GameApiConfig(), json, HttpClient(engine)))
 	}
 
-	private fun service(gameApi: GameApi, bus: InterCharacterBus, manager: CharacterManager) =
-		ReportService(gameApi, bus, manager, BankService(gameApi))
+	private fun service(
+		gameApi: GameApi,
+		bus: InterCharacterBus,
+		manager: CharacterManager,
+		store: FakeWorldEventStore = FakeWorldEventStore(),
+		activeEvents: ActiveEventState = ActiveEventState(),
+	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents)
 
 	@Test
 	fun `the status lists every crew member and its live loop`() {
@@ -137,5 +145,31 @@ class ReportServiceTest {
 			listOf(BankItemView("copper", 30), BankItemView("copper_bar", 4)),
 			views,
 		)
+	}
+
+	@Test
+	fun `the events view returns the latest feed and the separate active view`() = runTest {
+		val store = FakeWorldEventStore()
+		store.append("announcement", """{"message":"maintenance"}""")
+		store.append("account_log", """{"character":"Gustave"}""")
+		val active = sampleActiveEvent(code = "goblin", mapId = 7, x = 4, y = 5)
+		val activeEvents = ActiveEventState().apply { spawn(active) }
+
+		val report = service(
+			gameApi(emptyMap(), emptyMap()),
+			InterCharacterBus(),
+			CharacterManager(),
+			store,
+			activeEvents,
+		).events(limit = 1)
+
+		assertEquals(1, report.events.size)
+		assertEquals("account_log", report.events.single().type)
+		assertEquals("""{"character":"Gustave"}""", report.events.single().payload)
+		assertEquals(1, report.activeEvents.size)
+		assertEquals("goblin", report.activeEvents.single().code)
+		assertEquals(7, report.activeEvents.single().map.mapId)
+		assertEquals(4, report.activeEvents.single().map.x)
+		assertEquals(5, report.activeEvents.single().map.y)
 	}
 }

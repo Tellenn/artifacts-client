@@ -3,6 +3,7 @@ package com.tellenn.artifacts.report
 import kotlinx.coroutines.runBlocking
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 
 /**
@@ -11,7 +12,8 @@ import org.springframework.web.bind.annotation.RestController
  * - `GET /report/status` — the crew and its loops (no game reads);
  * - `GET /report/queue` — the work queue with its locks and progress (#4);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
- * - `GET /report/bank` — the shared bank's contents.
+ * - `GET /report/bank` — the shared bank's contents;
+ * - `GET /report/events` — the recent world-event feed and active events.
  *
  * Polling v1: the front-end fetches on its own cadence — SSE/websocket is
  * a follow-up if polling ever gets heavy. No auth: the endpoints sit
@@ -36,4 +38,8 @@ class ReportController(
 
 	@GetMapping("/bank")
 	fun bank(): List<BankItemView> = runBlocking { reports.bank() }
+
+	@GetMapping("/events")
+	fun events(@RequestParam(defaultValue = "100") limit: Int): WorldEventsReport =
+		runBlocking { reports.events(limit) }
 }

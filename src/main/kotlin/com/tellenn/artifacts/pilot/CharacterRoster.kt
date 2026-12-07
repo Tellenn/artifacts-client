@@ -24,10 +24,10 @@ object CharacterRoster {
 	val RENOIR = CharacterDefinition(name = "Renoir", role = CharacterRole.CRAFTER, skin = "necromancer")
 	val CLOUD = CharacterDefinition(name = "Cloud", role = CharacterRole.FIGHTER, skin = "vip_founder")
 	val AERITH = CharacterDefinition(name = "Aerith", role = CharacterRole.ALCHEMIST_COOK, skin = "sorcerer")
-	val GUSTAVE = CharacterDefinition(name = "Gustave", role = CharacterRole.MINER, skin = "gold_founder")
+	val TELLENN = CharacterDefinition(name = "Tellenn", role = CharacterRole.MINER, skin = "gold_founder")
 
 	/** The full five-character crew, in deliberate order (creation order, loop start order). */
-	val all: List<CharacterDefinition> = listOf(KEPO, RENOIR, CLOUD, AERITH, GUSTAVE)
+	val all: List<CharacterDefinition> = listOf(KEPO, RENOIR, CLOUD, AERITH, TELLENN)
 
 	/** Roster entry by character name, case-sensitive as the game API is. */
 	fun byName(name: String): CharacterDefinition? = all.firstOrNull { it.name == name }

@@ -1,13 +1,19 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.realtime.WorldEventRecord
+import com.tellenn.artifacts.realtime.WorldEventStore
+import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
+import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc
 import org.springframework.http.MediaType
+import org.springframework.test.context.bean.override.mockito.MockitoBean
 import org.springframework.test.web.servlet.MockMvc
 import org.springframework.test.web.servlet.get
+import java.time.Instant
 
 /**
  * The report routes over the REAL application context — no game API
@@ -20,6 +26,9 @@ class ReportControllerTest @Autowired constructor(
 	private val mockMvc: MockMvc,
 	private val bus: InterCharacterBus,
 ) {
+
+	@MockitoBean
+	private lateinit var eventStore: WorldEventStore
 
 	@Test
 	fun `the queue endpoint serves the work chunks with their locks`() {
@@ -39,6 +48,29 @@ class ReportControllerTest @Autowired constructor(
 			jsonPath("$[0].state") { value("LOCKED") }
 			jsonPath("$[0].claimedBy") { value("Gustave") }
 		}
+	}
+
+	@Test
+	fun `the events endpoint serves the recent feed and active view`() = runBlocking {
+		val record = WorldEventRecord(
+			type = "announcement",
+			payload = """{"message":"maintenance"}""",
+			receivedAt = Instant.parse("2026-12-01T00:00:00Z"),
+		)
+		`when`(eventStore.recent(2)).thenReturn(listOf(record))
+
+		mockMvc.get("/report/events?limit=2") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$.events.length()") { value(1) }
+			jsonPath("$.events[0].type") { value("announcement") }
+			jsonPath("$.events[0].payload") { value("""{"message":"maintenance"}""") }
+			jsonPath("$.events[0].receivedAt") { value("2026-12-01T00:00:00Z") }
+			jsonPath("$.activeEvents.length()") { value(0) }
+		}
+		Unit
 	}
 
 	@Test
