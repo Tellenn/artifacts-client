@@ -90,6 +90,14 @@
 			<version>4.2.0</version>
 			<scope>test</scope>
 		</dependency>
+		<!-- MockMvc + the report-endpoint slice (Boot 4 moved it out of the
+		     aggregate test starter into this focused one). -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-webmvc-test</artifactId>
+			<version>4.2.0</version>
+			<scope>test</scope>
+		</dependency>
 		<dependency>
 			<groupId>org.jetbrains.kotlin</groupId>
 			<artifactId>kotlin-test-junit5</artifactId>

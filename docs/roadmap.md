@@ -195,13 +195,29 @@ reconnect policy, and who consumes events (engine reactions vs report-only).
 
 ## 6. Report API (front-end endpoints)
 
-**Status:** planned (stub)
+**Status:** in progress — v1 polling endpoints landed
 
-REST endpoints consumed by the report front-end: character status, inventory,
-progress, activity history, event feed.
+REST endpoints under `/report` (`report/ReportController`), consumed by the
+report front-end — read-only views (`report/ReportViews`) over in-process
+state plus fresh free game reads:
 
-Open questions: endpoint shape, polling vs SSE/websocket for the report
-front-end, auth needs.
+- `GET /report/status` — the crew and its loops (roster roles, who runs);
+- `GET /report/queue` — **the work queue with its locks and progress** (#4:
+  chunk id, recipient/requester, item, quantity, banked units, OPEN/LOCKED,
+  claimer);
+- `GET /report/characters` — the crew's live data (position, HP, gold,
+  wisdom, task, inventory, skill levels — one free read per member);
+- `GET /report/bank` — the shared bank's contents, biggest stacks first.
+
+Decisions:
+- **Polling v1** — the front-end fetches on its own cadence; SSE/websocket
+  is a follow-up if polling gets heavy (the queue and loops change slowly).
+- **No auth** — the endpoints sit behind the deployment's reverse proxy
+  (docs/deployment.md), same trust as the actuator.
+- **No history yet** — activity history and an event feed need a log/event
+  store; the event feed will come with the world listener (#5).
+
+Open questions: none blocking; history/event-feed shape waits on #5.
 
 ## 7. Battle simulator
 

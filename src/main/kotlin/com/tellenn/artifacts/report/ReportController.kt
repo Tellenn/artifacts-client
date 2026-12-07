@@ -1,0 +1,39 @@
+package com.tellenn.artifacts.report
+
+import kotlinx.coroutines.runBlocking
+import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RestController
+
+/**
+ * The report front-end's endpoints (roadmap #6), under `/report`:
+ *
+ * - `GET /report/status` — the crew and its loops (no game reads);
+ * - `GET /report/queue` — the work queue with its locks and progress (#4);
+ * - `GET /report/characters` — the crew's live data (fresh free reads);
+ * - `GET /report/bank` — the shared bank's contents.
+ *
+ * Polling v1: the front-end fetches on its own cadence — SSE/websocket is
+ * a follow-up if polling ever gets heavy. No auth: the endpoints sit
+ * behind the deployment's reverse proxy (docs/deployment.md), same as the
+ * actuator. The two game-reading endpoints block their request thread for
+ * a handful of free reads — fine at report-polling rates.
+ */
+@RestController
+@RequestMapping("/report")
+class ReportController(
+	private val reports: ReportService,
+) {
+
+	@GetMapping("/status")
+	fun status(): CrewStatus = reports.status()
+
+	@GetMapping("/queue")
+	fun queue(): List<WorkChunkView> = reports.queue()
+
+	@GetMapping("/characters")
+	fun characters(): List<CharacterStatus> = runBlocking { reports.characters() }
+
+	@GetMapping("/bank")
+	fun bank(): List<BankItemView> = runBlocking { reports.bank() }
+}
