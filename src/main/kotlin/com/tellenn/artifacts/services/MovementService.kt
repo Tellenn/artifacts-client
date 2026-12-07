@@ -1,0 +1,254 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.map.MapTransition
+import com.tellenn.artifacts.world.WorldGraph
+import com.tellenn.artifacts.world.WorldGraphProvider
+import kotlinx.serialization.ExperimentalSerializationApi
+import kotlinx.serialization.serializer
+import org.springframework.stereotype.Service
+import kotlin.math.abs
+
+/** One leg of a planned route. */
+sealed interface RouteLeg {
+
+	/** Walk to [destination]: one move action — the game pathfinds within the walkable grid. */
+	data class Walk(val destination: GameMap) : RouteLeg
+
+	/** Go through the transition hosted on [through], landing on [to]. */
+	data class Through(val through: GameMap, val to: MapTransition) : RouteLeg
+}
+
+/**
+ * High-level movement: callers say where they want a character to be, and this
+ * service resolves the destination and paces the API calls. It sits on top of
+ * the raw API client so the pilot loops never deal with tiles-by-hand.
+ *
+ * Every entry point takes the character's current data as given (the caller
+ * owns data freshness) and returns the character's post-move data — the same
+ * snapshot untouched when no move was needed.
+ *
+ * Routing model, pinned from https://docs.artifactsmmo.com/concepts/maps_and_movement/ :
+ * a move is A*-pathed by the game within one walkable grid, and transitions
+ * are the only links between grids. Routes are planned over the pre-rendered
+ * world graph ([WorldGraphProvider] — tiles and their walkable grids,
+ * persisted in Mongo, rendered once per world sync): the grid connectivity
+ * (a → b, b → c, c → d) and the shortest chain between every pair of grids
+ * are pre-rendered in the graph, so planning is a lookup plus a
+ * nearest-entrance pick per hop. A walk is only ever emitted within one
+ * grid, so a planned route cannot hit 595 "No path available" — same-layer
+ * or not, wrong grids are unreachable by construction.
+ */
+@Service
+class MovementService(
+	private val gameApi: GameApi,
+	private val world: WorldGraphProvider,
+) {
+
+	/**
+	 * Move to the nearest tile hosting [contentType] (optionally one whose
+	 * content code is [contentCode]), preferring tiles on the character's
+	 * current layer. A cross-layer destination is reached by map id.
+	 */
+	suspend fun moveToNearest(
+		character: Character,
+		contentType: MapContentType,
+		contentCode: String? = null,
+	): Character = moveTo(character, nearestTile(character, contentType, contentCode))
+
+	/**
+	 * Move to the nearest tile whose content code is [contentCode], whatever
+	 * hosts it (monster, resource, NPC, …) — the game resolves the type, so the
+	 * caller doesn't have to.
+	 */
+	suspend fun moveToNearest(character: Character, contentCode: String): Character =
+		moveTo(character, nearestTile(character, contentCode = contentCode))
+
+	/**
+	 * Move to [tile]. A no-op returning the snapshot when the character is
+	 * already parked on it; a cross-layer destination goes by map id.
+	 */
+	suspend fun moveTo(character: Character, tile: GameMap): Character {
+		if (character.mapId == tile.mapId && character.x == tile.x && character.y == tile.y) {
+			return character
+		}
+		val moved = if (tile.layer != character.layer) {
+			gameApi.actions.characters.move(character.name, x = tile.x, y = tile.y, mapId = tile.mapId)
+		} else {
+			gameApi.actions.characters.move(character.name, x = tile.x, y = tile.y)
+		}
+		return moved.character
+	}
+
+	/**
+	 * Execute the transition hosted on the character's current tile (cave,
+	 * dungeon, interior — see the tile's `interactions.transition`). Guards
+	 * against a tile without a transition using live tile data, not the
+	 * snapshot, so the check is exact; access conditions (gold, items) are
+	 * left for the game to enforce.
+	 */
+	suspend fun transition(character: Character): Character {
+		val tile = gameApi.docs.maps.getById(character.mapId)
+		checkNotNull(tile.interactions.transition) {
+			"The tile \"${tile.name}\" (${character.layer} ${character.x},${character.y}) hosts no transition."
+		}
+		return gameApi.actions.characters.transition(character.name).character
+	}
+
+	/**
+	 * Travel from [character] to [target], executing whatever the route needs:
+	 * nothing when already there, one walk when the game can path it, or a
+	 * chain of walks and transitions across disconnected grids. Returns the
+	 * character's post-travel data.
+	 */
+	suspend fun travelTo(character: Character, target: GameMap): Character {
+		var current = character
+		for (leg in planRoute(character, target)) {
+			current = when (leg) {
+				is RouteLeg.Walk -> moveTo(current, leg.destination)
+				is RouteLeg.Through -> transition(current)
+			}
+		}
+		return current
+	}
+
+	/**
+	 * The chain of walkable grids between the character's tile and the
+	 * target's — e.g. `[a, b, c, d]` means "to go from grid a to grid d, pass
+	 * through b and c". A single element when both tiles share one grid.
+	 * Fails loudly when either tile is blocked/unknown or the grids are not
+	 * connected.
+	 */
+	suspend fun planGridRoute(character: Character, target: GameMap): List<Int> {
+		val graph = world.world()
+		val fromGrid = tileGrid(graph, character.mapId, "from", character.x, character.y)
+		val toGrid = tileGrid(graph, target.mapId, "to", target.x, target.y)
+		return checkNotNull(gridChain(graph, character, target, fromGrid, toGrid)) {
+			"No route from map ${character.mapId} (${character.x},${character.y}, grid $fromGrid) " +
+				"to map ${target.mapId} (${target.x},${target.y}, grid $toGrid): " +
+				"no chain of the ${graph.transitions.size} world transitions connects these grids."
+		}
+	}
+
+	/**
+	 * Plan (without executing) how to get from [character] to [target]:
+	 * no legs when already there; a single walk when both tiles share one
+	 * walkable grid (the game's pathfinder sees the same obstacles we do);
+	 * otherwise the pre-rendered grid chain, walk to grid → through the
+	 * transition → repeat, ending with a walk to the target. Fails loudly
+	 * when the target is blocked or the grids are not connected.
+	 */
+	suspend fun planRoute(character: Character, target: GameMap): List<RouteLeg> {
+		if (character.mapId == target.mapId) return emptyList()
+		val graph = world.world()
+		val fromGrid = tileGrid(graph, character.mapId, "from", character.x, character.y)
+		val toGrid = tileGrid(graph, target.mapId, "to", target.x, target.y)
+		if (fromGrid == toGrid) return listOf(RouteLeg.Walk(target))
+		return planThroughTransitions(graph, character, target, fromGrid, toGrid)
+	}
+
+	/**
+	 * Walk the pre-rendered grid chain ([WorldGraph.gridPath] — already the
+	 * fewest hops): for each grid-to-grid hop, the nearest entrance connects
+	 * the two grids in the chain gets a `Walk` + `Through` pair. Every walk
+	 * stays within one grid and every landing matches the chain, so the plan
+	 * is exact; the final walk to the target cannot fail.
+	 */
+	private fun planThroughTransitions(
+		graph: WorldGraph,
+		character: Character,
+		target: GameMap,
+		fromGrid: Int,
+		toGrid: Int,
+	): List<RouteLeg> {
+		val chain = checkNotNull(gridChain(graph, character, target, fromGrid, toGrid)) {
+			"No route from map ${character.mapId} (${character.x},${character.y}, grid $fromGrid) " +
+				"to map ${target.mapId} (${target.x},${target.y}, grid $toGrid): " +
+				"no chain of the ${graph.transitions.size} world transitions connects these grids."
+		}
+
+		val legs = mutableListOf<RouteLeg>()
+		var standing = Standing(character.mapId, character.x, character.y, fromGrid)
+		for (index in 1 until chain.size) {
+			val nextGrid = chain[index]
+			val entrances = graph.transitions
+				.filter { grid ->
+					graph.grid(grid.mapId) == standing.grid &&
+						graph.grid(checkNotNull(grid.interactions.transition).mapId) == nextGrid
+				}
+				.sortedBy { entrance -> abs(entrance.x - standing.x) + abs(entrance.y - standing.y) }
+			val entrance = checkNotNull(entrances.firstOrNull()) {
+				"The grid chain says grid $nextGrid is reachable from grid ${standing.grid}, but no transition connects them — inconsistent world graph; refresh it."
+			}
+			val hop = checkNotNull(entrance.interactions.transition)
+			legs += listOf(RouteLeg.Walk(entrance), RouteLeg.Through(entrance, hop))
+			standing = Standing(hop.mapId, hop.x, hop.y, nextGrid)
+		}
+		return legs + RouteLeg.Walk(target)
+	}
+
+	/** The pre-rendered grid chain between two walkable grids, null when unreachable. */
+	private fun gridChain(
+		graph: WorldGraph,
+		character: Character,
+		target: GameMap,
+		fromGrid: Int,
+		toGrid: Int,
+	): List<Int>? = graph.gridPath(fromGrid, toGrid)
+
+	/** The walkable grid of a tile — loud failure when blocked or unknown. */
+	private fun tileGrid(graph: WorldGraph, mapId: Int, role: String, x: Int, y: Int): Int =
+		graph.grid(mapId)?.takeIf { it >= 0 }
+			?: error(
+				"Cannot plan $role map $mapId ($x,$y): the tile is blocked or not in the local world graph — refresh the world store.",
+			)
+
+	/** A place to stand: tile identity plus position and grid, enough to plan moves. */
+	private data class Standing(val mapId: Int, val x: Int, val y: Int, val grid: Int)
+
+	/**
+	 * Nearest tile hosting [contentType] and/or [contentCode] (at least one
+	 * given), preferring the character's current layer.
+	 */
+	suspend fun nearestTile(
+		character: Character,
+		contentType: MapContentType? = null,
+		contentCode: String? = null,
+	): GameMap {
+		if (contentType == null && contentCode == null) {
+			error("A tile lookup needs a content type and/or a content code; bare nearest-tile is meaningless (and would fetch the whole world).")
+		}
+		val tiles = allTiles(contentType, contentCode)
+		if (tiles.isEmpty()) {
+			val filters = listOfNotNull(
+				contentType?.let { "content_type=${it.queryValue()}" },
+				contentCode?.let { "content_code=$it" },
+			).joinToString(", ")
+			error("The world exposes no tiles ($filters); cannot move.")
+		}
+
+		val sameLayer = tiles.filter { it.layer == character.layer }
+		val candidates = if (sameLayer.isNotEmpty()) sameLayer else tiles
+		return checkNotNull(
+			candidates.minByOrNull { tile -> abs(tile.x - character.x) + abs(tile.y - character.y) },
+		)
+	}
+
+	/** All world tiles matching the given filters (at least one), following /maps pagination. */
+	private suspend fun allTiles(contentType: MapContentType?, contentCode: String?): List<GameMap> {
+		val size = 100
+		val first = gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = 1, size = size)
+		val remaining = (2..first.pages).flatMap { page ->
+			gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = page, size = size).data
+		}
+		return first.data + remaining
+	}
+}
+
+/** The wire value of an enum member (its @SerialName), as the game API expects it. */
+@OptIn(ExperimentalSerializationApi::class)
+private inline fun <reified T : Enum<T>> T.queryValue(): String =
+	serializer<T>().descriptor.getElementName(ordinal)

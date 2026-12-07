@@ -1,0 +1,199 @@
+package com.tellenn.artifacts.engine
+
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * One unit of delegated gathering work: produce [quantity] units of
+ * [itemCode] for [requester], banked by [recipient]. Chunks are small (≤
+ * [InterCharacterBus.CHUNK_UNITS] units) so the work is split finely, and
+ * their whole lifecycle — open, locked with owner and banked progress — is
+ * observable through [InterCharacterBus.queue].
+ */
+data class WorkChunk(
+	val id: Long,
+	val recipient: String,
+	val requester: String,
+	val itemCode: String,
+	val quantity: Int,
+	val state: ChunkState = ChunkState.OPEN,
+	/** The gatherer working this chunk — the lock. */
+	val claimedBy: String? = null,
+	/** Units the claimer banked so far — live progress. */
+	val banked: Int = 0,
+	val createdAt: Instant,
+)
+
+/** A chunk's lifecycle: open for claiming, locked by a gatherer. */
+enum class ChunkState {
+	OPEN,
+	LOCKED,
+}
+
+/**
+ * The inter-character bus (roadmap #4): the only cross-character
+ * coordination point. v2 replaces one-shot messages with a **chunked work
+ * queue** — over-gathering stops because the open work always mirrors the
+ * requester's *current* shortfall, a claimant locks only what it is about
+ * to bank, and every chunk's state is observable.
+ *
+ * Semantics (see docs/roadmap.md #4):
+ * - **Chunked** — a need of N units becomes chunks of ≤[CHUNK_UNITS];
+ *   [queueWork] *reconciles*: it replaces the need's OPEN chunks with the
+ *   current shortfall (stale open work evaporates) and never touches
+ *   LOCKED chunks — in-flight work is bounded by one chunk.
+ * - **Locked on claim** — a gatherer works one chunk at a time, reporting
+ *   banked units per pass ([banked]); the chunk completes (and the lock
+ *   releases) when the quantity is banked. [lockedBy] continues an
+ *   in-flight chunk across passes.
+ * - **Expiry** — chunks live [CHUNK_TTL], pruned lazily: a requester that
+ *   moved on (or a dead loop) leaves no ghosts.
+ * - **Observable** — [queue] is a pure read of every live chunk, for the
+ *   report API (#6) to expose to the front-end.
+ */
+@Service
+class InterCharacterBus {
+
+	private val log = LoggerFactory.getLogger(InterCharacterBus::class.java)
+
+	/** The clock, overridable in tests. */
+	internal var clock: Clock = Clock.systemUTC()
+
+	private val chunksById = ConcurrentHashMap<Long, WorkChunk>()
+	private val mailboxes = ConcurrentHashMap<String, MutableList<WorkChunk>>()
+	private val nextId = AtomicLong()
+
+	/**
+	 * Queue [quantity] units of [itemCode] work for [recipient] on behalf of
+	 * [requester], replacing this need's OPEN chunks with the current
+	 * shortfall (LOCKED chunks stay — their remaining quantity counts as
+	 * already covered). The whole call never blocks a loop.
+	 */
+	fun queueWork(recipient: String, requester: String, itemCode: String, quantity: Int) {
+		if (quantity <= 0) return
+		val mailbox = mailboxes.getOrPut(recipient) { mutableListOf() }
+		var inFlight = 0
+		synchronized(mailbox) {
+			pruneExpired(mailbox)
+			val locked = mailbox.filter { it.requester == requester && it.itemCode == itemCode && it.state == ChunkState.LOCKED }
+			inFlight = locked.sumOf { it.quantity - it.banked }
+			mailbox.removeAll { it.requester == requester && it.itemCode == itemCode && it.state == ChunkState.OPEN }
+
+			var open = quantity - inFlight
+			while (open > 0) {
+				val chunkSize = minOf(open, CHUNK_UNITS)
+				val chunk = WorkChunk(
+					id = nextId.incrementAndGet(),
+					recipient = recipient,
+					requester = requester,
+					itemCode = itemCode,
+					quantity = chunkSize,
+					createdAt = clock.instant(),
+				)
+				chunksById[chunk.id] = chunk
+				mailbox.add(chunk)
+				open -= chunkSize
+			}
+		}
+		log.info("{} -> {}: {} units of \"{}\" queued ({} already in flight).", requester, recipient, quantity, itemCode, inFlight)
+	}
+
+	/** The chunk [gatherer] is already working, if any — a lock persists across passes. */
+	fun lockedBy(gatherer: String): WorkChunk? {
+		val mailbox = mailboxes[gatherer] ?: return null
+		return synchronized(mailbox) {
+			pruneExpired(mailbox)
+			mailbox.firstOrNull { it.state == ChunkState.LOCKED && it.claimedBy == gatherer }
+		}
+	}
+
+	/**
+	 * The first OPEN chunk for [recipient], locked to its claimer — or null
+	 * when none is open. The claim is the lock: visible in [queue].
+	 */
+	fun claim(recipient: String): WorkChunk? {
+		val mailbox = mailboxes.getOrPut(recipient) { mutableListOf() }
+		return synchronized(mailbox) {
+			pruneExpired(mailbox)
+			val index = mailbox.indexOfFirst { it.state == ChunkState.OPEN }
+			if (index < 0) return@synchronized null
+			val locked = mailbox[index].copy(state = ChunkState.LOCKED, claimedBy = recipient)
+			mailbox[index] = locked
+			chunksById[locked.id] = locked
+			locked
+		}
+	}
+
+	/**
+	 * Report [units] banked toward the chunk; completes (removes) it when
+	 * the quantity is covered — the lock releases with it. Returns true when
+	 * the chunk completed; false when it is still open work (or already
+	 * gone — expired or finished elsewhere).
+	 */
+	fun banked(chunkId: Long, units: Int): Boolean {
+		val chunk = chunksById[chunkId] ?: return false
+		val mailbox = mailboxes[chunk.recipient] ?: return false
+		return synchronized(mailbox) {
+			pruneExpired(mailbox)
+			val index = mailbox.indexOfFirst { it.id == chunkId }
+			if (index < 0) return@synchronized false
+			val updated = mailbox[index].copy(banked = mailbox[index].banked + units)
+			if (updated.banked >= updated.quantity) {
+				mailbox.removeAt(index)
+				chunksById.remove(chunkId)
+				log.info("{} completed {}'s chunk: {} ×\"{}\" banked.", chunk.claimedBy, chunk.requester, chunk.quantity, chunk.itemCode)
+				true
+			} else {
+				mailbox[index] = updated
+				chunksById[chunkId] = updated
+				false
+			}
+		}
+	}
+
+	/** Drop a chunk without working it (unservable, or already covered elsewhere). */
+	fun drop(chunkId: Long) {
+		val chunk = chunksById.remove(chunkId) ?: return
+		mailboxes[chunk.recipient]?.let { mailbox ->
+			synchronized(mailbox) { mailbox.removeAll { it.id == chunkId } }
+		}
+		log.info("Dropping the chunk of {} ×\"{}\" for {}.", chunk.quantity, chunk.itemCode, chunk.recipient)
+	}
+
+	/**
+	 * Every live chunk across every mailbox, expiry-filtered — the
+	 * observable queue, locks and progress included, for the report API
+	 * (#6) to expose later. A pure read: never consumes or reorders.
+	 */
+	fun queue(): List<WorkChunk> {
+		val now = clock.instant()
+		return mailboxes.values.asSequence()
+			.flatMap { it.toList() }
+			.filter { it.createdAt.plus(CHUNK_TTL).isAfter(now) }
+			.sortedWith(compareBy({ it.recipient }, { it.itemCode }, { it.id }))
+			.toList()
+	}
+
+	/** Remove expired chunks from a mailbox — the caller holds its monitor. */
+	private fun pruneExpired(mailbox: MutableList<WorkChunk>) {
+		val now = clock.instant()
+		val expired = mailbox.filter { !it.createdAt.plus(CHUNK_TTL).isAfter(now) }
+		if (expired.isNotEmpty()) {
+			mailbox.removeAll(expired)
+			expired.forEach { chunksById.remove(it.id) }
+		}
+	}
+
+	companion object {
+		/** One chunk is at most 80 units — several bags' worth, split finely enough to bound over-supply. */
+		const val CHUNK_UNITS: Int = 80
+
+		/** A chunk's lifetime, pruned lazily: a moved-on requester (or dead loop) leaves no ghosts. */
+		private val CHUNK_TTL: Duration = Duration.ofMinutes(30)
+	}
+}

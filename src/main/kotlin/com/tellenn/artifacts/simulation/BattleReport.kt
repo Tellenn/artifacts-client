@@ -19,6 +19,8 @@ data class SimulationReport(
 	val hpLeftLowest: Int,
 	val hpLeftMean: Double,
 	val hpLeftHighest: Int,
+	/** Mean turns across the WON battles (0.0 when nothing was won) — how fast kills happen. */
+	val turnsToWinMean: Double = 0.0,
 	/** Consumables (utility slots) consumed across the whole batch. */
 	val consumablesTaken: Int,
 	/** Wall-clock time the whole simulation took. */
@@ -61,6 +63,7 @@ fun renderReport(report: SimulationReport): String = buildString {
 	appendLine("Execution time     : ${report.executionTime.toMillis()} ms")
 	appendLine()
 	appendLine("Win rate          : ${pct(report.winRate)} (${report.wins} wins / $losses losses)")
+	appendLine("Turns to win      : ${avg(report.turnsToWinMean)} mean")
 	appendLine("HP left           : lowest ${report.hpLeftLowest} · mean ${avg(report.hpLeftMean)} · highest ${report.hpLeftHighest}")
 	appendLine("Consumables taken : ${report.consumablesTaken} (${avg2(report.consumablesTaken.toDouble() / report.battles)}/battle)")
 	appendLine("XP gained         : mean ${avg(report.xpMean)} per win")

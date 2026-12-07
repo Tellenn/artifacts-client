@@ -1,0 +1,92 @@
+# v2 deployment stack — see docs/deployment.md.
+#
+# The report UI is deployed by the artifacts-front repo (its own
+# docker-compose.yml + GitHub Actions workflow) and joins tellenn-network
+# below; its reverse proxy routes the website to:
+#   app:8080  grafana:3000  prometheus:9090
+#
+# Required env vars (host): ARTIFACTS_API_TOKEN, optional GRAFANA_ADMIN_PASSWORD.
+
+services:
+  app:
+    image: tellenn/tellenn-artifacts-client:latest
+    restart: always
+    ports:
+      # v2 listens on Spring Boot's default 8080 (v1 listened on 8888).
+      - "8880:8080"
+    environment:
+      - ARTIFACTS_API_TOKEN=${ARTIFACTS_API_TOKEN}
+      # One aligned database name (v1 set "tellenn-artifacts" in the URI but
+      # "artifacts" as the database — they disagreed).
+      - SPRING_DATA_MONGODB_URI=mongodb://mongo:27017/tellenn-artifacts
+      - SPRING_DATA_MONGODB_DATABASE=tellenn-artifacts
+      # Honoured by the Dockerfile entrypoint ("exec java $JAVA_OPTS ...").
+      - JAVA_OPTS=-Xmx2g -Xms1g
+    deploy:
+      resources:
+        limits:
+          memory: 4g
+        reservations:
+          memory: 2g
+    depends_on:
+      mongo:
+        condition: service_healthy
+    networks:
+      - tellenn-network
+
+  mongo:
+    image: mongo
+    restart: always
+    ports:
+      - "27017:27017"
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - tellenn-network
+
+  prometheus:
+    image: prom/prometheus:latest
+    restart: always
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - tellenn-network
+
+  grafana:
+    image: grafana/grafana:latest
+    restart: always
+    ports:
+      - "3000:3000"
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=${GRAFANA_ADMIN_PASSWORD:-admin}
+      - GF_USERS_ALLOW_SIGN_UP=false
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      - prometheus
+    networks:
+      - tellenn-network
+
+networks:
+  tellenn-network:
+    name: tellenn-network
+    driver: bridge
+
+volumes:
+  mongo-data:
+  prometheus-data:
+  grafana-data:

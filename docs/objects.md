@@ -124,10 +124,21 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 ## InterCharacterMessage
 
-- **Represents:** a message on the internal bus between the 5 character loops.
-  Known kinds: `MaterialRequest` (need N × item X), `GroupUpCall` (meet at tile T
-  for boss/raid B). Local-only object, no upstream.
-- **Status:** stub
+- **Represents:** the work units on the internal queue between the 5
+  character loops (`engine/InterCharacterBus`). Local-only object, no
+  upstream.
+- **Shape (v2):** `WorkChunk` — `recipient` (the gatherer, resolved by the
+  requester from the material's gathering skill), `requester`, `itemCode`,
+  `quantity` (chunks are ≤ 80 units), `state` (`OPEN` / `LOCKED`),
+  `claimedBy` (the lock: the gatherer working it), `banked` (live progress),
+  `createdAt` (30-minute TTL, pruned lazily). The requester reconciles the
+  OPEN chunks to its current shortfall every pass; a chunk completes (lock
+  releases) when its quantity is banked. The bank is the hand-off — there
+  is no ack message.
+- **Status:** pinned for material work — landed, locks and progress
+  observable via `InterCharacterBus.queue()` (the read the report API, #6,
+  will expose). `GroupUpCall` (meet at tile T for boss/raid B) remains a
+  stub, waiting on multi-character combat.
 
 ## WsEnvelope (websocket message)
 

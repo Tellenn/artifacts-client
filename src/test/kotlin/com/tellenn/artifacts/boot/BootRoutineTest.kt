@@ -1,0 +1,191 @@
+package com.tellenn.artifacts.boot
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.account.RateLimitScope
+import com.tellenn.artifacts.api.model.account.RateLimitsData
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapAccess
+import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.pilot.CharacterInitializer
+import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.jobs.JobInitializer
+import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.support.emptyWorld
+import com.tellenn.artifacts.support.sampleCharacter
+import com.tellenn.artifacts.world.WorldGraph
+import com.tellenn.artifacts.world.WorldGraphProvider
+import com.tellenn.artifacts.engine.CharacterManager
+import com.tellenn.artifacts.engine.JobEngine
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class BootRoutineTest {
+
+	private val json = GameApiHttp.DEFAULT_JSON
+
+	/** The one bank tile every character is parked on — no move, nothing to deposit. */
+	private val bank = GameMap(
+		mapId = 271,
+		name = "Bank",
+		skin = "bank",
+		x = 4,
+		y = 5,
+		layer = MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+	)
+
+	private val rosterNames = CharacterRoster.all.map { it.name }
+
+	private fun parked(name: String) = sampleCharacter(name = name, x = 4, y = 5, mapId = 271)
+
+	/**
+	 * A [GameApi] whose transport answers the whole boot call chain, capturing
+	 * request paths. With [rejectFirstRates] the first token validation gets a
+	 * 401 — the routine must retry it, not die.
+	 */
+	private fun gameApi(rejectFirstRates: Boolean = false): Pair<GameApi, MutableList<String>> {
+		val requests = mutableListOf<String>()
+		var ratesCalls = 0
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			requests += path
+			when {
+				path == "my/rates" -> {
+					ratesCalls++
+					if (rejectFirstRates && ratesCalls == 1) {
+						respond("""{"error":{"code":498,"message":"Token is invalid."}}""", HttpStatusCode.Unauthorized)
+					} else {
+						respond(
+							json.encodeToString(
+								GameEnvelope.serializer(RateLimitsData.serializer()),
+								GameEnvelope(
+									RateLimitsData(
+										account = RateLimitScope(),
+										data = RateLimitScope(),
+										action = RateLimitScope(),
+										simulation = RateLimitScope(),
+									),
+								),
+							),
+						)
+					}
+				}
+
+				path == "my/characters" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ListSerializer(Character.serializer())),
+						GameEnvelope(rosterNames.map { parked(it) }),
+					),
+				)
+
+				path == "maps" -> respond(
+					json.encodeToString(
+						DataPage.serializer(GameMap.serializer()),
+						DataPage(data = listOf(bank), total = 1, page = 1, size = 100, pages = 1),
+					),
+				)
+
+				path.startsWith("characters/") -> {
+					val name = path.removePrefix("characters/")
+					if (name in rosterNames) {
+					 respond(
+							json.encodeToString(
+								GameEnvelope.serializer(Character.serializer()),
+								GameEnvelope(parked(name)),
+							),
+						)
+					} else {
+						error("unexpected path: $path")
+					}
+				}
+
+				else -> error("unexpected path: $path")
+			}
+		}
+		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
+		return GameApi(GameApiConfig(), http) to requests
+	}
+
+	/** World-sync fake: counts refreshes, optionally failing the first one. */
+	private class FakeWorld(private val failFirstRefresh: Boolean) : WorldGraphProvider {
+		var refreshes = 0
+		override suspend fun world(): WorldGraph = WorldGraph(emptyList(), emptyMap())
+		override suspend fun refresh(): WorldGraph {
+			refreshes++
+			if (failFirstRefresh && refreshes == 1) throw IllegalStateException("game unreachable")
+			return WorldGraph(emptyList(), emptyMap())
+		}
+	}
+
+	private fun routine(gameApi: GameApi, world: FakeWorld) = BootRoutine(
+		gameApi,
+		world,
+		CharacterInitializer(gameApi),
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi)),
+		// No jobs: every roster character logs idle, so the boot script stays
+		// deterministic (loop behavior has its own JobEngineTest).
+		JobEngine(CharacterManager(), emptyList()),
+	)
+
+	@Test
+	fun `boot validates the token, syncs the world, ensures the roster and normalizes everyone`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val world = FakeWorld(failFirstRefresh = false)
+
+		routine(gameApi, world).awaitBoot()
+
+		assertEquals(1, world.refreshes, "the world graph must be synced exactly once")
+		assertEquals("my/rates", requests.first(), "token validation must be the first call")
+		assertEquals("my/characters", requests[1], "the roster check must precede any character work")
+		assertEquals(1, requests.count { it == "my/rates" })
+		rosterNames.forEach { name ->
+			assertEquals(
+				1,
+				requests.count { it == "characters/$name" },
+				"$name must be fetched once to start its normalization; the deposit responses carry the result",
+			)
+		}
+		assertEquals(5, requests.count { it == "maps" }, "one nearest-bank lookup per character")
+		assertTrue(
+			requests.none { it.contains("/action/") },
+			"characters parked at the bank with empty pockets must neither move nor deposit",
+		)
+	}
+
+	@Test
+	fun `a failed pass retries the whole sequence after the retry delay`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val world = FakeWorld(failFirstRefresh = true)
+
+		// The default 10-minute retry delay is virtual time under runTest: skipped, still exercised.
+		routine(gameApi, world).awaitBoot()
+
+		assertEquals(2, world.refreshes, "the world sync must be retried after failing once")
+		assertEquals(2, requests.count { it == "my/rates" }, "a retry re-runs the whole sequence, token validation included")
+	}
+
+	@Test
+	fun `a rejected token is retried, not fatal`() = runTest {
+		val (gameApi, requests) = gameApi(rejectFirstRates = true)
+		val world = FakeWorld(failFirstRefresh = false)
+
+		routine(gameApi, world).awaitBoot()
+
+		assertEquals(2, requests.count { it == "my/rates" }, "the token validation must be attempted again")
+		assertEquals(1, world.refreshes, "only the successful pass reaches the world sync")
+	}
+}

@@ -1,0 +1,125 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import org.springframework.stereotype.Service
+
+/**
+ * The production cycle — the pilot jobs' bread and butter:
+ *
+ *  1. walk to the work position;
+ *  2. harvest the tile's resource until the inventory is full;
+ *  3. when a craft goal is given: walk to the nearest workshop hosting that
+ *     craft skill and make [CraftSpec.quantity] of [CraftSpec.itemCode];
+ *  4. store everything — gathered materials, crafted items, loot — at the
+ *     nearest bank.
+ *
+ * **High-level: it never calls the game API itself**, only the low-level
+ * services ([MovementService], [GatheringService], [BankService],
+ * [CraftService]). It takes the character's current data as given (the caller
+ * owns freshness) and returns the post-bank character data.
+ *
+ * Fetching materials from the bank (gather-vs-withdraw) is deliberately NOT in
+ * this version: the gather step is the only material source; the withdraw
+ * primitive exists in [BankService] and a bank-first material strategy is a
+ * follow-up.
+ */
+@Service
+class ProductionService(
+	private val movement: MovementService,
+	private val gathering: GatheringService,
+	private val bank: BankService,
+	private val craft: CraftService,
+) {
+
+	/** What to craft after gathering, if anything. */
+	data class CraftSpec(
+		val itemCode: String,
+		/**
+		 * How many to craft — an explicit number must already be coverable by
+		 * the inventory (a shortfall fails loudly). `null` auto-sizes: as
+		 * many as the gathered materials allow, which is what a continuous
+		 * production loop wants (a fixed count would strand materials).
+		 */
+		val quantity: Int? = null,
+	)
+
+	/**
+	 * One production pass for [character] at [position]. When [craftGoal] is
+	 * given, the materials it needs must already be in the inventory after
+	 * gathering — a shortfall fails loudly before any craft action fires (the
+	 * caller picked the position; the wrong resource there is a caller bug,
+	 * not something to paper over with a game error).
+	 */
+	suspend fun work(character: Character, position: GameMap, craftGoal: CraftSpec? = null): Character {
+		var current = movement.moveTo(character, position)
+		current = gathering.gatherUntilFull(current)
+
+		if (craftGoal != null) {
+			val recipe = craft.recipe(craftGoal.itemCode)
+			val quantity = craftGoal.quantity ?: maxCraftable(current, recipe, craftGoal.itemCode)
+			current = ensureMaterials(current, craft.materials(recipe, quantity))
+			current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
+			current = craft.craft(current, craftGoal.itemCode, quantity)
+		}
+
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
+
+	/**
+	 * How many crafts the inventory's present materials cover: the minimum
+	 * over the recipe's materials of owned ÷ needed. Fails loudly when the
+	 * recipe lists no materials (unbounded) or when nothing is craftable.
+	 */
+	private fun maxCraftable(character: Character, recipe: Craft, itemCode: String): Int {
+		check(recipe.items.isNotEmpty()) {
+			"The \"$itemCode\" recipe lists no materials — its quantity cannot be auto-sized."
+		}
+		val owned = character.inventory.groupBy({ it.code }, { it.quantity })
+			.mapValues { (_, quantities) -> quantities.sum() }
+		val craftable = recipe.items.minOf { (owned[it.code] ?: 0) / it.quantity }
+		check(craftable > 0) {
+			"Nothing to craft on \"${character.name}\": the inventory holds none of what \"$itemCode\" needs."
+		}
+		return craftable
+	}
+
+	/**
+	 * Bank-first crafting (the deferred #8 follow-up): withdraw the recipe's
+	 * full materials at the nearest bank, craft [quantity] of [itemCode] at
+	 * the matching workshop, then bank the products and the leftovers. The
+	 * caller owns the material check — the bank must actually hold the
+	 * materials, or the withdraw fails as a game error.
+	 */
+	suspend fun craftFromBank(character: Character, itemCode: String, quantity: Int): Character {
+		val recipe = craft.recipe(itemCode)
+		var current = movement.moveToNearest(character, MapContentType.BANK)
+		current = bank.withdraw(current, craft.materials(recipe, quantity))
+		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
+		current = craft.craft(current, itemCode, quantity)
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
+
+	/**
+	 * Fail loudly before crafting when the inventory misses part of [needed]
+	 * (quantities summed per code across slots) — clearer than the game's
+	 * "insufficient materials" error, and it costs no cooldown.
+	 */
+	private fun ensureMaterials(character: Character, needed: List<SimpleItem>): Character {
+		val owned = character.inventory.groupBy({ it.code }, { it.quantity })
+			.mapValues { (_, quantities) -> quantities.sum() }
+		val missing = needed.mapNotNull { want ->
+			val shortfall = want.quantity - (owned[want.code] ?: 0)
+			if (shortfall > 0) "$shortfall × ${want.code}" else null
+		}
+		check(missing.isEmpty()) {
+			"Cannot craft on \"${character.name}\": the inventory is missing ${missing.joinToString(", ")}."
+		}
+		return character
+	}
+}

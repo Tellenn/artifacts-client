@@ -95,6 +95,7 @@ object BattleEngine {
 			hpLeftLowest = winnerHp.minOrNull() ?: 0,
 			hpLeftMean = if (winnerHp.isEmpty()) 0.0 else winnerHp.average(),
 			hpLeftHighest = winnerHp.maxOrNull() ?: 0,
+			turnsToWinMean = if (winners.isEmpty()) 0.0 else winners.sumOf { it.turns }.toDouble() / winners.size,
 			consumablesTaken = battles.sumOf { it.consumablesTaken },
 			executionTime = Duration.ofNanos(System.nanoTime() - startedAt),
 			xpMean = if (winners.isEmpty()) 0.0 else winners.sumOf { it.xp }.toDouble() / winners.size,

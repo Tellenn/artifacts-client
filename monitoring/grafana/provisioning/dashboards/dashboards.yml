@@ -1,0 +1,14 @@
+# Grafana dashboard provisioning — loads every JSON under
+# /var/lib/grafana/dashboards (compose mounts ./monitoring/grafana/dashboards
+# there, read-only).
+apiVersion: 1
+
+providers:
+  - name: artifa
+    folder: Artifa
+    type: file
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /var/lib/grafana/dashboards
+      foldersFromFilesStructure: true

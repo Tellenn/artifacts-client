@@ -1,0 +1,477 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.combat.CharacterFight
+import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
+import com.tellenn.artifacts.api.model.combat.FightActionData
+import com.tellenn.artifacts.api.model.combat.FightResult
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapAccess
+import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.model.task.Rewards
+import com.tellenn.artifacts.api.model.task.Task
+import com.tellenn.artifacts.api.model.task.TaskActionData
+import com.tellenn.artifacts.api.model.task.TaskCancelledActionData
+import com.tellenn.artifacts.api.model.task.TaskType
+import com.tellenn.artifacts.api.model.bank.BankGoldActionData
+import com.tellenn.artifacts.api.model.bank.Gold
+import com.tellenn.artifacts.api.model.action.RestActionData
+import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.task.RewardActionData
+import com.tellenn.artifacts.support.emptyWorld
+import com.tellenn.artifacts.support.sampleCharacter
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class TaskManagementServiceTest {
+
+	private val json = GameApiHttp.DEFAULT_JSON
+
+	private val start = tile(0, 0, 1, "Start", "grass")
+	private val master = tile(5, 0, 4, "Tasks master", "tasks_master")
+	private val monsterTile = tile(10, 0, 5, "Monster spot", "monster")
+	private val bank = tile(4, 5, 271, "Bank", "bank")
+
+	/** A task handed out by a scripted `task/new`. */
+	private data class ScriptedTask(val code: String, val type: TaskType, val total: Int)
+
+	private val chicken = monster("chicken", "Chicken", hp = 10, attackFire = 1)
+
+	/**
+	 * A scripted [GameApi] for one fighter pass. The moves happen in
+	 * [moveTargets] order, `task/new` hands out [drawTasks] in order, fights
+	 * drop the character to the HP in [fightHp] (progressing the task), and
+	 * the monster catalog serves [monsters]. The battle sim gate runs the
+	 * REAL engine, so the scripted monster stats decide the gate's verdict.
+	 */
+	private fun script(
+		moveTargets: List<GameMap>,
+		drawTasks: List<ScriptedTask>,
+		fightHp: List<Int>,
+		monsters: Map<String, Monster>,
+	): Pair<TaskManagementService, MutableList<String>> {
+		val requests = mutableListOf<String>()
+		var moves = 0
+		var draws = 0
+		var fights = 0
+		var gold = 0
+		var active: ScriptedTask? = null
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			requests += path
+			when {
+				path == "characters/Cloud" -> respond(
+					envelope(Character.serializer(), cloud(at = start)),
+				)
+
+				// Equip-for-task's re-checks: an empty bank, so no gear trip.
+				path == "my/bank/items" -> respond(
+					json.encodeToString(
+						DataPage.serializer(SimpleItem.serializer()),
+						DataPage(data = emptyList(), total = 0, page = 1, size = 100, pages = 1),
+					),
+				)
+
+				path == "maps" -> when {
+					request.url.parameters["content_type"] == "tasks_master" -> respond(
+						page(master),
+					)
+
+					request.url.parameters["content_type"] == "bank" -> respond(page(bank))
+
+					request.url.parameters["content_code"] != null -> respond(page(monsterTile))
+
+					else -> error("unexpected maps query: ${request.url.parameters}")
+				}
+
+				path == "my/Cloud/action/move" -> {
+					val target = moveTargets[moves]
+					moves++
+					respond(
+						envelope(
+							MoveActionData.serializer(),
+							MoveActionData(
+								cooldown = cooldown(),
+								destination = target,
+								path = emptyList(),
+								character = cloud(at = target, task = active, progress = fights, gold = gold),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/task/new" -> {
+					val drawn = drawTasks[draws]
+					draws++
+					active = drawn
+					respond(
+						envelope(
+							TaskActionData.serializer(),
+							TaskActionData(
+								cooldown = cooldown(),
+								task = Task(
+									code = drawn.code,
+									type = drawn.type,
+									total = drawn.total,
+									rewards = Rewards(gold = 50),
+								),
+								character = cloud(at = master, task = drawn),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/task/cancel" -> {
+					active = null
+					respond(
+						envelope(
+							TaskCancelledActionData.serializer(),
+							TaskCancelledActionData(cooldown = cooldown(), character = cloud(at = master)),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/fight" -> {
+					fights++
+					val hp = fightHp[fights - 1]
+					respond(
+						envelope(
+							FightActionData.serializer(),
+							FightActionData(
+								cooldown = cooldown(),
+								fight = CharacterFight(
+									result = FightResult.WIN,
+									turns = 1,
+									opponent = active?.code ?: error("fight without an active task"),
+									logs = emptyList(),
+									characters = listOf(
+										CharacterMultiFightResult(
+											characterName = "Cloud",
+											xp = 5,
+											gold = 0,
+											drops = emptyList(),
+											finalHp = hp,
+										),
+									),
+								),
+								characters = listOf(cloud(at = monsterTile, task = active, progress = fights, hp = hp)),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/rest" -> respond(
+					envelope(
+						RestActionData.serializer(),
+						RestActionData(
+							cooldown = cooldown(),
+							hpRestored = 60,
+							character = cloud(at = monsterTile, task = active, progress = fights),
+						),
+					),
+				)
+
+				path == "my/Cloud/action/task/complete" -> {
+					gold += 50
+					respond(
+						envelope(
+							RewardActionData.serializer(),
+							RewardActionData(
+								cooldown = cooldown(),
+								rewards = Rewards(gold = 50),
+								character = cloud(at = master, gold = gold),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/bank/deposit/gold" -> {
+					gold = 0
+					respond(
+						envelope(
+							BankGoldActionData.serializer(),
+							BankGoldActionData(
+								cooldown = cooldown(),
+								bank = Gold(quantity = 50),
+								character = cloud(at = bank),
+							),
+						),
+					)
+				}
+
+				path.startsWith("monsters/") -> {
+					val code = path.removePrefix("monsters/")
+					respond(envelope(Monster.serializer(), monsters[code] ?: error("unexpected monster: $code")))
+				}
+
+				else -> error("unexpected path: $path")
+			}
+		}
+		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
+		val gameApi = GameApi(GameApiConfig(), http)
+		val movement = MovementService(gameApi, emptyWorld())
+		val bankService = BankService(gameApi)
+		val taskGear = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi))
+		val service = TaskManagementService(
+			gameApi,
+			movement,
+			TaskService(gameApi),
+			CombatService(gameApi),
+			bankService,
+			taskGear,
+		)
+		return service to requests
+	}
+
+	@Test
+	fun `a taskless fighter picks a task, simulates it, fights it out, completes and banks`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 3)),
+			fightHp = listOf(70, 70, 70),
+			monsters = mapOf("chicken" to chicken),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(
+			listOf(
+				// no task: walk to the tasks master and accept one
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/new",
+				// the fight-gear re-checks: an empty bank dresses nobody
+				"my/bank/items",
+				"my/bank/items",
+				// the sim gate: fresh character data + the task monster, no fight yet
+				"characters/Cloud",
+				"monsters/chicken",
+				// the fights (70 HP stays above the 55% rest gate)
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/fight",
+				"my/Cloud/action/fight",
+				"my/Cloud/action/fight",
+				// collect the reward, then bank it
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/complete",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/gold",
+			),
+			requests,
+			"the pass must be: task, sim gate, fights, complete, bank",
+		)
+		assertEquals(bank.mapId, after.mapId, "the pass ends parked at the bank")
+	}
+
+	@Test
+	fun `a fighter under 55 percent HP rests before every next fight`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 3)),
+			fightHp = listOf(40, 40, 40),
+			monsters = mapOf("chicken" to chicken),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(
+			listOf(
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/new",
+				"my/bank/items",
+				"my/bank/items",
+				"characters/Cloud",
+				"monsters/chicken",
+				"maps",
+				"my/Cloud/action/move",
+				// wounded after every fight: rest, fight, rest, fight, fight
+				"my/Cloud/action/fight",
+				"my/Cloud/action/rest",
+				"my/Cloud/action/fight",
+				"my/Cloud/action/rest",
+				"my/Cloud/action/fight",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/complete",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/gold",
+			),
+			requests,
+			"the 40 HP fights must each be preceded by a rest (the last fight ends the task, no rest after)",
+		)
+		assertEquals(bank.mapId, after.mapId)
+	}
+
+	@Test
+	fun `an items task is canceled and redrawn, then the monsters task is fought`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank),
+			drawTasks = listOf(
+				ScriptedTask("copper_ore", TaskType.ITEMS, 5),
+				ScriptedTask("chicken", TaskType.MONSTERS, 1),
+			),
+			fightHp = listOf(100),
+			monsters = mapOf("chicken" to chicken),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(
+			listOf(
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/new",
+				// not the fighter's task: cancel and redraw (still parked at the master)
+				"maps",
+				"my/Cloud/action/task/cancel",
+				"my/Cloud/action/task/new",
+				// the redrawn monsters task triggers the fight-gear re-checks
+				"my/bank/items",
+				"my/bank/items",
+				// the redrawn task passes the sim gate and is fought
+				"characters/Cloud",
+				"monsters/chicken",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/fight",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/complete",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/gold",
+			),
+			requests,
+			"the items task must be canceled without any sim gate or fight — only the monsters task is fought",
+		)
+		assertEquals(bank.mapId, after.mapId)
+	}
+
+	@Test
+	fun `three unfightable draws end the pass with the last task kept`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master),
+			drawTasks = listOf(
+				ScriptedTask("copper_ore", TaskType.ITEMS, 5),
+				ScriptedTask("ash_wood", TaskType.ITEMS, 7),
+				ScriptedTask("sunflower", TaskType.ITEMS, 4),
+			),
+			fightHp = emptyList(),
+			monsters = emptyMap(),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(
+			listOf(
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/new",
+				"maps",
+				"my/Cloud/action/task/cancel",
+				"my/Cloud/action/task/new",
+				"maps",
+				"my/Cloud/action/task/cancel",
+				"my/Cloud/action/task/new",
+			),
+			requests,
+			"three draws, two cancel-redraws, no fight and no banking",
+		)
+		assertEquals(TaskType.ITEMS.wireName, after.taskType, "the last task is kept for the next pass")
+		assertEquals("sunflower", after.task)
+	}
+
+	// --- fixtures ---
+
+	/** The scripted fighter: strong enough to beat the chicken in simulation. */
+	private fun cloud(
+		at: GameMap,
+		task: ScriptedTask? = null,
+		progress: Int = 0,
+		hp: Int = 100,
+		gold: Int = 0,
+	): Character = sampleCharacter(
+		name = "Cloud",
+		x = at.x,
+		y = at.y,
+		mapId = at.mapId,
+		gold = gold,
+	).copy(
+		attackFire = 12,
+		initiative = 10,
+		hp = hp,
+		maxHp = 100,
+		task = task?.code ?: "",
+		taskType = task?.type?.wireName ?: "",
+		taskProgress = if (task == null) 0 else progress,
+		taskTotal = task?.total ?: 0,
+	)
+
+	private fun monster(code: String, name: String, hp: Int, attackFire: Int, resFire: Int = 0) = Monster(
+		name = name,
+		code = code,
+		level = 1,
+		type = MonsterType.NORMAL,
+		hp = hp,
+		attackFire = attackFire,
+		attackEarth = 0,
+		attackWater = 0,
+		attackAir = 0,
+		resFire = resFire,
+		resEarth = 0,
+		resWater = 0,
+		resAir = 0,
+		criticalStrike = 0,
+		initiative = 0,
+		minGold = 1,
+		maxGold = 2,
+		drops = emptyList(),
+	)
+
+	private fun tile(x: Int, y: Int, mapId: Int, name: String, skin: String) = GameMap(
+		mapId = mapId,
+		name = name,
+		skin = skin,
+		x = x,
+		y = y,
+		layer = MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+	)
+
+	private fun page(tile: GameMap) = json.encodeToString(
+		DataPage.serializer(GameMap.serializer()),
+		DataPage(data = listOf(tile), total = 1, page = 1, size = 100, pages = 1),
+	)
+
+	private inline fun <reified T> envelope(serializer: kotlinx.serialization.KSerializer<T>, value: T) =
+		json.encodeToString(
+			GameEnvelope.serializer(serializer),
+			GameEnvelope(value),
+		)
+
+	private fun cooldown() = Cooldown(
+		totalSeconds = 1,
+		remainingSeconds = 1,
+		startedAt = "2026-12-03T00:00:00Z",
+		expiration = "2026-12-03T00:00:01Z",
+	)
+}

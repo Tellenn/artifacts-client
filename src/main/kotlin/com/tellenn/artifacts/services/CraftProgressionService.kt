@@ -1,0 +1,211 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.CharacterRole
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+
+/**
+ * The crafter's progression cycle (roadmap #3, Renoir): he is the one that
+ * unlocks the crew's progression, so his passes go, in order:
+ *
+ *  1. **Gear (part 1)** — the crew's current-tier gear needs
+ *     ([CraftPlanner.gearNeeds]), highest level first: withdraw materials
+ *     from the bank, craft at the workshop, bank the product — the crew
+ *     equipping from the bank is a later feature;
+ *  2. **Grind (part 2)** — the cheapest-in-time recipe
+ *     ([CraftPlanner.grindChoices]): craft from banked stock while it lasts,
+ *     then top up once by self-gathering, then the pass ends. At most
+ *     [GRIND_ATTEMPTS] recipes are tried (next-cheapest) when materials
+ *     cannot be acquired at all.
+ *
+ * Material shortfalls are **delegated to the crew in chunks** (#4, the
+ * bus): a delegatable shortfall is queued — the open chunks always mirror
+ * the current need, a gatherer locks one chunk at a time — and the craft
+ * waits for the bank. Materials nobody gathers (fishing, for now) keep the
+ * self-gathering fallback.
+ *
+ * **High-level: it never calls the game action API itself**, only the
+ * low-level services ([MovementService], [BankService], [GatheringService])
+ * plus [ProductionService.craftFromBank] and the [CraftPlanner].
+ */
+@Service
+class CraftProgressionService(
+	private val gameApi: GameApi,
+	private val movement: MovementService,
+	private val bank: BankService,
+	private val craft: CraftService,
+	private val gathering: GatheringService,
+	private val production: ProductionService,
+	private val planner: CraftPlanner,
+	private val costs: MaterialCostEstimator,
+	private val bus: InterCharacterBus,
+) {
+
+	private val log = LoggerFactory.getLogger(CraftProgressionService::class.java)
+
+	/** One complete crafter pass; returns the post-bank character data. */
+	suspend fun work(crafter: Character, crew: List<Character>): Character {
+		var current = craftGearNeeds(crafter, crew)
+		return grind(current)
+	}
+
+	/** Part 1: craft every needed gear item, highest level first; unacquirable ones are skipped loudly. */
+	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Character {
+		var current = crafter
+		for (demand in planner.gearNeeds(current, crew)) {
+			val crafted = craftWithMaterials(current, demand.code, demand.quantity, allowGather = true)
+			if (crafted != null) {
+				current = crafted
+				log.info("{} crafted {} ×{} — the crew's tier-{} gear.", current.name, demand.code, demand.quantity, demand.level)
+			} else {
+				log.info(
+					"{}: cannot acquire the materials for \"{}\" — skipped this pass.",
+					current.name, demand.code,
+				)
+			}
+		}
+		return current
+	}
+
+	/**
+	 * Part 2: grind the cheapest-in-time recipe — craft from banked stock
+	 * while it lasts, then one self-gathered top-up ends the grind for this
+	 * pass (the next pass re-plans and continues). Falls back to the
+	 * next-cheapest recipe when even gathering cannot supply one.
+	 */
+	private suspend fun grind(crafter: Character): Character {
+		var current = crafter
+		val choices = planner.grindChoices(current)
+		if (choices.isEmpty()) {
+			log.warn("{}: nothing craftable to grind — no recipe at his skill levels.", current.name)
+			return current
+		}
+		for (choice in choices.take(GRIND_ATTEMPTS)) {
+			while (true) {
+				val crafted = craftWithMaterials(current, choice.code, 1, allowGather = false) ?: break
+				current = crafted
+			}
+			val toppedUp = craftWithMaterials(current, choice.code, 1, allowGather = true)
+			if (toppedUp != null) {
+				log.info(
+					"{} ground {} — {} XP per ~{}s craft ({} XP/s) this pass.",
+					current.name, choice.code, choice.xpPerCraft, choice.secondsPerCraft,
+					"%.2f".format(choice.xpPerSecond),
+				)
+				return toppedUp
+			}
+			log.info("{}: cannot acquire the materials for \"{}\" — trying the next cheapest.", current.name, choice.code)
+		}
+		return current
+	}
+
+	/**
+	 * Craft [quantity] of [itemCode]: withdraw the recipe's materials from
+	 * the bank, craft at the workshop, bank the products. When the bank is
+	 * short: gather the shortfall ourselves when [allowGather] — otherwise
+	 * give up (null). The material check is local, so the bank withdraw
+	 * cannot fail as a game error.
+	 */
+	private suspend fun craftWithMaterials(
+		character: Character,
+		itemCode: String,
+		quantity: Int,
+		allowGather: Boolean,
+	): Character? {
+		val recipe = craft.recipe(itemCode)
+		val needed = craft.materials(recipe, quantity)
+		val stock = bank.contents()
+		val missing = needed.mapNotNull { want ->
+			val shortfall = want.quantity - (stock[want.code] ?: 0)
+			if (shortfall > 0) want.code to shortfall else null
+		}
+		var current = character
+		if (missing.isNotEmpty()) {
+			if (!allowGather) return null
+			val (mine, theirs) = missing.partition { producerOf(it.first) == null }
+
+			// The crew covers the delegatable shortfall in chunks — we do NOT
+			// also gather it ourselves: over-gathering stops here. The craft
+			// waits for the chunks to bank.
+			theirs.forEach { (code, quantity) ->
+				bus.queueWork(recipient = producerOf(code)!!, requester = current.name, itemCode = code, quantity = quantity)
+			}
+			if (theirs.isNotEmpty()) {
+				log.info(
+					"{}: {} of \"{}\" delegated to the crew in chunks — waiting for the bank.",
+					current.name, missing.sumOf { it.second }, missing.map { it.first }.distinct(),
+				)
+				return null
+			}
+
+			current = gatherMaterials(current, mine) ?: return null
+		}
+		return production.craftFromBank(current, itemCode, quantity)
+	}
+
+	/**
+	 * The roster member that produces a material — who a delegatable
+	 * shortfall is queued to (its gathering skill's role), null when nobody
+	 * does (fishing today): those stay the crafter's own to gather.
+	 */
+	private suspend fun producerOf(code: String): String? {
+		val role = when (costs.resourceDropping(code)?.skill) {
+			GatheringSkill.MINING -> CharacterRole.MINER
+			GatheringSkill.WOODCUTTING -> CharacterRole.WOODWORKER
+			GatheringSkill.ALCHEMY -> CharacterRole.ALCHEMIST_COOK
+			else -> return null
+		}
+		return CharacterRoster.byRole(role)?.name
+	}
+	/**
+	 * Gather the [missing] materials (code to shortfall) ourselves at the
+	 * nearest resource tiles, when the crafter's gathering skill suffices —
+	 * monster drops and over-leveled resources return null (not
+	 * self-gatherable). The gathered units are banked, so the following
+	 * bank-first craft finds them.
+	 */
+	private suspend fun gatherMaterials(character: Character, missing: List<Pair<String, Int>>): Character? {
+		var current = character
+		for ((code, quantity) in missing) {
+			val resource = gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
+				?: return null
+			val level = when (resource.skill) {
+				GatheringSkill.MINING -> current.miningLevel
+				GatheringSkill.WOODCUTTING -> current.woodcuttingLevel
+				GatheringSkill.FISHING -> current.fishingLevel
+				GatheringSkill.ALCHEMY -> current.alchemyLevel
+			}
+			if (level < resource.level) return null
+
+			current = movement.moveToNearest(current, contentCode = resource.code)
+			var units = current.unitsOf(code)
+			while (units < quantity && current.inventory.size < current.inventoryMaxItems) {
+				current = gathering.gather(current)
+				units = current.unitsOf(code)
+			}
+			if (units < quantity) {
+				log.warn(
+					"{}: the bag filled before gathering {} ×\"{}\" — giving up on this demand.",
+					current.name, quantity, code,
+				)
+				return null
+			}
+		}
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
+
+	private fun Character.unitsOf(code: String): Int =
+		inventory.filter { it.code == code }.sumOf { it.quantity }
+
+	companion object {
+		/** How many grind recipes (best-first) are attempted when materials run out entirely. */
+		private const val GRIND_ATTEMPTS = 3
+	}
+}

@@ -1,0 +1,372 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.action.CraftingRequest
+import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.SkillActionData
+import com.tellenn.artifacts.api.model.bank.BankItemActionData
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
+import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapAccess
+import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.resource.Resource
+import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.CraftSkill
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.Drop
+import com.tellenn.artifacts.api.model.shared.DropRate
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.api.model.shared.InventorySlot
+import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.model.shared.SkillDetails
+import com.tellenn.artifacts.engine.ChunkState
+import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.support.emptyWorld
+import com.tellenn.artifacts.support.sampleCharacter
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.content.TextContent
+import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class CraftProgressionServiceTest {
+
+	private val json = GameApiHttp.DEFAULT_JSON
+
+	private val bankTile = tile(4, 5, 271, "Bank", "bank")
+	private val workshopTile = tile(10, 0, 3, "Weaponcrafting workshop", "workshop")
+	private val rocksTile = tile(6, 0, 6, "Copper rocks", "copper_rocks")
+
+	/** Renoir: weapon and jewelry at 1, and a level-1 hand for every gathering skill when he must gather. */
+	private val renoir = sampleCharacter(name = "Renoir")
+		.copy(weaponcraftingLevel = 1, jewelrycraftingLevel = 1, gearcraftingLevel = 0, miningLevel = 1)
+
+	private val copperSword = catalogItem("copper_sword", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 3))))
+	private val copperRing = catalogItem("copper_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 1))))
+
+	/**
+	 * A scripted [GameApi] with REAL state: the bank map and Renoir's bag
+	 * both react to withdrawals, gatherings, crafts and deposits, so the
+	 * grind loop drains the bank exactly like the game would.
+	 * [resourceSkill] decides who can produce copper: a mining resource is
+	 * Gustave's to gather (delegated), anything else stays Renoir's own.
+	 */
+	private fun script(
+		initialBank: Map<String, Int>,
+		resourceSkill: GatheringSkill = GatheringSkill.MINING,
+	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
+		val requests = mutableListOf<Pair<String, String?>>()
+		val bank = initialBank.toMutableMap()
+		val bag = mutableMapOf<String, Int>()
+		val catalog = listOf(copperSword, copperRing)
+		val recipes = mapOf(
+			"copper_sword" to listOf(SimpleItem("copper", 3)),
+			"copper_ring" to listOf(SimpleItem("copper", 1)),
+		)
+		val copperRocks = Resource(
+			name = "Copper rocks",
+			code = "copper_rocks",
+			skill = resourceSkill,
+			level = 1,
+			drops = listOf(DropRate(code = "copper", rate = 1, minQuantity = 1, maxQuantity = 1)),
+		)
+
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			val body = (request.body as? TextContent)?.text
+			requests += path to body
+			when {
+				path == "items" -> respond(
+					json.encodeToString(
+						DataPage.serializer(Item.serializer()),
+						DataPage(data = catalog, total = catalog.size, page = 1, size = 100, pages = 1),
+					),
+				)
+
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Item.serializer()),
+							GameEnvelope(catalog.first { it.code == code }),
+						),
+					)
+				}
+
+				path == "resources" -> {
+					val drop = request.url.parameters["drop"]
+					val matching = listOf(copperRocks).filter { resource ->
+						drop == null || resource.drops.any { it.code == drop }
+					}
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Resource.serializer()),
+							DataPage(data = matching, total = matching.size, page = 1, size = 1, pages = 1),
+						),
+					)
+				}
+
+				path == "monsters" -> respond(
+					json.encodeToString(
+						DataPage.serializer(Monster.serializer()),
+						DataPage(data = emptyList(), total = 0, page = 1, size = 1, pages = 1),
+					),
+				)
+
+				path == "my/bank/items" -> respond(
+					json.encodeToString(
+						DataPage.serializer(SimpleItem.serializer()),
+						DataPage(
+							data = bank.entries.map { SimpleItem(it.key, it.value) },
+							total = bank.size,
+							page = 1,
+							size = 100,
+							pages = 1,
+						),
+					),
+				)
+
+				path == "maps" -> when {
+					request.url.parameters["content_type"] == "bank" -> respond(page(bankTile))
+					request.url.parameters["content_type"] == "workshop" -> respond(page(workshopTile))
+					request.url.parameters["content_code"] == "copper_rocks" -> respond(page(rocksTile))
+					else -> error("unexpected maps query: ${request.url.parameters}")
+				}
+
+				path == "my/Renoir/action/move" -> respond(
+					envelope(
+						MoveActionData.serializer(),
+						MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = renoirAt(bag)),
+					),
+				)
+
+				path == "my/Renoir/action/gathering" -> {
+					bag.merge("copper", 1, Int::plus)
+					respond(
+						envelope(
+							SkillActionData.serializer(),
+							SkillActionData(
+								cooldown = cooldown(),
+								details = SkillDetails(xp = 1, items = listOf(Drop("copper", 1))),
+								character = renoirAt(bag),
+							),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/withdraw/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
+						.forEach { withdrawn ->
+							bank.merge(withdrawn.code, -withdrawn.quantity, Int::plus)
+							bag.merge(withdrawn.code, withdrawn.quantity, Int::plus)
+						}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag)),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/crafting" -> {
+					val crafted = json.decodeFromString(CraftingRequest.serializer(), body!!)
+					recipes.getValue(crafted.code).forEach { material ->
+						bag.merge(material.code, -material.quantity * crafted.quantity, Int::plus)
+					}
+					bag.merge(crafted.code, crafted.quantity, Int::plus)
+					respond(
+						envelope(
+							SkillActionData.serializer(),
+							SkillActionData(
+								cooldown = cooldown(),
+								details = SkillDetails(xp = 1, items = listOf(Drop(crafted.code, crafted.quantity))),
+								character = renoirAt(bag),
+							),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/deposit/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
+						.forEach { deposited ->
+							bag.merge(deposited.code, -deposited.quantity, Int::plus)
+							bank.merge(deposited.code, deposited.quantity, Int::plus)
+						}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag)),
+						),
+					)
+				}
+
+				else -> error("unexpected path: $path")
+			}
+		}
+		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
+		val gameApi = GameApi(GameApiConfig(), http)
+		val movement = MovementService(gameApi, emptyWorld())
+		val bankService = BankService(gameApi)
+		val production = ProductionService(
+			movement,
+			GatheringService(gameApi),
+			bankService,
+			CraftService(gameApi),
+		)
+		val bus = InterCharacterBus()
+		val flow = CraftProgressionService(
+			gameApi,
+			movement,
+			bankService,
+			CraftService(gameApi),
+			GatheringService(gameApi),
+			production,
+			CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
+			MaterialCostEstimator(gameApi),
+			bus,
+		)
+		return Triple(flow, bus, requests)
+	}
+
+	@Test
+	fun `the pass crafts the crew gear first, then grinds the bank dry, delegating the top-up`() = runTest {
+		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 11))
+		val crew = listOf(
+			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
+			sampleCharacter(name = "Kepo").copy(level = 5),
+		)
+
+		flow.work(renoir, crew)
+
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
+		assertEquals(9, crafts.size, "1 gear sword (3 copper) + 8 rings from stock — the top-up is delegated, not crafted")
+
+		// Gear first: the very first craft is the sword.
+		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "the gear craft precedes all grinding")
+		assertEquals(
+			9,
+			requests.count { it.first == "my/Renoir/action/bank/withdraw/item" },
+			"one withdrawal per craft — each craft consumes its materials",
+		)
+
+		// The grind drains the bank (stock after the sword: 8 copper, one per ring),
+		// and the last bit is the crew's work now: no self-gathering at all.
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "over-gathering stops — Renoir never gathers what he delegates")
+		assertEquals(
+			8,
+			requests.count { it.first == "my/Renoir/action/bank/withdraw/item" && it.second == """[{"code":"copper","quantity":1}]""" },
+			"8 one-copper ring crafts from banked stock",
+		)
+		assertTrue(
+			requests.last().first == "resources",
+			"the pass ends with the top-up candidates' producer resolution — the delegation routing, nothing more to craft",
+		)
+
+		// The delegated shortfall is on the queue, open for the miner to claim.
+		val queued = bus.queue().single()
+		assertEquals("Gustave", queued.recipient)
+		assertEquals("Renoir", queued.requester)
+		assertEquals("copper", queued.itemCode)
+		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short")
+		assertEquals(ChunkState.OPEN, queued.state)
+	}
+
+	@Test
+	fun `a shortfall the crew can cover is delegated in chunks, not self-gathered`() = runTest {
+		val (flow, bus, requests) = script(initialBank = emptyMap())
+		val crew = listOf(
+			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
+		)
+
+		flow.work(renoir, crew)
+
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing craftable — the materials are the crew's work now")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/item" })
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
+
+		val queued = bus.queue().single()
+		assertEquals("Gustave", queued.recipient, "copper is the miner's to gather")
+		assertEquals("Renoir", queued.requester)
+		assertEquals("copper", queued.itemCode)
+		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short — the latest reconciled need")
+		assertEquals(ChunkState.OPEN, queued.state, "no gatherer has claimed it yet — the lock shows up when one does")
+	}
+
+	@Test
+	fun `a material nobody in the crew gathers stays the crafter's own to gather`() = runTest {
+		// Fishing: no roster member gathers it, so the shortfall is NOT
+		// delegated — Renoir keeps the self-gathering fallback.
+		val (flow, bus, requests) = script(initialBank = emptyMap(), resourceSkill = GatheringSkill.FISHING)
+		val crew = listOf(
+			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
+		)
+
+		flow.work(renoir, crew)
+
+		assertEquals(4, requests.count { it.first == "my/Renoir/action/gathering" }, "3 copper for the sword + 1 for the grind's ring — all gathered by Renoir himself")
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
+		assertEquals(2, crafts.size, "the sword from self-gathered copper, then one grind ring")
+		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "gear first, grind second")
+		assertTrue(
+			requests.indexOfFirst { it.first == "my/Renoir/action/gathering" } <
+				requests.indexOfFirst { it.first == "my/Renoir/action/bank/withdraw/item" },
+			"gathering precedes the withdrawal it feeds",
+		)
+		assertEquals(emptyList(), bus.queue(), "nothing delegated — the crew has no fisher")
+	}
+
+	// --- fixtures ---
+
+	private fun renoirAt(bag: Map<String, Int>): Character = renoir.copy(
+		inventory = bag.entries
+			.filter { it.value > 0 }
+			.mapIndexed { index, entry -> InventorySlot(slot = index, code = entry.key, quantity = entry.value) },
+	)
+
+	private fun catalogItem(code: String, type: String, craft: Craft) = Item(
+		name = code,
+		code = code,
+		level = 1,
+		type = type,
+		subtype = "",
+		description = "A scripted item.",
+		tradeable = true,
+		craft = craft,
+	)
+
+	private fun tile(x: Int, y: Int, mapId: Int, name: String, skin: String) = GameMap(
+		mapId = mapId,
+		name = name,
+		skin = skin,
+		x = x,
+		y = y,
+		layer = MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+	)
+
+	private fun page(tile: GameMap) = json.encodeToString(
+		DataPage.serializer(GameMap.serializer()),
+		DataPage(data = listOf(tile), total = 1, page = 1, size = 100, pages = 1),
+	)
+
+	private inline fun <reified T> envelope(serializer: kotlinx.serialization.KSerializer<T>, value: T) =
+		json.encodeToString(GameEnvelope.serializer(serializer), GameEnvelope(value))
+
+	private fun cooldown() = Cooldown(
+		totalSeconds = 1,
+		remainingSeconds = 1,
+		startedAt = "2026-12-03T00:00:00Z",
+		expiration = "2026-12-03T00:00:01Z",
+	)
+}

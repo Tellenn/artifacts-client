@@ -1,0 +1,105 @@
+{
+	"title": "Artifa overview",
+	"uid": "artifa-overview",
+	"schemaVersion": 39,
+	"version": 1,
+	"editable": true,
+	"refresh": "30s",
+	"time": { "from": "now-6h", "to": "now" },
+	"panels": [
+		{
+			"id": 1,
+			"title": "App up",
+			"type": "stat",
+			"gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "up{job=\"artifa\"}" }
+			],
+			"fieldConfig": {
+				"defaults": {
+					"thresholds": {
+						"mode": "single",
+						"steps": [
+							{ "color": "red", "value": null },
+							{ "color": "green", "value": 1 }
+						]
+					}
+				},
+				"overrides": []
+			}
+		},
+		{
+			"id": 2,
+			"title": "App uptime (s)",
+			"type": "stat",
+			"gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "process_uptime_seconds{job=\"artifa\"}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+		},
+		{
+			"id": 3,
+			"title": "CPU usage",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "process_cpu_usage{job=\"artifa\"}", "legendFormat": "process" },
+				{ "refId": "B", "expr": "system_cpu_usage{job=\"artifa\"}", "legendFormat": "system" }
+			],
+			"fieldConfig": {
+				"defaults": { "unit": "percentunit", "min": 0, "max": 1 },
+				"overrides": []
+			}
+		},
+		{
+			"id": 4,
+			"title": "JVM heap used / max",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum(jvm_memory_used_bytes{job=\"artifa\", area=\"heap\"})", "legendFormat": "used" },
+				{ "refId": "B", "expr": "sum(jvm_memory_max_bytes{job=\"artifa\", area=\"heap\"})", "legendFormat": "max" }
+			],
+			"fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+		},
+		{
+			"id": 5,
+			"title": "HTTP requests / s",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (status)(rate(http_server_requests_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{status}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+		},
+		{
+			"id": 6,
+			"title": "GC pause / s",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (action)(rate(jvm_gc_pause_seconds_sum{job=\"artifa\"}[5m]))", "legendFormat": "{{action}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+		},
+		{
+			"id": 7,
+			"title": "Mongo commands / s",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (command)(rate(mongodb_driver_commands_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{command}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+		}
+	],
+	"templating": { "list": [] }
+}

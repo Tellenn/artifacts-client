@@ -82,6 +82,9 @@ activity cycle (fresh data in, ends emptied at the bank). `engine/JobEngine`
 runs passes back-to-back per character; a failed pass logs and retries after
 10 minutes (the boot routine's forever-policy), so a game hiccup never idles
 a character for good. Boot launches the loops as step 5 of #1's sequence.
+Every pass starts dressed for the task at hand (`TaskGearService`, #8):
+wisdom gear for the non-fighters, sim-arbitrated wisdom-vs-combat for the
+fighter.
 
 Starter jobs (upstream codes pinned from the game encyclopedia):
 - **Gustave/MINER** — `copper_rocks` → `copper_bar` (smelted at the mining
@@ -138,17 +141,46 @@ story when a plan gets pre-empted.
 
 ## 4. Inter-character messaging
 
-**Status:** planned (stub)
+**Status:** in progress — chunked work queue landed; group-up deferred
 
-A message bus between the 5 loops. First two known use cases:
+`engine/InterCharacterBus` — the only cross-character coordination point,
+now a **chunked work queue** instead of one-shot messages: a material need
+becomes `WorkChunk`s of ≤80 units, claimed (locked) by a gatherer, completed
+by banking. Over-gathering stops by construction:
 
-- **Material requests** — "character A needs N × item X" → a gatherer picks it up
-  and hands it over (see Give mechanics).
-- **Group-up logic** — call characters to a meeting tile to fight a boss together
-  or join a raid.
+- **Chunked** — a need of N units becomes chunks of ≤80 (several bags'
+  worth, split finely); the requester *reconciles* every pass: the OPEN
+  chunks always mirror its **current** shortfall (computed from the bank),
+  so stale open work evaporates, and LOCKED chunks count as covered —
+  in-flight supply is bounded by one chunk.
+- **Directed** — the requester resolves a missing material's resource to
+  the roster role that gathers it (mining → Gustave, woodcutting → Kepo,
+  alchemy → Aerith).
+- **Locked on claim** — a gatherer works one chunk at a time, one bag-pass
+  per job pass, reporting banked units (a bank read before and after the
+  pass — the delta is its work); the lock persists across passes and
+  releases when the quantity is banked. **The lock and the banked progress
+  are observable** on the chunk.
+- **No dual supply** — the crafter does NOT self-gather what it delegates:
+  a delegatable shortfall queues chunks and the craft waits for the bank.
+  Materials no roster member gathers (fishing today) keep the self-gather
+  fallback.
+- **Expiry** — chunks live 30 minutes, pruned lazily: a requester that
+  moved on (or a dead loop) leaves no ghosts.
+- **Observable** — `queue()` is a pure read of every live chunk (state,
+  owner, progress), what the report API (#6) will expose to the front-end.
 
-Open questions: message contract, request/ack semantics, deadline handling
-(the requester may have moved on).
+Consumption: a gatherer's pass (`ResourceProduction`) claims/continues its
+chunk first — the chunk's item is served by the default spec when it IS
+the spec's product; a raw drop is gathered at its resource and banked
+as-is; anything else is dropped, logged, and answered with the default
+pass.
+
+**Deferred: group-up logic** — calling characters to a meeting tile for
+boss/raid fights needs the multi-character fight mechanics first.
+
+Open questions: none blocking; group-up's call semantics wait on
+multi-character combat.
 
 ## 5. World listener (websocket)
 
@@ -223,7 +255,8 @@ pinned scenario; `shell`, `guard`, `healing_aura`, `vampiric_strike` and
 `christmas_magic` are decoded as known-but-unsimulated (multi-character /
 niche). Antipoison potions are now live too (drunk while poisoned).
 The engine is live at runtime, not just in the harness: the fighter's task
-gate (#3) simulates 30 battles before accepting any fight.
+gate (#3) simulates 30 battles before accepting any fight, and the
+gear decisions (#8) rank candidate sets by the report's mean turns to win.
 Interpretation choices for under-specified upstream details (burn decay
 linear, void-drain % of current HP, frenzy until end of the bearer's next
 turn, corrupted per element strike) are documented on each effect type.
@@ -308,10 +341,20 @@ the paginated account read) and gathers only a shortfall himself when the
 bank runs dry — the withdraw primitives in `BankService` are what made
 Renoir's starter possible (see #3).
 
+Landed since: **equip-for-task** (`TaskGearService` + low-level
+`EquipmentService`): every pass starts with a cheap gear re-check against
+the shared bank — the non-fighters wear the best **wisdom** gear (crafting
+AND gathering XP scale with wisdom), and the fighter's wisdom-vs-combat
+choice is arbitrated by the battle simulator against the task monster:
+**wisdom only when it still wins ≥90% and the mean turns to win does not
+increase** (the report's new `turnsToWinMean`) — killing faster beats
+winning marginally more often. One bank trip per upgrade: withdraw, one
+equip call, bank the replaced pieces; a full no-op when nothing beats what
+is worn.
+
 Follow-up candidates (stubs, detailed one by one): gather N × item,
 fight-at-nearest (the fighter fights its task, not roaming monsters, for
-now), equip-for-task (the crew withdrawing and equipping the crafter's
-gear).
+now).
 
 Open questions: should a failed/blocked move surface as a typed error
 instead of the API client's `GameError`? (The world-sync timing question is

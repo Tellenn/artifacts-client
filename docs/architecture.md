@@ -30,10 +30,10 @@
 |---|---|---|
 | **Start-up routine** | Boot sequence: validate token, sync world data, ensure the roster, normalize at the bank, launch the character loops | done — see [roadmap.md](roadmap.md) |
 | **Game API client** | Typed HTTP client for https://api.artifactsmmo.com, token auth, cooldown/serialization handling | done (v1) — see [roadmap.md](roadmap.md) |
-| **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft) own the API calls | in progress — movement, routing, production cycle landed — see [roadmap.md](roadmap.md) |
+| **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft, tasks, combat, equipment) own the API calls | in progress — movement, routing, production, task cycle, crafter progression, equip-for-task landed — see [roadmap.md](roadmap.md) |
 | **World store (Mongo)** | Pre-rendered world graph: every tile persisted with its walkable grid, synced once from `/maps` | in progress — sync, grids, routing done; boot-time sync hook pending |
 | **Character engine** | One coroutine-driven control loop per character (5 max), executing its current plan | in progress — `JobEngine` + starter jobs for **all five roles** landed (gatherers, fighter-tasks, crafter-progression); loop interrupt story for #4/#5 open — see [roadmap.md](roadmap.md) |
-| **Inter-character bus** | Messaging between character loops: "need X materials", "group up at Y for boss Z" | planned |
+| **Inter-character bus** | The chunked work queue between character loops: needs split into ≤80-unit chunks, claimed (locked) and banked by gatherers — locks and progress observable | in progress — material work queue landed, group-up deferred — see [roadmap.md](roadmap.md) |
 | **World listener** | Websocket client receiving world events / notifications, feeding them to the engine | planned |
 | **Report API** | REST endpoints (`/report/...`?) consumed by the front-end | planned |
 
