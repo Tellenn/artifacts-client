@@ -9,11 +9,14 @@ import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.event.Event
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.npc.NPC
+import com.tellenn.artifacts.api.model.npc.NPCType
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.CombatService
+import com.tellenn.artifacts.services.MerchantTradingService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.TaskGearService
@@ -43,6 +46,9 @@ import java.util.concurrent.ConcurrentHashMap
  * - **Fighting event** ([MapContentType.MONSTER]) — the fighter, only when
  *   the battle simulator clears the same ≥[MIN_WIN_RATE]% gate the task
  *   cycle uses.
+ * - **Merchant event** ([MapContentType.NPC]) — the crafter goes to the
+ *   temporary merchant and sells the bank items it buys that no craft uses
+ *   ([MerchantTradingService]).
  *
  * An assigned character abandons its current work: a locked work chunk is
  * **released back to the queue** (unclaimed, progress kept) and the pending
@@ -60,6 +66,7 @@ class WorldEventPriority(
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
 	private val activeEvents: ActiveEventState,
+	private val trading: MerchantTradingService,
 ) {
 
 	private val log = LoggerFactory.getLogger(WorldEventPriority::class.java)
@@ -71,6 +78,7 @@ class WorldEventPriority(
 	private var definitions: Map<String, Event>? = null
 
 	private val resources = ConcurrentHashMap<String, Resource>()
+	private val npcs = ConcurrentHashMap<String, NPC>()
 
 	/** Events that failed to run: skipped until their retry instant, so the loop keeps working. */
 	private val failedUntil = ConcurrentHashMap<String, Instant>()
@@ -80,6 +88,7 @@ class WorldEventPriority(
 		val event: ActiveEvent
 		data class Gather(override val event: ActiveEvent, val resource: Resource) : EventTask
 		data class Fight(override val event: ActiveEvent, val monster: Monster) : EventTask
+		data class Trade(override val event: ActiveEvent, val npc: NPC) : EventTask
 	}
 
 	/** One event-priority step for [name]; true when this pass was spent on an event. */
@@ -156,19 +165,34 @@ class WorldEventPriority(
 					bestLevel = monster.level
 				}
 
+				MapContentType.NPC -> {
+					if (role != CharacterRole.CRAFTER) continue
+					if (best != null) continue
+					val merchant = npc(content.code) ?: continue
+					if (merchant.type != NPCType.MERCHANT && merchant.type != NPCType.TRADER) continue
+					// Nothing to sell means nothing to do: never let the event starve the job.
+					if (trading.unusedSellableAt(merchant.code).isEmpty()) continue
+					best = EventTask.Trade(event, merchant)
+					bestLevel = 0
+				}
+
 				else -> continue
 			}
 		}
 		return best
 	}
 
-	/** Runs [task] to the end of one pass: gather and bank at the event tile, or fight the event monster. */
+	/**
+	 * Runs [task] to the end of one pass: gather and bank at the event tile,
+	 * fight the event monster, or sell unused bank items to the temporary
+	 * merchant.
+	 */
 	private suspend fun run(name: String, task: EventTask) {
 		val character = gameApi.docs.characters.get(name)
 		val tile = task.event.map
-		val there = movement.travelTo(character, tile)
 		when (task) {
 			is EventTask.Gather -> {
+				val there = movement.travelTo(character, tile)
 				log.info(
 					"{} answers the \"{}\" event: gathering \"{}\" at map {} ({},{}).",
 					name, task.event.code, task.resource.code, tile.mapId, tile.x, tile.y,
@@ -177,10 +201,19 @@ class WorldEventPriority(
 			}
 
 			is EventTask.Fight -> {
+				val there = movement.travelTo(character, tile)
 				val armed = gear.equipFightGear(there, task.monster.code)
 				val poised = if (armed.hp < armed.maxHp * WOUNDED_RATIO) combat.rest(armed) else armed
 				log.info("{} fights the \"{}\" event monster \"{}\".", name, task.event.code, task.monster.code)
 				combat.fight(poised)
+			}
+
+			is EventTask.Trade -> {
+				log.info(
+					"{} answers the \"{}\" event: selling unused items to \"{}\".",
+					name, task.event.code, task.npc.code,
+				)
+				trading.sellUnused(character, task.npc.code, tile)
 			}
 		}
 	}
@@ -207,6 +240,21 @@ class WorldEventPriority(
 			return null
 		}
 		resources[code] = fetched
+		return fetched
+	}
+
+	/** One NPC by code, cached; unknown codes skip the event. */
+	private suspend fun npc(code: String): NPC? {
+		npcs[code]?.let { return it }
+		val fetched = try {
+			gameApi.docs.npcs.get(code)
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (unknown: Exception) {
+			log.info("Event NPC \"{}\" is not in the catalog: {}.", code, unknown.message)
+			return null
+		}
+		npcs[code] = fetched
 		return fetched
 	}
 

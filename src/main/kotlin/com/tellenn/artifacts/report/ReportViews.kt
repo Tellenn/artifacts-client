@@ -106,6 +106,24 @@ data class BankItemView(
 	val quantity: Int,
 )
 
+/** `GET /report/merchant-items` — one page of NPC item listings (#11), for the manual buy flow. */
+data class MerchantItemsView(
+	val items: List<MerchantItemView>,
+	val total: Int,
+	val page: Int,
+	val size: Int,
+	val pages: Int,
+)
+
+/** One NPC listing: what [npc] sells or buys [code] for, in which [currency]. */
+data class MerchantItemView(
+	val code: String,
+	val npc: String,
+	val currency: String,
+	val buyPrice: Int?,
+	val sellPrice: Int?,
+)
+
 /** `GET /report/events` — the recent persisted feed plus the derived live view. */
 data class WorldEventsReport(
 	val events: List<WorldEventView>,

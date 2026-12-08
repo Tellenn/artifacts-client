@@ -30,8 +30,11 @@ import com.tellenn.artifacts.pilot.RaidPhase
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.MerchantService
+import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.simulation.EquippedPotion
 import com.tellenn.artifacts.support.FakeWorldEventStore
+import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleActiveEvent
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -95,7 +98,10 @@ class ReportServiceTest {
 		activeEvents: ActiveEventState = ActiveEventState(),
 		apiErrors: ApiErrorStore = FakeApiErrorStore(),
 		raids: RaidService = mock(RaidService::class.java),
-	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors, raids)
+	) = ReportService(
+		gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors, raids,
+		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi)),
+	)
 
 	private fun raid() = Raid(
 		code = "test_raid",

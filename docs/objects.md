@@ -86,6 +86,35 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Upstream:** https://docs.artifactsmmo.com/concepts/inventory_and_bank/
 - **Status:** pinned — pinned (models `Bank`, `Gold`, `DataPage<SimpleItem>` bank items)
 
+## NPC / merchant
+
+- **Represents:** a non-player character on a map tile (merchant, trader) and
+  its item listings: what it sells or buys, in which currency, at what price.
+- **Upstream:** https://docs.artifactsmmo.com/concepts/npcs/ (models `NPC`,
+  `NPCItem`; actions `npc/buy`, `npc/sell`).
+- **Notes:** a merchant is reached by its map tile (`content_type=npc`,
+  `content_code=<npc code>`); a temporary merchant only has a tile while its
+  event runs. `MerchantService` turns a listing into a `MerchantOffer`
+  (`code`, `npc`, `currency`, `unitPrice`) and runs one purchase errand:
+  withdraw the currency (gold or an item) from the bank, travel, buy, bank the
+  purchase. Crafting uses it for materials no crew member produces (roadmap
+  #11).
+- **Selling (#11):** `MerchantTradingService` keeps only bank items a
+  merchant buys whose code appears in no recipe (`/items?craft_material=`,
+  cached), sells one stack per pass at a temporary merchant, and banks the
+  proceeds. The temp-merchant reaction is the crafter's, via
+  `WorldEventPriority` (roadmap #5).
+- **Manual flow (#11/#12):** `GET /report/merchant-items` serves the listings
+  (filters by code, merchant, currency; paginated). A `MerchantCommand`
+  (`npc`, `code`, `quantity`) is submitted at `POST /commands/merchant-buy`;
+  `MerchantTaskService` queues it for the alchemist and reports a
+  `MerchantTaskReport` (`id`, `command`, `state` `QUEUED`/`RUNNING`/`DONE`/
+  `FAILED`, `submittedAt`, `finishedAt`, `detail`), served newest-first at
+  `GET /commands/merchant-buy`, the last 50 kept.
+- **Status:** pinned models; buy and sell errands, manual flow and the
+  temporary-merchant reaction wired. No one-time purchase registry: the
+  upstream exposes no stock signal (roadmap #11).
+
 ## PendingItems
 
 - **Represents:** the overflow queue for items received while offline/full.

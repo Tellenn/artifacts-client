@@ -7,7 +7,11 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.CraftingRequest
 import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.action.SkillActionData
+import com.tellenn.artifacts.api.model.bank.Bank
+import com.tellenn.artifacts.api.model.bank.BankGoldActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
+import com.tellenn.artifacts.api.model.bank.DepositWithdrawGoldRequest
+import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.item.Item
@@ -15,6 +19,10 @@ import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.npc.NpcItemTransaction
+import com.tellenn.artifacts.api.model.npc.NpcMerchantBuyRequest
+import com.tellenn.artifacts.api.model.npc.NpcTransactionActionData
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.CraftSkill
@@ -38,6 +46,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CraftProgressionServiceTest {
@@ -47,6 +56,7 @@ class CraftProgressionServiceTest {
 	private val bankTile = tile(4, 5, 271, "Bank", "bank")
 	private val workshopTile = tile(10, 0, 3, "Weaponcrafting workshop", "workshop")
 	private val rocksTile = tile(6, 0, 6, "Copper rocks", "copper_rocks")
+	private val merchantTile = tile(2, 2, 42, "Merchant", "merchant")
 
 	/** Renoir: weapon and jewelry at 1, and a level-1 hand for every gathering skill when he must gather. */
 	private val renoir = sampleCharacter(name = "Renoir")
@@ -57,23 +67,26 @@ class CraftProgressionServiceTest {
 
 	/**
 	 * A scripted [GameApi] with REAL state: the bank map and Renoir's bag
-	 * both react to withdrawals, gatherings, crafts and deposits, so the
-	 * grind loop drains the bank exactly like the game would.
-	 * [resourceSkill] decides who can produce copper: a mining resource is
-	 * Tellenn's to gather (delegated), anything else stays Renoir's own.
+	 * both react to withdrawals, gatherings, crafts, merchant buys and
+	 * deposits, so the grind loop drains the bank exactly like the game
+	 * would. [resourceSkill] decides who can produce copper: a mining
+	 * resource is Tellenn's to gather (delegated), anything else stays
+	 * Renoir's own. [merchantListings] is the NPC catalog; [initialGold] the
+	 * bank's gold.
 	 */
 	private fun script(
 		initialBank: Map<String, Int>,
 		resourceSkill: GatheringSkill = GatheringSkill.MINING,
+		merchantListings: List<NPCItem> = emptyList(),
+		initialGold: Int = 0,
+		catalog: List<Item> = listOf(copperSword, copperRing),
 	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
 		val bag = mutableMapOf<String, Int>()
-		val catalog = listOf(copperSword, copperRing)
-		val recipes = mapOf(
-			"copper_sword" to listOf(SimpleItem("copper", 3)),
-			"copper_ring" to listOf(SimpleItem("copper", 1)),
-		)
+		var bankGold = initialGold
+		var carriedGold = 0
+		val recipes = catalog.associate { it.code to it.craft!!.items }
 		val copperRocks = Resource(
 			name = "Copper rocks",
 			code = "copper_rocks",
@@ -96,12 +109,18 @@ class CraftProgressionServiceTest {
 
 				path.startsWith("items/") -> {
 					val code = path.removePrefix("items/")
-					respond(
-						json.encodeToString(
-							GameEnvelope.serializer(Item.serializer()),
-							GameEnvelope(catalog.first { it.code == code }),
-						),
+					// Unscripted materials (e.g. merchant-only ones) resolve as plain
+					// non-craftable items, so the cost estimator treats them as unknown.
+					val item = catalog.firstOrNull { it.code == code } ?: Item(
+						name = code,
+						code = code,
+						level = 1,
+						type = "resource",
+						subtype = "",
+						description = "Unscripted item.",
+						tradeable = true,
 					)
+					respond(envelope(Item.serializer(), item))
 				}
 
 				path == "resources" -> {
@@ -137,9 +156,25 @@ class CraftProgressionServiceTest {
 					),
 				)
 
+				path == "my/bank" -> respond(
+					envelope(Bank.serializer(), Bank(slots = 100, expansions = 0, nextExpansionCost = 0, gold = bankGold)),
+				)
+
+				path == "npcs/items" -> {
+					val code = request.url.parameters["code"]
+					val matching = merchantListings.filter { code == null || it.code == code }
+					respond(
+						json.encodeToString(
+							DataPage.serializer(NPCItem.serializer()),
+							DataPage(data = matching, total = matching.size, page = 1, size = 100, pages = 1),
+						),
+					)
+				}
+
 				path == "maps" -> when {
 					request.url.parameters["content_type"] == "bank" -> respond(page(bankTile))
 					request.url.parameters["content_type"] == "workshop" -> respond(page(workshopTile))
+					request.url.parameters["content_type"] == "npc" -> respond(page(merchantTile))
 					request.url.parameters["content_code"] == "copper_rocks" -> respond(page(rocksTile))
 					else -> error("unexpected maps query: ${request.url.parameters}")
 				}
@@ -147,7 +182,7 @@ class CraftProgressionServiceTest {
 				path == "my/Renoir/action/move" -> respond(
 					envelope(
 						MoveActionData.serializer(),
-						MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = renoirAt(bag)),
+						MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = renoirAt(bag, carriedGold)),
 					),
 				)
 
@@ -159,7 +194,7 @@ class CraftProgressionServiceTest {
 							SkillActionData(
 								cooldown = cooldown(),
 								details = SkillDetails(xp = 1, items = listOf(Drop("copper", 1))),
-								character = renoirAt(bag),
+								character = renoirAt(bag, carriedGold),
 							),
 						),
 					)
@@ -174,7 +209,54 @@ class CraftProgressionServiceTest {
 					respond(
 						envelope(
 							BankItemActionData.serializer(),
-							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag)),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag, carriedGold)),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/withdraw/gold" -> {
+					val quantity = json.decodeFromString(DepositWithdrawGoldRequest.serializer(), body!!).quantity
+					bankGold -= quantity
+					carriedGold += quantity
+					respond(
+						envelope(
+							BankGoldActionData.serializer(),
+							BankGoldActionData(cooldown(), Gold(bankGold), renoirAt(bag, carriedGold)),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/deposit/gold" -> {
+					val quantity = json.decodeFromString(DepositWithdrawGoldRequest.serializer(), body!!).quantity
+					bankGold += quantity
+					carriedGold -= quantity
+					respond(
+						envelope(
+							BankGoldActionData.serializer(),
+							BankGoldActionData(cooldown(), Gold(bankGold), renoirAt(bag, carriedGold)),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/npc/buy" -> {
+					val buy = json.decodeFromString(NpcMerchantBuyRequest.serializer(), body!!)
+					val listing = merchantListings.first { it.code == buy.code }
+					val unitPrice = listing.buyPrice!!
+					val total = unitPrice * buy.quantity
+					if (listing.currency == MerchantService.GOLD) {
+						carriedGold -= total
+					} else {
+						bag.merge(listing.currency, -total, Int::plus)
+					}
+					bag.merge(buy.code, buy.quantity, Int::plus)
+					respond(
+						envelope(
+							NpcTransactionActionData.serializer(),
+							NpcTransactionActionData(
+								cooldown = cooldown(),
+								transaction = NpcItemTransaction(buy.code, buy.quantity, listing.currency, unitPrice, total),
+								character = renoirAt(bag, carriedGold),
+							),
 						),
 					)
 				}
@@ -191,7 +273,7 @@ class CraftProgressionServiceTest {
 							SkillActionData(
 								cooldown = cooldown(),
 								details = SkillDetails(xp = 1, items = listOf(Drop(crafted.code, crafted.quantity))),
-								character = renoirAt(bag),
+								character = renoirAt(bag, carriedGold),
 							),
 						),
 					)
@@ -206,7 +288,7 @@ class CraftProgressionServiceTest {
 					respond(
 						envelope(
 							BankItemActionData.serializer(),
-							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag)),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = renoirAt(bag, carriedGold)),
 						),
 					)
 				}
@@ -235,6 +317,7 @@ class CraftProgressionServiceTest {
 			CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
 			MaterialCostEstimator(gameApi),
 			bus,
+			MerchantService(gameApi, movement, bankService),
 		)
 		return Triple(flow, bus, requests)
 	}
@@ -327,9 +410,103 @@ class CraftProgressionServiceTest {
 		assertEquals(emptyList(), bus.queue(), "nothing delegated — the crew has no fisher")
 	}
 
+	@Test
+	fun `a merchant-only material is bought for gold when the crew cannot produce it`() = runTest {
+		val dustSword = catalogItem(
+			"dust_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("merchant_dust", 3))),
+		)
+		val (flow, _, requests) = script(
+			initialBank = emptyMap(),
+			merchantListings = listOf(
+				NPCItem(code = "merchant_dust", npc = "merchant", currency = MerchantService.GOLD, buyPrice = 2),
+			),
+			initialGold = 10,
+			catalog = listOf(dustSword),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud"))
+
+		val outcome = flow.work(renoir, crew)
+
+		assertTrue(outcome.worked, "the gear craft happened")
+		assertEquals(
+			listOf("""{"code":"merchant_dust","quantity":3}"""),
+			requests.filter { it.first == "my/Renoir/action/npc/buy" }.map { it.second },
+			"the merchant-only material was bought (once: the grind top-up is short on gold), not gathered",
+		)
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "nothing to gather")
+		assertTrue(
+			requests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"dust_sword"}""" },
+			"the bought material fed the craft",
+		)
+	}
+
+	@Test
+	fun `a craft whose merchant price the bank cannot pay is abandoned, not retried`() = runTest {
+		val dustSword = catalogItem(
+			"dust_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("merchant_dust", 3))),
+		)
+		val (flow, _, requests) = script(
+			initialBank = emptyMap(),
+			merchantListings = listOf(
+				NPCItem(code = "merchant_dust", npc = "merchant", currency = MerchantService.GOLD, buyPrice = 2),
+			),
+			initialGold = 0,
+			catalog = listOf(dustSword),
+		)
+
+		val outcome = flow.work(renoir, listOf(sampleCharacter(name = "Cloud")))
+
+		assertFalse(outcome.worked)
+		assertEquals(
+			1,
+			requests.count { it.first == "npcs/items" },
+			"the gear attempt abandons the material; the grind pass must not chase it again",
+		)
+	}
+
+	@Test
+	fun `a merchant-only material whose currency is gatherable is ground then bought`() = runTest {
+		val dustSword = catalogItem(
+			"dust_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("merchant_dust", 3))),
+		)
+		val (flow, _, requests) = script(
+			initialBank = emptyMap(),
+			// No crew member gathers copper: Renoir grinds the merchant's currency himself.
+			resourceSkill = GatheringSkill.FISHING,
+			merchantListings = listOf(
+				NPCItem(code = "merchant_dust", npc = "merchant", currency = "copper", buyPrice = 2),
+			),
+			catalog = listOf(dustSword),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud"))
+
+		val outcome = flow.work(renoir, crew)
+
+		assertTrue(outcome.worked)
+		// 3 dust per sword × 2 copper each, ground twice: the gear craft, then the grind top-up.
+		assertEquals(12, requests.count { it.first == "my/Renoir/action/gathering" }, "the currency was ground")
+		assertEquals(2, requests.count { it.first == "my/Renoir/action/npc/buy" }, "then each craft's dust was bought")
+		assertEquals(
+			"""{"code":"merchant_dust","quantity":3}""",
+			requests.first { it.first == "my/Renoir/action/npc/buy" }.second,
+		)
+		assertTrue(
+			requests.indexOfFirst { it.first == "my/Renoir/action/gathering" } <
+				requests.indexOfFirst { it.first == "my/Renoir/action/npc/buy" },
+			"grinding the prerequisite precedes the purchase it pays for",
+		)
+	}
+
 	// --- fixtures ---
 
-	private fun renoirAt(bag: Map<String, Int>): Character = renoir.copy(
+	private fun renoirAt(bag: Map<String, Int>, gold: Int = 0): Character = renoir.copy(
+		gold = gold,
 		inventory = bag.entries
 			.filter { it.value > 0 }
 			.mapIndexed { index, entry -> InventorySlot(slot = index, code = entry.key, quantity = entry.value) },

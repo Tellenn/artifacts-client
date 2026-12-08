@@ -325,7 +325,10 @@ so events are rare and always outrank the crew's own work. Matching:
   covers the resource;
 - **fighting event** (content type `monster`) → the fighter, only when the
   battle simulator clears the task gate's ≥90% wins over 30 battles (resting
-  first below 55% HP, combat gear equipped for the monster).
+  first below 55% HP, combat gear equipped for the monster);
+- **merchant event** (content type `npc`) → the crafter, selling the bank
+  items the temporary merchant buys that no craft uses (#11); the event is
+  skipped when there is nothing to sell.
 
 An assigned character abandons its current work: a locked work chunk is
 **released** (unclaimed, banked progress kept) and the pending interrupt is
@@ -726,14 +729,14 @@ was made; a failure in real use is treated as a bug.
 
 ## 11. Merchant trading
 
-**Status:** planned (stub)
+**Status:** done (v1)
 
 NPC merchant trading as an autonomous path: sell the bank items a merchant
 wants, buy what only merchants sell, remember one-time purchases, and
 resolve fixed merchants for materials. `main` has the trading service, the
-purchase registry and REST missions; `v2` has the NPC actions in the client
-only. The merchant-spawn reaction rides on #5's event priority logic (delayed)
-once event reactions exist.
+purchase registry and REST missions; `v2` now has the buy/sell errands, the
+crafting integration, the manual front-end flow and the temporary-merchant
+reaction (the purchase registry is dropped, see below).
 
 Two crafting-facing requirements:
 
@@ -751,19 +754,50 @@ Two crafting-facing requirements:
   the manual flow is proven.
 
 **Temporary merchants.** Some merchants only exist during an event. When one
-is declared (#5's event stream), the reaction should use it as a selling
-opportunity: sell bank items that no craft uses (golden egg is the example).
-Like the merchant-spawn reaction above, this rides on the event-priority
-ladder.
+is declared (#5's event stream), the crafter answers it and sells the bank
+items that merchant buys and no craft uses (golden egg is the example). One
+item code is sold per pass (a bank stack can be big); the event is skipped
+when nothing is sellable, so it never starves the job.
 
-Decided: a merchant-only material is an autonomous buy while a
-gatherer-available one stays a gather job; non-craft purchases stay manual
-through the front-end for now; a temporary merchant is used to sell bank
-items no craft uses.
+Decided:
+- A merchant-only material is an autonomous buy while a gatherer-available
+  one stays a gather job.
+- Non-craft purchases stay manual through the front-end for now.
+- A temporary merchant is **sell-only**, and "unused" means unused by any
+  item recipe (task/quest items are not considered yet).
+- **No one-time purchase memory**: the API exposes no stock or one-time
+  signal per listing, so a registry would either block repeatable buys or
+  only record failures. A refused purchase is reported and dropped like any
+  other task; revisit if the API ever exposes stock.
+- **No gold grinding**: a craft whose merchant price the bank cannot pay is
+  abandoned (the material is skipped for the rest of the process); retrying
+  money we don't have every pass is pointless, and a restart re-evaluates.
 
-Open questions: what counts as "used in no craft" (recipe ingredients only,
-or also task/quest items)? Should a temporary merchant also be bought from
-when it sells a craft prerequisite, or is it sell-only?
+Landed:
+- `services/MerchantService` — seller lookup, affordability across carried +
+  banked currency, and the purchase errand: withdraw the currency, travel to
+  the merchant, buy, bank the purchase.
+- `CraftProgressionService.acquireOwn` / `buyFromMerchant` use it in the
+  crafter's shortfall path: a material no crew member produces is bought when
+  a merchant sells it, and a gatherable currency item is ground first
+  (delegated when a crew member produces it, self-gathered otherwise). A gold
+  shortfall abandons the material for the process: crafts needing it are
+  dropped without a retry until restart.
+- `services/MerchantTradingService` — the sell side: bank items a merchant
+  buys that no craft uses (the catalog's `craft_material` filter, cached),
+  one code per pass withdrawn (at most one unit per inventory slot, so it
+  always fits), sold, proceeds banked.
+- `WorldEventPriority` answers NPC merchant events with the crafter and that
+  sell pass (#5's event lane).
+- Manual flow: `GET /report/merchant-items` exposes the NPC listings
+  (filters by code, merchant, currency; paginated), and
+  `POST /commands/merchant-buy` takes a typed `MerchantCommand` (`npc`,
+  `code`, `quantity`) queued for the alchemist at the Manual priority, with
+  `GET /commands/merchant-buy` serving the task reports (`MerchantTaskService`,
+  the GE lane's shape: one purchase per pass, fire-and-forget, no retry). The
+  front-end has its first write path.
+
+Open questions: none.
 
 ## 12. Human command & priority
 
@@ -784,9 +818,12 @@ server-side task does (see #17).
 
 First concrete command landed: the manual GE task (#10) —
 `POST /commands/grand-exchange` queues it for the alchemist and interrupts
-her pass; the JobEngine's Manual priority level is that step. The rest of the
-chapter (a general mission queue, sync/async results, the manual group-up
-command) is still open.
+her pass; the JobEngine's Manual priority level is that step. The manual
+merchant purchase (#11) follows the same shape:
+`POST /commands/merchant-buy` queues a `MerchantCommand` for the alchemist,
+`GET /commands/merchant-buy` serves its reports. The rest of the chapter (a
+general mission queue, sync/async results, the manual group-up command) is
+still open.
 
 ## 13. Rate-limit resilience
 

@@ -5,6 +5,7 @@ import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.GeTaskService
 import com.tellenn.artifacts.pilot.GroupUpService
+import com.tellenn.artifacts.pilot.MerchantTaskService
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.WorldEventPriority
 import com.tellenn.artifacts.api.PassInterrupted
@@ -32,6 +33,7 @@ class JobEngine(
 	private val manager: CharacterManager,
 	jobs: List<CharacterJob>,
 	private val geTasks: GeTaskService? = null,
+	private val merchantTasks: MerchantTaskService? = null,
 	private val raid: RaidService? = null,
 	private val groupUp: GroupUpService? = null,
 	private val worldEvents: WorldEventPriority? = null,
@@ -63,9 +65,13 @@ class JobEngine(
 		var attempt = 1
 		while (true) {
 			try {
-				// Priority: Manual (a queued GE task, #10/#12) → raid → world event → group-up → the job.
+				// Priority: Manual (queued GE / merchant tasks, #10-#12) → raid → world event → group-up → the job.
 				// A raid is a committed weekly plan, so it outranks ad-hoc events.
 				if (geTasks?.step(definition.name) == true) {
+					attempt = 1
+					continue
+				}
+				if (merchantTasks?.step(definition.name) == true) {
 					attempt = 1
 					continue
 				}

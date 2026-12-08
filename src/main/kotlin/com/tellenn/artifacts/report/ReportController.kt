@@ -14,6 +14,8 @@ import org.springframework.web.bind.annotation.RestController
  * - `GET /report/raids` — the raid run in progress, if any (#9, no game reads);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
  * - `GET /report/bank` — the shared bank's contents;
+ * - `GET /report/merchant-items` — NPC item listings (#11), the manual buy
+ *   front-end's browse source;
  * - `GET /report/events` — the recent world-event feed and active events;
  * - `GET /report/errors` — the persisted API error log, newest first;
  * - `GET /report/history` — the crew's activity history (account logs,
@@ -22,8 +24,8 @@ import org.springframework.web.bind.annotation.RestController
  * Polling v1: the front-end fetches on its own cadence — SSE/websocket is
  * a follow-up if polling ever gets heavy. No auth: the endpoints sit
  * behind the deployment's reverse proxy (docs/deployment.md), same as the
- * actuator. The two game-reading endpoints block their request thread for
- * a handful of free reads — fine at report-polling rates.
+ * actuator. The game-reading endpoints block their request thread for a
+ * handful of free reads — fine at report-polling rates.
  */
 @RestController
 @RequestMapping("/report")
@@ -45,6 +47,15 @@ class ReportController(
 
 	@GetMapping("/bank")
 	fun bank(): List<BankItemView> = runBlocking { reports.bank() }
+
+	@GetMapping("/merchant-items")
+	fun merchantItems(
+		@RequestParam(required = false) code: String?,
+		@RequestParam(required = false) npc: String?,
+		@RequestParam(required = false) currency: String?,
+		@RequestParam(defaultValue = "1") page: Int,
+		@RequestParam(defaultValue = "100") size: Int,
+	): MerchantItemsView = runBlocking { reports.merchantItems(code, npc, currency, page, size) }
 
 	@GetMapping("/events")
 	fun events(@RequestParam(defaultValue = "100") limit: Int): WorldEventsReport =

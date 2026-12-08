@@ -1,7 +1,6 @@
 package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
-import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.character.Character
@@ -11,6 +10,7 @@ import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.GeCommand
 import com.tellenn.artifacts.command.GeTaskReport
 import com.tellenn.artifacts.command.GeTaskState
+import com.tellenn.artifacts.command.causeOf
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MovementService
@@ -166,15 +166,6 @@ class GeTaskService(
 				it.character to "cancelled order ${it.order.id}"
 			}
 		}
-	}
-
-	/** The API's cause when it gave one, the exception's otherwise. */
-	private fun causeOf(failure: Throwable): String = when (failure) {
-		is GameApiException -> buildString {
-			append("HTTP ").append(failure.statusCode)
-			failure.error?.let { append(" (").append(it.code).append("): ").append(it.message) }
-		}
-		else -> failure.message ?: failure.javaClass.simpleName
 	}
 
 	/** Append one report, keeping the newest [HISTORY] only. Call under [lock]. */

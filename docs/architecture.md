@@ -21,8 +21,9 @@
    - **Logic**: all decision-making lives here, never in the front-end.
    - **Report server**: exposes REST endpoints for the front-end to read state,
      progress, and results. The front-end never talks to the game API directly.
-3. **Report front-end** — read-only consumer of `artifa`'s endpoints. Displays what
-   the backend chooses to expose.
+3. **Report front-end** — consumer of `artifa`'s endpoints: reads the report API
+   and submits manual commands (GE, merchant purchases). Displays what the
+   backend chooses to expose.
 
 ## Components (planned)
 
@@ -30,12 +31,12 @@
 |---|---|---|
 | **Start-up routine** | Boot sequence: validate token, sync world data, ensure the roster, normalize at the bank, launch the character loops | done — see [roadmap.md](roadmap.md) |
 | **Game API client** | Typed HTTP client for https://api.artifactsmmo.com, token auth, cooldown/serialization handling | done (v1) — see [roadmap.md](roadmap.md) |
-| **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft, tasks, combat, equipment) own the API calls | in progress — movement, routing, production, task cycle, crafter progression, equip-for-task landed — see [roadmap.md](roadmap.md) |
+| **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft, tasks, combat, equipment) own the API calls | in progress — movement, routing, production, task cycle, crafter progression, equip-for-task, merchant trading landed — see [roadmap.md](roadmap.md) |
 | **World store (Mongo)** | Pre-rendered world graph: every tile persisted with its walkable grid, synced once from `/maps` | in progress — sync, grids, routing done; boot-time sync hook pending |
 | **Character engine** | One coroutine-driven control loop per character (5 max), executing its current plan | done — `JobEngine` + starter jobs for **all five roles**, action-granular interrupt story, world-event reactions and gear-for-task landed — see [roadmap.md](roadmap.md) |
 | **Inter-character bus** | The chunked work queue between character loops: needs split into ≤80-unit chunks, claimed (locked) and banked by gatherers — locks and progress observable | in progress — material work queue landed, group-up deferred — see [roadmap.md](roadmap.md) |
 | **World listener** | Websocket client (`wss://realtime.artifactsmmo.com`) receiving world events / notifications, persisting them to the event store for the report API and feeding the event-priority reaction pass | done (v1) — see [roadmap.md](roadmap.md) |
-| **Report API** | REST endpoints (`/report/...`) consumed by the front-end | in progress — v1 polling endpoints landed (status, work queue with locks, raids, characters, bank) — see [roadmap.md](roadmap.md) |
+| **Report API** | REST endpoints (`/report/...`) consumed by the front-end | in progress — v1 polling endpoints landed (status, work queue with locks, raids, characters, bank, merchant listings) — see [roadmap.md](roadmap.md) |
 
 ## Concurrency model (direction)
 

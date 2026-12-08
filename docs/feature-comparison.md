@@ -332,8 +332,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Recycle-for-leveling | ✅ | ❌ | v2 has the recycle API only |
 | Grand Exchange autonomy | ✅ | ❌ | v2 has the API only |
 | GE order missions + REST | ✅ | ❌ | |
-| NPC merchant trading | ✅ | ❌ | v2 has the API only |
-| Merchant missions + REST | ✅ | ❌ | |
+| NPC merchant trading | ✅ | 🟡 | v2 buys craft-only materials and sells unused items at temporary merchants; no one-time purchase registry |
+| Merchant missions + REST | ✅ | 🟡 | v2 has listings + a manual buy command (no general mission queue) |
 | Teleport-potion travel | ✅ | ❌ | |
 | Gather → craft → bank production cycle | ✅ | ✅ | |
 

@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.command
 
 import com.tellenn.artifacts.pilot.GeTaskService
+import com.tellenn.artifacts.pilot.MerchantTaskService
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
@@ -28,6 +29,9 @@ class CommandControllerTest @Autowired constructor(
 
 	@MockitoBean
 	private lateinit var geTasks: GeTaskService
+
+	@MockitoBean
+	private lateinit var merchantTasks: MerchantTaskService
 
 	private val submittedAt = Instant.parse("2026-12-08T10:00:00Z")
 
@@ -62,6 +66,67 @@ class CommandControllerTest @Autowired constructor(
 		}
 
 		verifyNoInteractions(geTasks)
+	}
+
+	@Test
+	fun `a valid merchant purchase is accepted and queued`() {
+		val command = MerchantCommand(npc = "merchant", code = "merchant_dust", quantity = 3)
+		`when`(merchantTasks.submit(command)).thenReturn(
+			MerchantTaskReport(id = 2, command = command, state = MerchantTaskState.QUEUED, submittedAt = submittedAt),
+		)
+
+		mockMvc.post("/commands/merchant-buy") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"npc":"merchant","code":"merchant_dust","quantity":3}"""
+		}.andExpect {
+			status { isAccepted() }
+			jsonPath("$.id") { value(2) }
+			jsonPath("$.command.npc") { value("merchant") }
+			jsonPath("$.command.code") { value("merchant_dust") }
+			jsonPath("$.command.quantity") { value(3) }
+			jsonPath("$.state") { value("QUEUED") }
+		}
+
+		verify(merchantTasks).submit(command)
+	}
+
+	@Test
+	fun `an incomplete merchant purchase is rejected with 400 and never queued`() {
+		mockMvc.post("/commands/merchant-buy") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"npc":"merchant","code":"merchant_dust","quantity":0}"""
+		}.andExpect {
+			status { isBadRequest() }
+		}
+
+		verifyNoInteractions(merchantTasks)
+	}
+
+	@Test
+	fun `the merchant report endpoint serves the recent purchases`() {
+		val command = MerchantCommand(npc = "merchant", code = "merchant_dust", quantity = 1)
+		`when`(merchantTasks.reports()).thenReturn(
+			listOf(
+				MerchantTaskReport(
+					id = 3,
+					command = command,
+					state = MerchantTaskState.FAILED,
+					submittedAt = submittedAt,
+					finishedAt = submittedAt,
+					detail = "no listing: \"merchant_dust\" is not sold by \"merchant\"",
+				),
+			),
+		)
+
+		mockMvc.get("/commands/merchant-buy") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			jsonPath("$[0].id") { value(3) }
+			jsonPath("$[0].command.npc") { value("merchant") }
+			jsonPath("$[0].state") { value("FAILED") }
+			jsonPath("$[0].detail") { value("no listing: \"merchant_dust\" is not sold by \"merchant\"") }
+		}
 	}
 
 	@Test

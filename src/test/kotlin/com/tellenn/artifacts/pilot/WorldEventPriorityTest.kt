@@ -5,21 +5,37 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.MoveRequest
+import com.tellenn.artifacts.api.model.bank.BankGoldActionData
+import com.tellenn.artifacts.api.model.bank.BankItemActionData
+import com.tellenn.artifacts.api.model.bank.DepositWithdrawGoldRequest
+import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.event.Event
 import com.tellenn.artifacts.api.model.event.EventContent
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.npc.NPC
+import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.npc.NPCType
+import com.tellenn.artifacts.api.model.npc.NpcItemTransaction
+import com.tellenn.artifacts.api.model.npc.NpcMerchantBuyRequest
+import com.tellenn.artifacts.api.model.npc.NpcTransactionActionData
 import com.tellenn.artifacts.api.model.resource.Resource
+import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.realtime.ActiveEventState
@@ -28,16 +44,23 @@ import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.MerchantService
+import com.tellenn.artifacts.services.MerchantTradingService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.support.FakeWorldGraph
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
+import com.tellenn.artifacts.world.WorldGraph
+import com.tellenn.artifacts.world.WorldGraphProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.builtins.ListSerializer
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset
@@ -53,13 +76,20 @@ class WorldEventPriorityTest {
 	private val kepo = sampleCharacter(name = "Kepo")
 	private val tellenn = sampleCharacter(name = "Tellenn")
 	private val cloud = sampleCharacter(name = "Cloud")
+	private val renoir = sampleCharacter(name = "Renoir")
 
 	private val ashEvent = eventDefinition("ash_event", MapContentType.RESOURCE, "ash_tree")
 	private val chickenEvent = eventDefinition("chicken_event", MapContentType.MONSTER, "chicken")
+	private val merchantEvent = eventDefinition("merchant_event", MapContentType.NPC, "merchant")
 
 	private val eventTile = tile(mapId = 271)
+	private val bankTile = tile(mapId = 272, x = 5, y = 5, skin = "bank")
 	private val ashResource = resource("ash_tree", GatheringSkill.WOODCUTTING, level = 1)
 	private val chicken = monster()
+	private val merchant = NPC(name = "Merchant", code = "merchant", description = "Trades.", type = NPCType.MERCHANT)
+
+	/** Every request the last [api] served, as path to body. */
+	private val requests = mutableListOf<Pair<String, String?>>()
 
 	@Test
 	fun `a gathering event goes to the gatherer whose skill matches`() = runTest {
@@ -141,6 +171,63 @@ class WorldEventPriorityTest {
 	}
 
 	@Test
+	fun `a merchant event goes to the crafter, who sells the bank items no craft uses`() = runTest {
+		val active = ActiveEventState().apply { replaceAll(listOf(activeEvent("merchant_event", eventTile))) }
+		val api = api(
+			characters = listOf(renoir),
+			events = listOf(merchantEvent),
+			npcs = listOf(merchant),
+			npcListings = listOf(
+				NPCItem(code = "golden_egg", npc = "merchant", currency = "gold", buyPrice = 50, sellPrice = 10),
+				NPCItem(code = "copper", npc = "merchant", currency = "gold", buyPrice = 2, sellPrice = 1),
+			),
+			craftMaterials = setOf("copper"),
+			bank = mapOf("golden_egg" to 5, "copper" to 3),
+			maps = listOf(bankTile, eventTile),
+		)
+		val service = service(
+			api,
+			active,
+			world = FakeWorldGraph(
+				WorldGraph(
+					tiles = listOf(eventTile, bankTile),
+					gridByMapId = mapOf(1 to 1, 271 to 1, 272 to 1),
+				),
+			),
+		)
+
+		assertNull(service.taskFor("Kepo"), "the merchant event is the crafter's")
+		assertTrue(service.taskFor("Renoir") is WorldEventPriority.EventTask.Trade)
+
+		assertTrue(service.step("Renoir"))
+
+		assertEquals(
+			"""{"code":"golden_egg","quantity":5}""",
+			requests.single { it.first == "my/Renoir/action/npc/sell" }.second,
+			"the unused item is sold; copper stays (a craft uses it)",
+		)
+	}
+
+	@Test
+	fun `a merchant event with nothing unused to sell is skipped`() = runTest {
+		val active = ActiveEventState().apply { replaceAll(listOf(activeEvent("merchant_event", eventTile))) }
+		val api = api(
+			characters = listOf(renoir),
+			events = listOf(merchantEvent),
+			npcs = listOf(merchant),
+			npcListings = listOf(NPCItem(code = "copper", npc = "merchant", currency = "gold", sellPrice = 1)),
+			craftMaterials = setOf("copper"),
+			bank = mapOf("copper" to 3),
+			maps = listOf(bankTile, eventTile),
+		)
+
+		assertNull(
+			service(api, active).taskFor("Renoir"),
+			"every item the merchant buys is used in a craft: the event must not starve the job",
+		)
+	}
+
+	@Test
 	fun `the step unclaims the interrupted chunk and clears the interrupt`() = runTest {
 		val bus = InterCharacterBus()
 		val interrupts = InterruptFlag()
@@ -170,34 +257,58 @@ class WorldEventPriorityTest {
 		active: ActiveEventState,
 		bus: InterCharacterBus = InterCharacterBus(),
 		interrupts: InterruptFlag = InterruptFlag(),
+		world: WorldGraphProvider = emptyWorld(),
 	): WorldEventPriority {
-		val movement = MovementService(api, emptyWorld())
+		val movement = MovementService(api, world)
+		val bank = BankService(api)
 		return WorldEventPriority(
 			gameApi = api,
 			movement = movement,
-			production = ProductionService(movement, GatheringService(api), BankService(api), CraftService(api)),
+			production = ProductionService(movement, GatheringService(api), bank, CraftService(api)),
 			combat = CombatService(api),
-			gear = TaskGearService(api, movement, BankService(api), EquipmentService(api)),
+			gear = TaskGearService(api, movement, bank, EquipmentService(api)),
 			bus = bus,
 			interrupts = interrupts,
 			activeEvents = active,
+			trading = MerchantTradingService(api, movement, bank, MerchantService(api, movement, bank)),
 		)
 	}
 
+	@Suppress("LongParameterList")
 	private fun api(
 		characters: List<Character>,
 		events: List<Event>,
 		resources: List<Resource> = emptyList(),
 		monsters: List<Monster> = emptyList(),
+		npcs: List<NPC> = emptyList(),
+		npcListings: List<NPCItem> = emptyList(),
+		craftMaterials: Set<String> = emptySet(),
+		bank: Map<String, Int> = emptyMap(),
+		maps: List<GameMap> = emptyList(),
 	): GameApi {
+		requests.clear()
+		val bankItems = bank.toMutableMap()
+		val bag = mutableMapOf<String, Int>()
+		var position = characters.first()
+		var gold = 0
+		fun snapshot(): Character = position.copy(
+			gold = gold,
+			inventory = bag.entries
+				.filter { it.value > 0 }
+				.mapIndexed { index, entry -> InventorySlot(slot = index, code = entry.key, quantity = entry.value) },
+		)
+
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
+			val body = (request.body as? TextContent)?.text
+			requests += path to body
 			when {
 				path == "events" -> respond(page(Event.serializer(), events))
 
 				path.startsWith("characters/") -> {
 					val name = path.removePrefix("characters/")
-					respond(envelope(Character.serializer(), characters.first { it.name == name }))
+					val character = if (name == position.name) snapshot() else characters.first { it.name == name }
+					respond(envelope(Character.serializer(), character))
 				}
 
 				path.startsWith("resources/") -> {
@@ -208,6 +319,108 @@ class WorldEventPriorityTest {
 				path.startsWith("monsters/") -> {
 					val code = path.removePrefix("monsters/")
 					respond(envelope(Monster.serializer(), monsters.first { it.code == code }))
+				}
+
+				path.startsWith("npcs/details/") -> {
+					val code = path.removePrefix("npcs/details/")
+					respond(envelope(NPC.serializer(), npcs.first { it.code == code }))
+				}
+
+				path.startsWith("npcs/items/") -> {
+					val npc = path.removePrefix("npcs/items/")
+					respond(page(NPCItem.serializer(), npcListings.filter { it.npc == npc }))
+				}
+
+				path == "items" -> {
+					val material = request.url.parameters["craft_material"]
+					val matching = if (material != null && material in craftMaterials) {
+						listOf(
+							Item(
+								name = material, code = "${material}_product", level = 1, type = "resource",
+								subtype = "", description = "Uses $material.", tradeable = true,
+							),
+						)
+					} else {
+						emptyList()
+					}
+					respond(page(Item.serializer(), matching))
+				}
+
+				path == "my/bank/items" -> respond(
+					page(SimpleItem.serializer(), bankItems.map { SimpleItem(it.key, it.value) }),
+				)
+
+				path == "maps" -> {
+					val type = request.url.parameters["content_type"]
+					val matching = maps.filter { type == null || it.skin == type }
+					respond(page(GameMap.serializer(), matching))
+				}
+
+				path == "my/Renoir/action/move" -> {
+					val move = json.decodeFromString(MoveRequest.serializer(), checkNotNull(body))
+					val destination = maps.first { it.x == move.x && it.y == move.y }
+					position = position.copy(x = destination.x, y = destination.y, mapId = destination.mapId)
+					respond(
+						envelope(
+							MoveActionData.serializer(),
+							MoveActionData(cooldown(), destination, path = emptyList(), character = snapshot()),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/withdraw/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), checkNotNull(body)).forEach {
+						bankItems.merge(it.code, -it.quantity, Int::plus)
+						bag.merge(it.code, it.quantity, Int::plus)
+					}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = snapshot()),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/deposit/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), checkNotNull(body)).forEach {
+						bag.merge(it.code, -it.quantity, Int::plus)
+						bankItems.merge(it.code, it.quantity, Int::plus)
+					}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = snapshot()),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/npc/sell" -> {
+					val sell = json.decodeFromString(NpcMerchantBuyRequest.serializer(), checkNotNull(body))
+					val listing = npcListings.first { it.code == sell.code }
+					val total = listing.sellPrice!! * sell.quantity
+					bag.merge(sell.code, -sell.quantity, Int::plus)
+					gold += total
+					respond(
+						envelope(
+							NpcTransactionActionData.serializer(),
+							NpcTransactionActionData(
+								cooldown(),
+								NpcItemTransaction(sell.code, sell.quantity, listing.currency, listing.sellPrice, total),
+								snapshot(),
+							),
+						),
+					)
+				}
+
+				path == "my/Renoir/action/bank/deposit/gold" -> {
+					val quantity = json.decodeFromString(DepositWithdrawGoldRequest.serializer(), checkNotNull(body)).quantity
+					gold -= quantity
+					respond(
+						envelope(
+							BankGoldActionData.serializer(),
+							BankGoldActionData(cooldown(), Gold(quantity), snapshot()),
+						),
+					)
 				}
 
 				else -> error("unexpected path: $path")
@@ -239,14 +452,21 @@ class WorldEventPriorityTest {
 		createdAt = Instant.now().toString(),
 	)
 
-	private fun tile(mapId: Int) = GameMap(
+	private fun tile(mapId: Int, x: Int = 4, y: Int = 5, skin: String = "event") = GameMap(
 		mapId = mapId,
 		name = "Event tile",
-		skin = "event",
-		x = 4,
-		y = 5,
+		skin = skin,
+		x = x,
+		y = y,
 		layer = MapLayer.OVERWORLD,
 		access = MapAccess(type = MapAccessType.STANDARD),
+	)
+
+	private fun cooldown() = Cooldown(
+		totalSeconds = 1,
+		remainingSeconds = 1,
+		startedAt = "2026-12-08T00:00:00Z",
+		expiration = "2026-12-08T00:00:01Z",
 	)
 
 	private fun resource(code: String, skill: GatheringSkill, level: Int) = Resource(

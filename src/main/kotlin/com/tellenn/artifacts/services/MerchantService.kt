@@ -1,0 +1,175 @@
+package com.tellenn.artifacts.services
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+
+/** One NPC listing that sells [code]: which merchant, for how much, in which [currency]. */
+data class MerchantOffer(
+	val code: String,
+	val npc: String,
+	val currency: String,
+	val unitPrice: Int,
+) {
+	/** What [quantity] units cost. */
+	fun total(quantity: Int): Int = unitPrice * quantity
+}
+
+/**
+ * Merchant trading (roadmap #11): finding the NPCs that sell an item and
+ * running one purchase errand.
+ *
+ * A purchase is deliberate and complete: withdraw the missing currency from
+ * the bank, travel to the merchant's tile, buy, then bank the purchase (the
+ * bank-first crafting path expects the materials there). Merchants with no
+ * reachable tile right now (temporary event merchants outside their event)
+ * simply yield no purchase.
+ *
+ * Currency is whatever the listing asks for — [`gold`][GOLD] or an item code.
+ * Affordability is checked against everything the character can pay with,
+ * carried plus banked; earning a missing currency is the caller's business
+ * ([CraftProgressionService] grinds gatherable currency items before
+ * retrying the purchase).
+ */
+@Service
+class MerchantService(
+	private val gameApi: GameApi,
+	private val movement: MovementService,
+	private val bank: BankService,
+) {
+
+	private val log = LoggerFactory.getLogger(MerchantService::class.java)
+
+	/**
+	 * One page of NPC item listings, optionally filtered by item [code],
+	 * merchant [npc] or [currency] — the front-end's merchant browser.
+	 */
+	suspend fun items(
+		code: String? = null,
+		npc: String? = null,
+		currency: String? = null,
+		page: Int = 1,
+		size: Int = 100,
+	): DataPage<NPCItem> =
+		gameApi.docs.npcs.getAllItems(code = code, npc = npc, currency = currency, page = page, size = size)
+
+	/** The listing of [code] at the merchant [npc], if that merchant sells it. */
+	suspend fun offer(npc: String, code: String): MerchantOffer? =
+		offers(code).firstOrNull { it.npc == npc }
+
+	/** Every listing of one merchant, following pagination (both its sells and its buys). */
+	suspend fun itemsOf(npc: String): List<NPCItem> {
+		val size = 100
+		val first = gameApi.docs.npcs.getItems(npc, page = 1, size = size)
+		val rest = (2..first.pages).flatMap { page ->
+			gameApi.docs.npcs.getItems(npc, page = page, size = size).data
+		}
+		return first.data + rest
+	}
+
+	/** Sell [quantity] of [code] to the merchant on the character's tile; the post-action character. */
+	suspend fun sell(character: Character, code: String, quantity: Int): Character =
+		gameApi.actions.npc.sell(character.name, code, quantity).character
+
+	/** Every NPC listing selling [code], cheapest first, following pagination. */
+	suspend fun offers(code: String): List<MerchantOffer> {
+		val size = 100
+		val first = gameApi.docs.npcs.getAllItems(code = code, page = 1, size = size)
+		val rest = (2..first.pages).flatMap { page ->
+			gameApi.docs.npcs.getAllItems(code = code, page = page, size = size).data
+		}
+		return (first.data + rest)
+			.mapNotNull { listing ->
+				val price = listing.buyPrice ?: return@mapNotNull null
+				MerchantOffer(code = listing.code, npc = listing.npc, currency = listing.currency, unitPrice = price)
+			}
+			.sortedBy { it.unitPrice }
+	}
+
+	/**
+	 * The offer to use for [quantity]: the cheapest one the character can
+	 * already pay for, or the cheapest listing when none is affordable (the
+	 * caller may then grind the currency).
+	 */
+	suspend fun offerFor(character: Character, code: String, quantity: Int): MerchantOffer? {
+		val offers = offers(code)
+		if (offers.isEmpty()) return null
+		val stock = stock(character)
+		return offers.firstOrNull { (stock[it.currency] ?: 0) >= it.total(quantity) } ?: offers.first()
+	}
+
+	/** How much more of the offer's currency is needed, carried or banked; null when covered. */
+	suspend fun currencyShortfall(character: Character, offer: MerchantOffer, quantity: Int): Pair<String, Int>? {
+		val have = stock(character)[offer.currency] ?: 0
+		val need = offer.total(quantity)
+		return if (have < need) offer.currency to (need - have) else null
+	}
+
+	/**
+	 * Run one purchase: withdraw the missing currency at the bank, travel to
+	 * the merchant, buy [quantity] of the offer's item and bank it. Null when
+	 * the merchant has no reachable tile right now.
+	 */
+	suspend fun buy(character: Character, offer: MerchantOffer, quantity: Int): Character? {
+		var current = character
+		// No tile is an expected world state (a temporary merchant outside its
+		// event), not a failure; game/HTTP errors still propagate.
+		val tile = try {
+			movement.nearestTile(current, MapContentType.NPC, offer.npc)
+		} catch (missing: IllegalStateException) {
+			null
+		}
+		if (tile == null) {
+			log.info(
+				"{}: no merchant tile for \"{}\" right now — cannot buy \"{}\".",
+				current.name, offer.npc, offer.code,
+			)
+			return null
+		}
+
+		val shortfall = offer.total(quantity) - current.carried(offer.currency)
+		if (shortfall > 0) {
+			current = movement.moveToNearest(current, MapContentType.BANK)
+			current = if (offer.currency == GOLD) {
+				bank.withdrawGold(current, shortfall)
+			} else {
+				bank.withdraw(current, listOf(SimpleItem(offer.currency, shortfall)))
+			}
+		}
+
+		current = movement.moveTo(current, tile)
+		current = gameApi.actions.npc.buy(current.name, offer.code, quantity).character
+		log.info(
+			"{} bought {} ×\"{}\" from \"{}\" for {} {}.",
+			current.name, quantity, offer.code, offer.npc, offer.total(quantity), offer.currency,
+		)
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
+
+	/** Everything the character can pay with right now: carried plus banked (items and gold). */
+	private suspend fun stock(character: Character): Map<String, Int> {
+		val stock = mutableMapOf<String, Int>()
+		stock[GOLD] = gameApi.docs.account.bank().gold + character.gold
+		bank.contents().forEach { (code, quantity) -> stock.merge(code, quantity, Int::plus) }
+		character.inventory.filter { it.isOccupied }.forEach { stock.merge(it.code, it.quantity, Int::plus) }
+		return stock
+	}
+
+	private fun Character.carried(currency: String): Int =
+		if (currency == GOLD) {
+			gold
+		} else {
+			inventory.filter { it.isOccupied && it.code == currency }.sumOf { it.quantity }
+		}
+
+	companion object {
+		/** The currency code of gold payments. */
+		const val GOLD = "gold"
+	}
+}

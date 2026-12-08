@@ -11,6 +11,7 @@ import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The crafter's progression cycle (roadmap #3, Renoir): he is the one that
@@ -53,6 +54,13 @@ class CraftProgressionService(
 ) {
 
 	private val log = LoggerFactory.getLogger(CraftProgressionService::class.java)
+
+	/**
+	 * Materials abandoned for this process: a merchant price the bank could
+	 * not pay. Crafts needing one are dropped without a retry — chasing money
+	 * we don't have every pass is pointless; a restart re-evaluates them.
+	 */
+	private val abandonedMaterials: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 	/** One complete crafter pass; returns the post-bank character and whether anything was crafted. */
 	suspend fun work(crafter: Character, crew: List<Character>): CraftPassOutcome {
@@ -157,9 +165,10 @@ class CraftProgressionService(
 	/**
 	 * Craft [quantity] of [itemCode]: withdraw the recipe's materials from
 	 * the bank, craft at the workshop, bank the products. When the bank is
-	 * short: gather the shortfall ourselves when [allowGather] — otherwise
-	 * give up (null). The material check is local, so the bank withdraw
-	 * cannot fail as a game error.
+	 * short and [allowGather]: delegate what the crew produces, then gather
+	 * or merchant-buy the rest ([acquireOwn]) — otherwise give up (null).
+	 * The material check is local, so the bank withdraw cannot fail as a
+	 * game error.
 	 */
 	private suspend fun craftWithMaterials(
 		character: Character,
@@ -174,6 +183,7 @@ class CraftProgressionService(
 			val shortfall = want.quantity - (stock[want.code] ?: 0)
 			if (shortfall > 0) want.code to shortfall else null
 		}
+		if (missing.any { it.first in abandonedMaterials }) return null
 		var current = character
 		if (missing.isNotEmpty()) {
 			if (!allowGather) return null
@@ -233,8 +243,9 @@ class CraftProgressionService(
 		if (shortfall != null) {
 			val (currency, amount) = shortfall
 			if (currency == MerchantService.GOLD) {
+				abandonedMaterials += code
 				log.info(
-					"{}: \"{}\" is sold for {} gold but the bank is short {} — no gold-grinding path yet.",
+					"{}: \"{}\" is sold for {} gold but the bank is short {} — abandoning the crafts that need it until restart.",
 					current.name, code, offer.total(quantity), amount,
 				)
 				return null

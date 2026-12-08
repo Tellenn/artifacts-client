@@ -10,6 +10,7 @@ import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.realtime.WorldEventStore
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.engine.CharacterManager
 import org.springframework.stereotype.Service
 
@@ -30,6 +31,7 @@ class ReportService(
 	private val activeEvents: ActiveEventState,
 	private val apiErrorStore: ApiErrorStore,
 	private val raidService: RaidService,
+	private val merchant: MerchantService,
 ) {
 
 	/** The crew and its loops: who runs, who idles. */
@@ -94,6 +96,27 @@ class ReportService(
 	suspend fun bank(): List<BankItemView> = bank.contents()
 		.map { (code, quantity) -> BankItemView(code, quantity) }
 		.sortedByDescending { it.quantity }
+
+	/**
+	 * One page of NPC item listings (#11) — what the manual buy front-end
+	 * browses before submitting a [com.tellenn.artifacts.command.MerchantCommand].
+	 */
+	suspend fun merchantItems(
+		code: String? = null,
+		npc: String? = null,
+		currency: String? = null,
+		page: Int = 1,
+		size: Int = 100,
+	): MerchantItemsView {
+		val result = merchant.items(code = code, npc = npc, currency = currency, page = page, size = size)
+		return MerchantItemsView(
+			items = result.data.map { MerchantItemView(it.code, it.npc, it.currency, it.buyPrice, it.sellPrice) },
+			total = result.total,
+			page = result.page,
+			size = result.size,
+			pages = result.pages,
+		)
+	}
 
 	/** The latest world notifications and the separately derived active-event view. */
 	suspend fun events(limit: Int = 100): WorldEventsReport = WorldEventsReport(
