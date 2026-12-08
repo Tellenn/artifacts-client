@@ -90,6 +90,14 @@ class TaskGearService(
 		equipChoice(character, bestGear(character, GearScoring::wisdom))
 
 	/**
+	 * Dress [character] in the bank's best **combat** gear, no simulation:
+	 * for fights where survival is the point (raids) wisdom must never win on
+	 * a marginal win-rate tie. A no-op when nothing beats what is worn.
+	 */
+	suspend fun equipCombatGear(character: Character): Character =
+		equipChoice(character, bestGear(character, GearScoring::combat))
+
+	/**
 	 * Dress the fighter against [monsterCode]: the wisdom set when the
 	 * simulator says it still wins fast enough — ≥[WIN_RATE_FLOOR] and mean
 	 * turns to win no worse than the combat set — else the combat set.

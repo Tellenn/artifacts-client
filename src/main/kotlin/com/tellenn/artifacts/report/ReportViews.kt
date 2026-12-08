@@ -190,3 +190,48 @@ data class ActiveEventMapView(
 		)
 	}
 }
+
+/** `GET /report/raids` — the raid run in progress, if any (#9). */
+data class RaidReportView(
+	/** The armed run; null when the trio is on its normal jobs. */
+	val run: RaidRunView?,
+)
+
+/** One armed raid run, as the front-end sees it. */
+data class RaidRunView(
+	/** The raid's code, e.g. "god_of_the_sun". */
+	val raid: String,
+	val raidName: String,
+	/** The raid boss's code, e.g. "sonnengott". */
+	val boss: String,
+	val bossName: String,
+	val bossLevel: Int,
+	/** "PREPARING", "FIGHTING", "RESTING" or "DONE". */
+	val phase: String,
+	/** The fighter leading the fights. */
+	val leader: String,
+	val participants: List<String>,
+	/** Participants that reached the raid map, geared and healed. */
+	val ready: List<String>,
+	/** Participants rested since the last fight. */
+	val rested: List<String>,
+	/** Fights led so far in this run. */
+	val fights: Int,
+	val armedAt: Instant,
+	val target: RaidMapView,
+	/** The gate's potion plan per character (empty when none was needed). */
+	val potions: Map<String, List<RaidPotionView>>,
+)
+
+/** The raid map the trio gathers on. */
+data class RaidMapView(
+	val mapId: Int,
+	val x: Int,
+	val y: Int,
+)
+
+/** One potion stack the survival gate planned for a character. */
+data class RaidPotionView(
+	val code: String,
+	val quantity: Int,
+)

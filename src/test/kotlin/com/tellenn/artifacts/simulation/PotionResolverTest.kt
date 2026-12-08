@@ -69,7 +69,7 @@ class PotionResolverTest {
 	@Test
 	fun `a losing fight is resolved with bank potions`() = runTest {
 		val team = listOf(hero("A"), hero("B"))
-		val bank = mapOf("health_potion" to 5)
+		val bank = mapOf("health_potion" to 10)
 		val catalog = mapOf("health_potion" to potion("health_potion", SimpleEffect("restore", 300, "")))
 
 		val base = BattleEngine.runTeamSimulation(team, boss(hp = 200), iterations = 30, seed = 7)
@@ -77,11 +77,31 @@ class PotionResolverTest {
 
 		assertTrue(base.winRate < 90.0, "the fight must lose without potions, got ${base.winRate}")
 		assertNotNull(resolution, "a restore potion should turn the fight around")
-		assertTrue(resolution.winRate >= 90.0)
+		assertTrue(resolution.rate >= 90.0)
 		assertEquals(
 			listOf("health_potion"),
 			resolution.potions.values.flatten().map { it.code }.distinct(),
 		)
+	}
+
+	@Test
+	fun `the metric decides what a resolution optimizes`() = runTest {
+		// One hero that cannot kill the boss: it survives on restore potions alone.
+		val team = listOf(hero("A").copy(attackAir = 0))
+		val bank = mapOf("health_potion" to 20)
+		val catalog = mapOf("health_potion" to potion("health_potion", SimpleEffect("restore", 100, "")))
+		val unkillable = boss(hp = 1_000_000, attackAir = 10)
+
+		assertNull(
+			PotionResolver.resolve(team, unkillable, bank, catalog, seed = 7),
+			"potions never raise the win rate against an unkillable boss",
+		)
+		val survival = PotionResolver.resolve(
+			team, unkillable, bank, catalog,
+			minRate = 100.0, metric = { it.survivalRate }, seed = 7,
+		)
+		assertNotNull(survival, "but they do keep the hero alive")
+		assertEquals(100.0, survival.rate)
 	}
 
 	@Test

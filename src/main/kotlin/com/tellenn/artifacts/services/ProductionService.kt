@@ -89,6 +89,47 @@ class ProductionService(
 	}
 
 	/**
+	 * Gather [quantity] units of [itemCode] at [position]. Whenever the
+	 * inventory fills up, the pass goes to the nearest available bank
+	 * ([MovementService.moveToNearestAvailableBank] — access conditions
+	 * respected), deposits everything (gold stays: it may be what a bank's
+	 * access costs) and walks back to [position] to keep gathering. The quota
+	 * counts the whole run, banked bags included; the tail may still be in the
+	 * inventory when it returns. Fails loudly when a full bag holds none of
+	 * [itemCode] — the tile does not yield it, and looping would bank junk
+	 * forever.
+	 */
+	suspend fun gather(
+		character: Character,
+		position: GameMap,
+		itemCode: String,
+		quantity: Int,
+	): Character {
+		require(quantity > 0) { "Cannot gather $quantity × \"$itemCode\": the quantity must be positive." }
+		var current = movement.moveTo(character, position)
+		var banked = 0
+		while (banked + carried(current, itemCode) < quantity) {
+			if (!gathering.isFull(current)) {
+				current = gathering.gather(current)
+				continue
+			}
+			val inBag = carried(current, itemCode)
+			check(inBag > 0) {
+				"A full inventory on \"${current.name}\" holds none of \"$itemCode\": the tile does not yield it."
+			}
+			banked += inBag
+			current = movement.moveToNearestAvailableBank(current)
+			current = bank.depositAll(current, depositGold = false)
+			current = movement.moveTo(current, position)
+		}
+		return current
+	}
+
+	/** How many units of [itemCode] the character carries (summed across slots). */
+	private fun carried(character: Character, itemCode: String): Int =
+		character.inventory.filter { it.isOccupied && it.code == itemCode }.sumOf { it.quantity }
+
+	/**
 	 * Bank-first crafting (the deferred #8 follow-up): withdraw the recipe's
 	 * full materials at the nearest bank, craft [quantity] of [itemCode] at
 	 * the matching workshop, then bank the products and the leftovers. The

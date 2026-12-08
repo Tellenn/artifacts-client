@@ -67,6 +67,19 @@ class TeamBattleTest {
 		val report = BattleEngine.runTeamSimulation(team, monster(hp = 10_000, attackAir = 500), iterations = 20, seed = 7)
 
 		assertEquals(0.0, report.winRate)
+		assertEquals(0.0, report.survivalRate, "a wipe is never a survival")
+	}
+
+	@Test
+	fun `surviving the turn cap counts as survival even without a kill`() = runTest {
+		val team = listOf(hero("A"), hero("B"), hero("C"))
+
+		// Attackless boss with effectively infinite HP: nobody dies, the boss never dies either.
+		val report = BattleEngine.runTeamSimulation(team, monster(hp = 1_000_000), iterations = 10, seed = 7)
+
+		assertEquals(0.0, report.winRate, "the boss cannot be killed in 100 turns")
+		assertEquals(100.0, report.survivalRate, "but the whole team survives every battle")
+		assertEquals(10, report.survivals)
 	}
 
 	@Test

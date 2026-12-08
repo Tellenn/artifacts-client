@@ -145,7 +145,9 @@ this order, and the same rules give the other roles their fallback:
    implemented by `TaskManagementService`) to level up instead.
 3. **level the job** — otherwise the role's default spec.
 
-The fighter always does a task. The crafter crafts (gear then grind) and,
+The fighter does its task, and serves a queued monster-drop material first
+when the crafter asked for one (fight-at-nearest, #8). The crafter crafts
+(gear then grind) and,
 when the pass crafted nothing (`CraftPassOutcome.worked == false` — no
 materials, everything delegated, nothing craftable), first asks for a boss
 group-up if an uncraftable need is boss-suppliable (#4), and hunts a task
@@ -196,7 +198,8 @@ by banking. Over-gathering stops by construction:
   in-flight supply is bounded by one chunk.
 - **Directed** — the requester resolves a missing material's resource to
   the roster role that gathers it (mining → Tellenn, woodcutting → Kepo,
-  alchemy → Aerith).
+  alchemy → Aerith); a material nobody gathers but a monster drops goes to
+  the fighter, who grinds it (fight-at-nearest, #8).
 - **Locked on claim** — a gatherer works one chunk at a time, one bag-pass
   per job pass, reporting banked units (a bank read before and after the
   pass — the delta is its work); the lock persists across passes and
@@ -283,7 +286,8 @@ not react to events yet. Running live: `account_log`, `version`
   `announcement`, `version`, `account_log` (a `LogSchema` per action by our
   characters — the activity-history source #6 wanted). The list is explicit,
   not "everything": new upstream codes must be reviewed before they leak
-  into the store. GE/raid codes land with their features (#4 group-up).
+  into the store. GE codes land with their feature; raid events are
+  deliberately not subscribed (#9 stays ahead of them via the schedule).
 - **Envelope** — every message is `{type, data}` (kotlinx-serialization);
   `data` reuses the HTTP API schemas (`ActiveEvent`, `GameLog`, …). Unknown
   types are logged and dropped, never fatal.
@@ -347,6 +351,10 @@ state plus fresh free game reads:
 - `GET /report/queue` — **the work queue with its locks and progress** (#4:
   chunk id, recipient/requester, item, quantity, banked units, OPEN/LOCKED,
   claimer);
+- `GET /report/raids` — **the raid run in progress** (#9), if any: raid and
+  boss codes/names, phase, leader, participants, ready/rested sets, fight
+  count, arming time, target map and the gate's potion plan; `run` is null
+  when the trio is on its normal jobs (in-process state, no game reads);
 - `GET /report/characters` — the crew's live data (position, HP, gold,
   wisdom, task, inventory, skill levels — one free read per member);
 - `GET /report/bank` — the shared bank's contents, biggest stacks first;
@@ -370,7 +378,7 @@ Open questions: none blocking.
 
 ## 7. Battle simulator
 
-**Status:** in progress — 1v1 engine, group fights and the first hero rune effects landed
+**Status:** done
 
 Local fight engine + dev harness: fetch a character and a monster from the game
 API, simulate their battle many times in coroutines (the battle count is a
@@ -378,8 +386,9 @@ parameter) and print an aggregate report with a narrated sample fight.
 
 Mechanics pinned from https://docs.artifactsmmo.com/concepts/stats_and_fights/
 (initiative turn order, elemental attack → resistance → crit formulas, 100-turn
-cap). The upstream `simulation/fight` endpoint (`MetaApi.simulateFight`) can
-cross-check our winrate later.
+cap). The upstream `simulation/fight` endpoint (`MetaApi.simulateFight`) is
+not used by the simulator at runtime: it is the oracle for generating pinned
+unit tests when a detail is under-specified.
 
 Decisions:
 - **Local engine** (not the upstream simulator endpoint) — full control and
@@ -416,17 +425,15 @@ Monster effects landed, decoded from the `/effects` catalog: burn, poison,
 healing, reconstitution (every X played turns, per the catalog), lifesteal,
 void_drain, berserker_rage, frenzy, greed, barrier, sun_shield,
 enchanted_mirror, corrupted, protective_bubble — each unit-tested with a
-pinned scenario; `shell`, `guard`, `healing_aura`, `vampiric_strike` and
-`christmas_magic` are decoded as known-but-unsimulated (multi-character /
-niche). Antipoison potions are now live too (drunk while poisoned).
+pinned scenario; `shell`, `guard`, `healing_aura` and `vampiric_strike` are
+decoded as hero rune effects (simulated in group fights, see below). Antipoison potions are now live too (drunk while poisoned).
 The engine is live at runtime, not just in the harness: the fighter's task
 gate (#3) simulates 30 battles before accepting any fight, and the
 gear decisions (#8) rank candidate sets by the report's mean turns to win.
 Interpretation choices for under-specified upstream details (burn decay
 linear, void-drain % of current HP, frenzy until end of the bearer's next
 turn, corrupted per element strike) are documented on each effect type.
-Not simulated: nothing left except `christmas_magic` (seasonal) and the
-upstream `simulation/fight` cross-check (deliberately postponed). Potions are
+Not simulated: nothing left. Potions are
 simulated in team fights too: per-character stacks like 1v1 (boosts at fight
 start, restore and antipoison at the start of the turn) plus splash restore,
 pinned from the catalog and the official logs: at the start of the turn it
@@ -445,8 +452,8 @@ wisdom bonus applied on top; gold and drops are rolled per character
 independently (raid fights use raid rewards).
 Landed: `BattleEngine.monsterTargetIndex` (the targeting rule, unit-tested
 statistically), `simulateTeamRound` / `runTeamSimulation` (additive: the 1v1
-path and its random stream are untouched; potions are not simulated in
-group fights yet), and `TeamSampleBattle`/`TeamSimulationReport` with
+path and its random stream are untouched), and
+`TeamSampleBattle`/`TeamSimulationReport` with
 per-character XP. The fighter's boss gate (#4 group-up) reads the team
 report's win rate like the task gate reads the 1v1 one.
 
@@ -464,14 +471,13 @@ turn, at most 3 times per combat (official: 28 of 56 damage redirected, 42
 of a 84 crit turn). Vampiric strike, after a crit that dealt HP damage, heals
 the lowest-HP ally for 30% of the HP damage dealt that turn (floored;
 official 95 → 28, 35 → 10), at most once every 3 turns and never the
-bearer. `christmas_magic` is seasonal (the cane and its carrier are out of
-the catalog) and is deliberately ignored for now.
+bearer.
 
-Open questions: none blocking the fetch step; effect keywords are a follow-up.
+Open questions: none.
 
 ## 8. High-level services
 
-**Status:** in progress — movement, routing, production, task cycle, crafter progression and equip-for-task landed
+**Status:** done
 
 Intent-level services between the raw API client and the pilot loops: callers
 say what they want ("move to the nearest bank", "move to this tile") and the
@@ -555,13 +561,36 @@ winning marginally more often. One bank trip per upgrade: withdraw, one
 equip call, bank the replaced pieces; a full no-op when nothing beats what
 is worn.
 
-Follow-up candidates (stubs, detailed one by one): gather N × item,
-fight-at-nearest (the fighter fights its task, not roaming monsters, for
-now).
+Landed since: **gather N × item** (`ProductionService.gather(character,
+position, itemCode, quantity)`): harvest a quota at the resource tile, and
+whenever the bag fills up, walk to the nearest **available** bank
+(`MovementService.moveToNearestAvailableBank`), deposit everything (gold is
+kept — a bank's access may cost it) and walk back to keep gathering. Bank
+availability is the tile's access conditions evaluated against the
+character snapshot where they can be (gold and carried items), and a bank
+the game refuses with 496 "Conditions not met" is skipped for the next
+candidate. The quota counts the whole run (banked bags included), and a full
+bag holding none of the target fails loudly instead of banking junk forever.
 
-Open questions: should a failed/blocked move surface as a typed error
-instead of the API client's `GameError`? (The world-sync timing question is
-settled: `refresh()` is pinned at boot by the start-up routine, see #1.)
+Landed since: **fight-at-nearest** (`RoamingCombatService`) — grind a material
+by fighting the nearest monster that drops it. The drop query resolves the
+monsters (`GET /monsters?drop=`), the pre-rendered world graph gives their
+tiles (same layer first, then Manhattan distance; bosses are never roam
+targets) and the local battle simulator's ≥90% over 30 battles gates each
+candidate before any travel. The run then travels there, rests under 55% HP,
+fights until the requested quantity is carried, banks a full bag and walks
+back, and ends emptied at the bank. It is wired as work, not as a lone mode:
+the crafter routes a shortfall nobody gathers but a monster drops to the
+fighter, and the fighter serves that chunk (banked progress reported) before
+its task pass.
+
+Decided: move failures keep their two current sources. Planning failures stay
+`IllegalStateException` — they are bugs (stale world graph, wrong caller
+filter), not conditions to recover from. Game refusals stay the API client's
+`GameApiException`/`GameError`; a caller that cares about a status code
+catches it (as `moveToNearestAvailableBank` does for 496 "Conditions not
+met"). No typed movement error layer. (The world-sync timing question is
+settled too: `refresh()` is pinned at boot by the start-up routine, see #1.)
 
 The stubs below come from the main↔v2 comparison
 ([feature-comparison.md](feature-comparison.md) §4): capabilities `main`
@@ -570,7 +599,7 @@ other feature.
 
 ## 9. Raids
 
-**Status:** planned (stub)
+**Status:** done (v1)
 
 Scheduled cooperative boss encounters, separate from #4 group-up on
 purpose: a raid shares ONE boss HP pool across every player on the server,
@@ -590,27 +619,110 @@ Upstream truth (https://docs.artifactsmmo.com/concepts/raids/):
   `max_rewards`) and a leaderboard share, both delivered to pending items
   after the raid ends. The leaderboard is account-based: all our characters'
   damage counts once.
-- Websocket `raid_started` / `raid_ended` notifications (#5) announce
-  instances.
+- Websocket `raid_started` / `raid_ended` notifications exist upstream
+  (#5), but we deliberately **do not subscribe**: the schedule keeps us
+  ahead of the events.
 
-To detail: when to join (schedule + sim gate), who goes (the group-up trio
-reuses #4's call?), how much damage is worth banking, reward claiming via
-pending items, and how the raid map is reached (routing).
+Live catalog (read 2026-12-08) — two raids on complementary days, both
+opening at 21:00 UTC for 12 hours:
+- `god_of_the_sun` (boss `sonnengott`) — Mon/Wed/Fri, 2,000,000 shared HP,
+  two Lava Underground raid maps;
+- `enchanted_fairy` (boss `pixie`) — Tue/Thu/Sat/Sun, 1,200,000 shared HP,
+  one Enchanted Forest raid map.
+
+Raid plan v1 (decided):
+- **Schedule from the catalog.** On boot, read `GET /raids` (free read) and
+  arm one timer per raid opening from its `schedule` (`weekdays`,
+  `start_hour_utc`/`start_minute_utc`, `duration_hours`) and `next_start_at`.
+- **Five minutes before the opening, simulate.** Run the battle simulator
+  on our team against the raid's boss (`monster` on the catalog entry),
+  with the bank potions that make the difference. If the team cannot survive
+  even with them, ignore that instance. If it survives, prepare (equip
+  combat gear and the resolved potions from the bank, heal to full) and
+  travel so the team stands on a raid map (content code = raid code) and
+  fights.
+- **Already started → ignore.** A raid whose opening has passed is never
+  joined; we wait for the next one.
+- **Survive over damage.** The goal is damage, but never at the cost of a
+  death: a dead character is returned to spawn. Only fights that survive
+  all 100 turns (or kill the boss) count.
+- **Team:** the fighter plus two mates, at most 3 of our characters on the
+  same raid map (upstream cap).
+- **Rewards:** the raid pays into pending items after it ends; the crafter
+  claims them at the start of his loop (see below).
+
+Decisions:
+- **Team** — the fixed group-up trio: fighter (leader) + crafter +
+  woodworker.
+- **Survival gate** — 100% or nothing: 30 simulated team battles against
+  the raid boss, and any loss at all skips the raid.
+- **Gate metric** — survival, not kills: a battle counts when all three are
+  alive at the end (the 100-turn cap included), matching a raid fight's
+  "survive all turns OR finish the boss" rule.
+- **Raid potions** count in the gate: when the naked team is not at 100%,
+  `PotionResolver` greedily resolves bank potions on the survival metric,
+  and the resolved stacks are withdrawn and equipped into the utility slots
+  before the fight. No plan reaches 100% → the raid is skipped.
+- **Fight cadence** — rest after every raid fight, then enter again; the
+  loop runs while the raid is active.
+- **Non-participants** keep their normal jobs during a raid.
+- **Overlapping raids** should not happen (complementary schedules), but
+  if two are open the higher-level one that passes the gate wins.
+- **Reward claiming belongs to the crafter loop**, not the raid run:
+  every pass starts by banking his bag and gold, then claiming every
+  pending delivery and banking it.
+
+Landed: `pilot/RaidService` (catalog scheduler + per-pass step),
+`RaidEncounter`/`RaidPhase`, `survivalRate` on the team simulation report,
+`PotionResolver`'s metric parameter, `TaskGearService.equipCombatGear`,
+`services/PendingItemsService` (pending list + claim), the crafter's
+start-of-pass housekeeping, the JobEngine priority (a raid outranks world
+events for the trio) and the BootRoutine start-up step.
+
+Follow-ups: the first live run (the next opening is 2026-12-09 21:00 UTC
+for `god_of_the_sun`) is the last validation; anything it surfaces is
+treated as a bug (logged and pinned in [bugs.md](bugs.md)). The run state is
+exposed to the front-end on `GET /report/raids` (#6): raid/boss codes and
+names, phase (PREPARING/FIGHTING/RESTING/DONE), leader, participants,
+ready/rested sets, fight count, arming time, target map and the gate's
+potion plan.
 
 ## 10. Grand Exchange
 
-**Status:** planned (stub)
+**Status:** done (manual v1)
 
-Autonomous use of the Grand Exchange, not just the client actions. Two
-shapes from `main`: ROI-driven auto-buy inside gathering/crafting (buy when
-the unit price beats gold-per-second × the estimated seconds to
-self-produce the item), and order management (buy/sell/cancel) with
-stock/gold pre-checks behind REST missions. `v2` already has the GE actions
-and the material cost estimator the price side of the decision needs.
+The GE is **not** part of the autonomous base logic: no job buys or sells on
+its own. It is a **manual action** driven from the front-end: a typed REST
+endpoint queues a GE task for the alchemist (Aerith), and her loop runs it at
+the Manual priority level (#12) ahead of her job pass.
 
-Open questions: which decisions prefer the GE over delegating/gathering?
-Buy-only, or also sell surplus? How much of the API budget may market
-reads take?
+- **Task shapes** — the five GE actions mirrored 1:1 (`buy`, `fill`,
+  `create_buy`, `create_sell`, `cancel`): the front-end browses the market,
+  the backend executes. Fields per action are validated at submission.
+- **The alchemist's pass** — fresh character, release any work-chunk lock the
+  interrupted pass held, bank everything, withdraw what the action needs
+  (the order's gold for buys, the items for sells), travel to a GE tile, run
+  the action, bank the proceeds.
+- **Interrupt** — submitting flags the alchemist ([InterruptFlag]); the
+  running action completes, the pass unwinds, and the next pass runs the GE
+  task before anything else (action-granular, like group-up).
+- **Outcome report** — every task is reported (`GeTaskReport`): QUEUED on
+  submission, RUNNING while it executes, then DONE with the transaction
+  summary or FAILED with the API's cause. `GET /commands/grand-exchange`
+  serves the recent tasks, newest first.
+- **Fire-and-forget** (#12) — the queue is in memory: a restart drops it.
+  A failed task is reported and dropped, never retried (a retry after a
+  completed GE action could double it).
+
+Landed: `command/GeCommand` (the five actions + validation),
+`command/GeTaskReport` (state + outcome), `command/CommandController`
+(`POST/GET /commands/grand-exchange`), `pilot/GeTaskService` (the alchemist
+queue, interrupt and pass) and the JobEngine's Manual-first priority step.
+
+Decided: no retry policy (a failed task is reported and dropped), no
+submission-time pre-checks (a bad command is the caller's mistake, PEBKAC),
+and no special handling of a command submitted while another runs. No live run
+was made; a failure in real use is treated as a bug.
 
 ## 11. Merchant trading
 
@@ -622,6 +734,36 @@ resolve fixed merchants for materials. `main` has the trading service, the
 purchase registry and REST missions; `v2` has the NPC actions in the client
 only. The merchant-spawn reaction rides on #5's event priority logic (delayed)
 once event reactions exist.
+
+Two crafting-facing requirements:
+
+- **Merchant-only craft materials are bought autonomously.** When a craft
+  needs an item that only a merchant sells, the character buys it herself
+  when she holds the prerequisite (the currency, or the materials to trade);
+  when she doesn't, she obtains the prerequisite first. This extends the
+  cheapest-in-time planner (#8): a need no gatherer can supply becomes a
+  merchant errand before it becomes a boss hunt.
+- **Everything else is manual for now.** Items purchasable with gold or
+  another currency are bought by hand through the front-end: the backend
+  exposes the merchant listings and a typed buy command (§12's command
+  shape), and the front-end submits it. That is the first front-end write
+  path (the report front-end is read-only today); autonomy there waits until
+  the manual flow is proven.
+
+**Temporary merchants.** Some merchants only exist during an event. When one
+is declared (#5's event stream), the reaction should use it as a selling
+opportunity: sell bank items that no craft uses (golden egg is the example).
+Like the merchant-spawn reaction above, this rides on the event-priority
+ladder.
+
+Decided: a merchant-only material is an autonomous buy while a
+gatherer-available one stays a gather job; non-craft purchases stay manual
+through the front-end for now; a temporary merchant is used to sell bank
+items no craft uses.
+
+Open questions: what counts as "used in no craft" (recipe ingredients only,
+or also task/quest items)? Should a temporary merchant also be bought from
+when it sells a craft prerequisite, or is it sell-only?
 
 ## 12. Human command & priority
 
@@ -639,6 +781,12 @@ order survives a restart (see #17).
 Decided: a typed REST endpoint is the command shape, and a human order does
 not survive a restart (fire-and-forget like a group-up call) — only the
 server-side task does (see #17).
+
+First concrete command landed: the manual GE task (#10) —
+`POST /commands/grand-exchange` queues it for the alchemist and interrupts
+her pass; the JobEngine's Manual priority level is that step. The rest of the
+chapter (a general mission queue, sync/async results, the manual group-up
+command) is still open.
 
 ## 13. Rate-limit resilience
 
@@ -727,4 +875,36 @@ Metrics beyond the API-error counter: API latency/rate, pass and mission
 durations, loop/thread gauges, combat outcomes, world-event counters, with
 the Grafana panels that read them. `main` exposes all of these; `v2` only
 exposes `artifa.api.errors`.
+
+## 21. Alchemist production & potion stock
+
+**Status:** planned (stub)
+
+From starter gatherer to the crew's consumables supplier. Aerith
+(`ALCHEMIST_COOK`) currently fills bags at `sunflower_field` and banks them
+raw (`AlchemistCookJob`, `product = null`); this chapter details the
+crafting side of the role, the "alchemist product" backlog line.
+
+`main`'s alchemist:
+- cooks banked resources into food;
+- restocks teleport potions (bank stock under 50 → craft up to 100);
+- keeps a stock target (~400) of every potion once max level, healing
+  potions and antidotes before that;
+- levels alchemy by crafting the best potion its level allows, and
+  cooking/fishing with fish-based food;
+- in between: the crafter's open gathering pool, item tasks at max level,
+  achievements at crafter max.
+
+`v2` already has the ingredients: crafting services (#8), bank-first
+production (`ProductionService.craftFromBank`), the bank read
+(`BankService.contents()`) and the simulator's potion model (#7) that
+`PotionResolver` uses to decide what a boss/raid gate needs. What is missing
+is the planner: what to brew, at which stock target, and when.
+
+Open questions: which potions (and how many) are worth stocking per gate
+(targets per potion or one global level)? Does the role take work from the
+crafter's material queue like the gatherers, or from its own stock
+thresholds? Who owns cooking vs alchemy leveling? Teleport potions only
+become usable in movement once #14 lands.
+
 

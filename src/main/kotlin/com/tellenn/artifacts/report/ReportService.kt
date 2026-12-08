@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.log.GameLog
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.realtime.WorldEventStore
@@ -28,6 +29,7 @@ class ReportService(
 	private val eventStore: WorldEventStore,
 	private val activeEvents: ActiveEventState,
 	private val apiErrorStore: ApiErrorStore,
+	private val raidService: RaidService,
 ) {
 
 	/** The crew and its loops: who runs, who idles. */
@@ -52,6 +54,34 @@ class ReportService(
 			banked = chunk.banked,
 			state = chunk.state.name,
 			claimedBy = chunk.claimedBy,
+		)
+	}
+
+	/**
+	 * The raid run in progress (#9), if any: the encounter the trio is
+	 * driving right now, from in-process state (no game reads).
+	 */
+	fun raids(): RaidReportView {
+		val run = raidService.encounter ?: return RaidReportView(run = null)
+		return RaidReportView(
+			run = RaidRunView(
+				raid = run.raid.code,
+				raidName = run.raid.name,
+				boss = run.boss.code,
+				bossName = run.boss.name,
+				bossLevel = run.boss.level,
+				phase = run.phase.name,
+				leader = run.leader,
+				participants = run.participants,
+				ready = run.ready.sorted(),
+				rested = run.rested.sorted(),
+				fights = run.fights,
+				armedAt = run.armedAt,
+				target = RaidMapView(run.target.mapId, run.target.x, run.target.y),
+				potions = run.potions.mapValues { (_, stack) ->
+					stack.map { RaidPotionView(it.code, it.quantity) }
+				},
+			),
 		)
 	}
 

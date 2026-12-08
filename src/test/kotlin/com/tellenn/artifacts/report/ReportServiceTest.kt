@@ -6,8 +6,18 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapAccess
+import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.raid.Raid
+import com.tellenn.artifacts.api.model.raid.RaidSchedule
+import com.tellenn.artifacts.api.model.raid.RaidStatus
+import com.tellenn.artifacts.api.model.raid.RaidWeekday
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
+import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
@@ -15,8 +25,12 @@ import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.observability.ApiErrorRecord
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.RaidEncounter
+import com.tellenn.artifacts.pilot.RaidPhase
+import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.simulation.EquippedPotion
 import com.tellenn.artifacts.support.FakeWorldEventStore
 import com.tellenn.artifacts.support.sampleActiveEvent
 import com.tellenn.artifacts.support.sampleCharacter
@@ -25,10 +39,14 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.`when`
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReportServiceTest {
@@ -76,7 +94,56 @@ class ReportServiceTest {
 		store: FakeWorldEventStore = FakeWorldEventStore(),
 		activeEvents: ActiveEventState = ActiveEventState(),
 		apiErrors: ApiErrorStore = FakeApiErrorStore(),
-	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors)
+		raids: RaidService = mock(RaidService::class.java),
+	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors, raids)
+
+	private fun raid() = Raid(
+		code = "test_raid",
+		name = "Test Raid",
+		description = null,
+		monster = "raid_boss",
+		schedule = RaidSchedule(
+			weekdays = listOf(RaidWeekday.MONDAY),
+			startHourUtc = 21,
+			startMinuteUtc = 0,
+			durationHours = 12,
+		),
+		rewards = null,
+		status = RaidStatus.UPCOMING,
+		nextStartAt = "2026-12-14T21:00:00Z",
+	)
+
+	private fun raidBoss() = Monster(
+		name = "Raid Boss",
+		code = "raid_boss",
+		level = 10,
+		type = MonsterType.RAID_BOSS,
+		hp = 10_000,
+		attackFire = 0,
+		attackEarth = 0,
+		attackWater = 0,
+		attackAir = 0,
+		resFire = 0,
+		resEarth = 0,
+		resWater = 0,
+		resAir = 0,
+		criticalStrike = 0,
+		initiative = 0,
+		effects = emptyList(),
+		minGold = 0,
+		maxGold = 0,
+		drops = emptyList(),
+	)
+
+	private fun raidTile() = GameMap(
+		mapId = 7,
+		name = "Raid Lair",
+		skin = "raid_x",
+		x = 1,
+		y = 2,
+		layer = MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+	)
 
 	@Test
 	fun `the status lists every crew member and its live loop`() {
@@ -234,6 +301,59 @@ class ReportServiceTest {
 		assertEquals("my/Kepo/action/move", views.single().path)
 		assertEquals(422, views.single().statusCode)
 		assertEquals("Kepo", views.single().character)
+	}
+
+	@Test
+	fun `the raids view maps the armed run`() {
+		val plan = RaidEncounter(
+			raid = raid(),
+			boss = raidBoss(),
+			target = raidTile(),
+			leader = "Tellenn",
+			participants = listOf("Tellenn", "Renoir", "Gustave"),
+			armedAt = Instant.parse("2026-12-09T20:55:00Z"),
+			potions = mapOf(
+				"Tellenn" to listOf(
+					EquippedPotion(name = "Health Potion", code = "health_potion", effects = emptyList(), quantity = 5),
+				),
+			),
+		)
+		plan.ready += listOf("Renoir", "Tellenn")
+		plan.rested += "Tellenn"
+		plan.fights = 3
+		plan.phase = RaidPhase.FIGHTING
+		val raids = mock(RaidService::class.java)
+		`when`(raids.encounter).thenReturn(plan)
+
+		val view = service(
+			gameApi(emptyMap(), emptyMap()),
+			InterCharacterBus(),
+			CharacterManager(),
+			raids = raids,
+		).raids()
+
+		val run = assertNotNull(view.run)
+		assertEquals("test_raid", run.raid)
+		assertEquals("Test Raid", run.raidName)
+		assertEquals("raid_boss", run.boss)
+		assertEquals("Raid Boss", run.bossName)
+		assertEquals(10, run.bossLevel)
+		assertEquals("FIGHTING", run.phase)
+		assertEquals("Tellenn", run.leader)
+		assertEquals(listOf("Tellenn", "Renoir", "Gustave"), run.participants)
+		assertEquals(listOf("Renoir", "Tellenn"), run.ready, "sorted for a stable payload")
+		assertEquals(listOf("Tellenn"), run.rested)
+		assertEquals(3, run.fights)
+		assertEquals(Instant.parse("2026-12-09T20:55:00Z"), run.armedAt)
+		assertEquals(RaidMapView(7, 1, 2), run.target)
+		assertEquals(mapOf("Tellenn" to listOf(RaidPotionView("health_potion", 5))), run.potions)
+	}
+
+	@Test
+	fun `the raids view is idle without an armed run`() {
+		val view = service(gameApi(emptyMap(), emptyMap()), InterCharacterBus(), CharacterManager()).raids()
+
+		assertNull(view.run)
 	}
 }
 

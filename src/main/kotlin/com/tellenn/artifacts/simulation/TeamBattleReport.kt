@@ -23,6 +23,14 @@ data class TeamSimulationReport(
 	val wins: Int,
 	/** Win rate in percent (0–100) — the boss gate's input. */
 	val winRate: Double,
+	/**
+	 * Battles that ended with every character alive (0 HP for the fallen) —
+	 * a raid fight counts as won by surviving the 100-turn cap, so the raid
+	 * gate reads survival, not kills.
+	 */
+	val survivals: Int = 0,
+	/** Survival rate in percent (0–100) — the raid gate's input. */
+	val survivalRate: Double = 0.0,
 	/** Mean turns across the WON battles (0.0 when nothing was won). */
 	val turnsToWinMean: Double,
 	val sampleBattle: TeamSampleBattle,

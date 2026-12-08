@@ -262,7 +262,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 - **In progress / deferred:** raids (deferred), world-event reactions and priority
   logic (delayed), team-fight potions, 5 unsimulated monster effects, splash potions,
   global rate-limit pacing, loop resume across boots, report streaming (SSE/WS),
-  effect-quality gear choice, `gather N × item`, `fight-at-nearest`, alchemist product,
+  effect-quality gear choice, `gather N × item`, alchemist product,
   Grafana alerting.
 - **Known bug:** parallel bank reads during boot can hit 429; no fix and no regression
   test yet.
@@ -447,8 +447,7 @@ These are v2-internal (not main features), tracked in `docs/roadmap.md` or the c
   monster effects; splash potions.
 - Open 429 bug on parallel boot bank reads; global rate-limit pacing skipped.
 - Loop resume across boots; report streaming if polling gets heavy; effect-quality
-  gear choice; `gather N × item` and `fight-at-nearest`; alchemist product; Grafana
-  alerting.
+  gear choice; `gather N × item`; alchemist product (roadmap #21); Grafana alerting.
 
 ### 4.5 Where v2 already leads (do not regress)
 

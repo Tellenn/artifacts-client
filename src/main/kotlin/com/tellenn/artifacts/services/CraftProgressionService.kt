@@ -30,7 +30,9 @@ import org.springframework.stereotype.Service
  * bus): a delegatable shortfall is queued — the open chunks always mirror
  * the current need, a gatherer locks one chunk at a time — and the craft
  * waits for the bank. Materials nobody gathers (fishing, for now) keep the
- * self-gathering fallback.
+ * self-gathering fallback, and materials nobody produces at all are bought
+ * from an NPC merchant when one sells them (#11) — grinding the merchant's
+ * currency first when it is a gatherable item.
  *
  * **High-level: it never calls the game action API itself**, only the
  * low-level services ([MovementService], [BankService], [GatheringService])
@@ -47,6 +49,7 @@ class CraftProgressionService(
 	private val planner: CraftPlanner,
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
+	private val merchant: MerchantService,
 ) {
 
 	private val log = LoggerFactory.getLogger(CraftProgressionService::class.java)
@@ -190,22 +193,85 @@ class CraftProgressionService(
 				return null
 			}
 
-			current = gatherMaterials(current, mine) ?: return null
+			current = acquireOwn(current, mine) ?: return null
 		}
 		return production.craftFromBank(current, itemCode, quantity)
 	}
 
 	/**
+	 * Acquire the [missing] materials nobody in the crew produces: gather
+	 * what the crafter can gather himself, buy the rest from an NPC merchant
+	 * (grinding the merchant's currency first when that is a gatherable
+	 * item). Null when one material can be neither gathered nor bought.
+	 */
+	private suspend fun acquireOwn(character: Character, missing: List<Pair<String, Int>>): Character? {
+		var current = character
+		val toGather = mutableListOf<Pair<String, Int>>()
+		for ((code, quantity) in missing) {
+			val resource = gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
+			if (resource != null && current.gatheringLevel(resource.skill) >= resource.level) {
+				toGather += code to quantity
+				continue
+			}
+			current = buyFromMerchant(current, code, quantity) ?: return null
+		}
+		if (toGather.isEmpty()) return current
+		return gatherMaterials(current, toGather)
+	}
+
+	/**
+	 * Buy [quantity] of [code] from a merchant (#11). When the currency is
+	 * short: a currency item is ground like any material (delegated when a
+	 * crew member produces it, gathered by the crafter otherwise) and the
+	 * purchase retried; a gold shortfall cannot be ground yet, so the pass
+	 * gives up on it.
+	 */
+	private suspend fun buyFromMerchant(character: Character, code: String, quantity: Int): Character? {
+		val offer = merchant.offerFor(character, code, quantity) ?: return null
+		var current = character
+		val shortfall = merchant.currencyShortfall(current, offer, quantity)
+		if (shortfall != null) {
+			val (currency, amount) = shortfall
+			if (currency == MerchantService.GOLD) {
+				log.info(
+					"{}: \"{}\" is sold for {} gold but the bank is short {} — no gold-grinding path yet.",
+					current.name, code, offer.total(quantity), amount,
+				)
+				return null
+			}
+			val producer = producerOf(currency)
+			if (producer != null) {
+				bus.queueWork(recipient = producer, requester = current.name, itemCode = currency, quantity = amount)
+				log.info(
+					"{}: the merchant's currency \"{}\" is delegated to the crew ({} ×) before buying \"{}\".",
+					current.name, currency, amount, code,
+				)
+				return null
+			}
+			val resource = gameApi.docs.resources.getAll(drop = currency, page = 1, size = 1).data.firstOrNull()
+			if (resource == null || current.gatheringLevel(resource.skill) < resource.level) return null
+			current = gatherMaterials(current, listOf(currency to amount)) ?: return null
+		}
+		return merchant.buy(current, offer, quantity)
+	}
+
+	/**
 	 * The roster member that produces a material — who a delegatable
-	 * shortfall is queued to (its gathering skill's role), null when nobody
-	 * does (fishing today): those stay the crafter's own to gather.
+	 * shortfall is queued to: the gatherer of its resource, the fighter when
+	 * only monsters drop it ([RoamingCombatService] grinds it), null when
+	 * nobody does (fishing today): those stay the crafter's own to gather.
 	 */
 	private suspend fun producerOf(code: String): String? {
-		val role = when (costs.resourceDropping(code)?.skill) {
+		val skill = costs.resourceDropping(code)?.skill
+		if (skill == null) {
+			val droppedByMonster = gameApi.docs.monsters.getAll(drop = code, page = 1, size = 1).data.isNotEmpty()
+			return if (droppedByMonster) CharacterRoster.byRole(CharacterRole.FIGHTER)?.name else null
+		}
+		val role = when (skill) {
 			GatheringSkill.MINING -> CharacterRole.MINER
 			GatheringSkill.WOODCUTTING -> CharacterRole.WOODWORKER
 			GatheringSkill.ALCHEMY -> CharacterRole.ALCHEMIST_COOK
-			else -> return null
+			GatheringSkill.FISHING -> return null
 		}
 		return CharacterRoster.byRole(role)?.name
 	}

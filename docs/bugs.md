@@ -6,6 +6,19 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-08 — OPEN: group-up marks a character ready while it is still at the bank
+
+- **Symptom:** a group-up call never fights: the leader keeps waiting for a
+  participant that never comes back to the boss tile, and the call expires
+  after 30 minutes.
+- **Root cause:** `GroupUpService.prepare` calls
+  `TaskGearService.equipFightGear`, which (when the bank holds an upgrade)
+  travels to the nearest bank to withdraw, equip and deposit — and leaves the
+  character there. Ready is then marked without re-traveling to the call tile.
+- **Fix:** none yet — re-travel to the call tile after gearing (the raid
+  preparation in `RaidService.prepare` already does this).
+- **Regression test:** none yet (pending the fix).
+
 ## 2026-12-07 — Flaky task test: the sim gate's concurrent fetches raced
 
 - **Symptom:** `TaskManagementServiceTest` failed intermittently on the exact

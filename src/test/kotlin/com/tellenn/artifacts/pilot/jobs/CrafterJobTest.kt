@@ -4,11 +4,19 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.account.PendingItem
+import com.tellenn.artifacts.api.model.account.PendingItemSource
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.shared.InventorySlot
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.GroupUpService
+import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftProgressionService
 import com.tellenn.artifacts.services.HuntFallback
+import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.PendingItemsService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -17,6 +25,7 @@ import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -56,12 +65,21 @@ class CrafterJobTest {
 	): CrafterJob {
 		val taskGear = mock(TaskGearService::class.java)
 		val progression = mock(CraftProgressionService::class.java)
+		val movement = mock(MovementService::class.java)
+		val bank = mock(BankService::class.java)
+		val pending = mock(PendingItemsService::class.java)
 		val after = crafter.copy(gold = 42)
+		doReturn(crafter).`when`(movement).moveToNearest(crafter, MapContentType.BANK)
+		doReturn(crafter).`when`(bank).depositAll(crafter)
+		doReturn(emptyList<PendingItem>()).`when`(pending).pending()
 		doReturn(crafter).`when`(taskGear).equipWisdomGear(crafter)
 		doReturn(CraftProgressionService.CraftPassOutcome(after, worked, bossOnly))
 			.`when`(progression).work(crafter, crew)
 		return CrafterJob(
 			gameApi(),
+			movement,
+			bank,
+			pending,
 			taskGear,
 			progression,
 			groupUp,
@@ -111,5 +129,45 @@ class CrafterJobTest {
 		job(worked = false, hunts, bossOnly = listOf("copper_sword"), groupUp = groupUp).pass("Renoir")
 
 		assertEquals(1, hunts.size, "no winnable boss → the task fallback still runs")
+	}
+
+	@Test
+	fun `pending deliveries are claimed and banked at the start of the pass`() = runTest {
+		val taskGear = mock(TaskGearService::class.java)
+		val progression = mock(CraftProgressionService::class.java)
+		val movement = mock(MovementService::class.java)
+		val bank = mock(BankService::class.java)
+		val pending = mock(PendingItemsService::class.java)
+		val claimed = crafter.copy(inventory = listOf(InventorySlot(0, "sonnengott_coin", 1)))
+		val delivery = PendingItem(
+			id = "p1",
+			account = "tellenn",
+			source = PendingItemSource.RAID,
+			description = "Raid damage reward",
+			items = listOf(SimpleItem("sonnengott_coin", 1)),
+			createdAt = "2026-12-08T00:00:00Z",
+		)
+		doReturn(crafter).`when`(movement).moveToNearest(crafter, MapContentType.BANK)
+		doReturn(crafter).`when`(bank).depositAll(crafter)
+		doReturn(claimed).`when`(bank).depositAll(claimed)
+		doReturn(listOf(delivery)).`when`(pending).pending()
+		doReturn(claimed).`when`(pending).claim(crafter, "p1")
+		doReturn(claimed).`when`(taskGear).equipWisdomGear(claimed)
+		doReturn(CraftProgressionService.CraftPassOutcome(claimed, worked = true))
+			.`when`(progression).work(claimed, crew)
+
+		CrafterJob(
+			gameApi(),
+			movement,
+			bank,
+			pending,
+			taskGear,
+			progression,
+			mock(GroupUpService::class.java),
+			HuntFallback { it },
+		).pass("Renoir")
+
+		verify(pending).claim(crafter, "p1")
+		verify(bank).depositAll(claimed)
 	}
 }

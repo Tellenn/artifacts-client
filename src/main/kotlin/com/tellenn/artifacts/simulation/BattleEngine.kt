@@ -1039,6 +1039,7 @@ object BattleEngine {
 		}
 		val wins = battles.count { it.won }
 		val winners = battles.filter { it.won }
+		val survivals = battles.count { battle -> battle.survivorsHp.values.all { it > 0 } }
 		val meanTurns = battles.sumOf { it.turns } / battles.size.toDouble()
 		return TeamSimulationReport(
 			teamNames = team.map { it.name },
@@ -1046,6 +1047,8 @@ object BattleEngine {
 			battles = iterations,
 			wins = wins,
 			winRate = wins * 100.0 / iterations,
+			survivals = survivals,
+			survivalRate = survivals * 100.0 / iterations,
 			turnsToWinMean = if (winners.isEmpty()) 0.0 else winners.sumOf { it.turns }.toDouble() / winners.size,
 			sampleBattle = battles.minBy { abs(it.turns - meanTurns) },
 		)

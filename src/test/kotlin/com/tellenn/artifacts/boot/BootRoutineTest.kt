@@ -14,6 +14,7 @@ import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
 import com.tellenn.artifacts.realtime.WorldListener
 import com.tellenn.artifacts.services.BankService
@@ -140,6 +141,7 @@ class BootRoutineTest {
 		gameApi: GameApi,
 		world: FakeWorld,
 		listener: WorldListener = mock(WorldListener::class.java),
+		raids: RaidService = mock(RaidService::class.java),
 	) = BootRoutine(
 		gameApi,
 		world,
@@ -148,6 +150,7 @@ class BootRoutineTest {
 		// No jobs: every roster character logs idle, so the boot script stays
 		// deterministic (loop behavior has its own JobEngineTest).
 		JobEngine(CharacterManager(), emptyList()),
+		raids,
 		listener,
 	)
 
@@ -156,10 +159,12 @@ class BootRoutineTest {
 		val (gameApi, requests) = gameApi()
 		val world = FakeWorld(failFirstRefresh = false)
 		val listener = mock(WorldListener::class.java)
+		val raids = mock(RaidService::class.java)
 
-		routine(gameApi, world, listener).awaitBoot()
+		routine(gameApi, world, listener, raids).awaitBoot()
 
 		verify(listener).start()
+		verify(raids).start()
 		assertEquals(1, world.refreshes, "the world graph must be synced exactly once")
 		assertEquals("my/rates", requests.first(), "token validation must be the first call")
 		assertEquals("my/characters", requests[1], "the roster check must precede any character work")

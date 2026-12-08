@@ -1,10 +1,13 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.map.MapTransition
+import com.tellenn.artifacts.api.model.shared.Condition
+import com.tellenn.artifacts.api.model.shared.ConditionOperator
 import com.tellenn.artifacts.world.WorldGraph
 import com.tellenn.artifacts.world.WorldGraphProvider
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -66,6 +69,37 @@ class MovementService(
 	 */
 	suspend fun moveToNearest(character: Character, contentCode: String): Character =
 		moveTo(character, nearestTile(character, contentCode = contentCode))
+
+	/**
+	 * Move to the nearest **available** bank: bank tiles ordered like
+	 * [nearestTile] (the character's layer first, then distance) and filtered
+	 * by what their access conditions ask for. Conditions the character
+	 * snapshot can answer are checked locally ([conditionsMet] — gold and
+	 * carried items); the rest are left to the game, and a bank it refuses
+	 * with 496 "Conditions not met" is skipped for the next candidate.
+	 * Fails loudly when no bank can be entered.
+	 */
+	suspend fun moveToNearestAvailableBank(character: Character): Character {
+		val banks = allTiles(MapContentType.BANK, null)
+			.sortedWith(
+				compareBy({ it.layer != character.layer }, { abs(it.x - character.x) + abs(it.y - character.y) }),
+			)
+		check(banks.isNotEmpty()) { "The world exposes no bank tiles; cannot bank." }
+		val refusals = mutableListOf<String>()
+		for (bank in banks) {
+			if (conditionsMet(character, bank.access.conditions) == false) {
+				refusals += "${bank.name} (${bank.x},${bank.y}): access conditions not met"
+				continue
+			}
+			try {
+				return moveTo(character, bank)
+			} catch (refused: GameApiException) {
+				if (refused.statusCode != CONDITIONS_NOT_MET) throw refused
+				refusals += "${bank.name} (${bank.x},${bank.y}): ${refused.message}"
+			}
+		}
+		error("No bank is available to \"${character.name}\": ${refusals.joinToString("; ")}")
+	}
 
 	/**
 	 * Move to [tile]. A no-op returning the snapshot when the character is
@@ -246,9 +280,51 @@ class MovementService(
 		}
 		return first.data + remaining
 	}
+
+	/**
+	 * Whether [conditions] are satisfied by the character snapshot: `cost` and
+	 * `has_item` read the carried gold/item quantities, `eq`/`ne`/`gt`/`lt`
+	 * compare the same. Null when at least one condition depends on something
+	 * the snapshot does not carry (an achievement) and nothing is already
+	 * known to fail — the game then decides at execution.
+	 */
+	private fun conditionsMet(character: Character, conditions: List<Condition>): Boolean? {
+		var unknown = false
+		for (condition in conditions) {
+			when (conditionMet(character, condition)) {
+				true -> Unit
+				false -> return false
+				null -> unknown = true
+			}
+		}
+		return if (unknown) null else true
+	}
+
+	/** One condition against the snapshot; null when it cannot be evaluated locally. */
+	private fun conditionMet(character: Character, condition: Condition): Boolean? {
+		val held = if (condition.code == GOLD) {
+			character.gold
+		} else {
+			character.inventory.filter { it.isOccupied && it.code == condition.code }.sumOf { it.quantity }
+		}
+		return when (condition.operator) {
+			ConditionOperator.COST, ConditionOperator.HAS_ITEM -> held >= condition.value
+			ConditionOperator.EQ -> held == condition.value
+			ConditionOperator.NE -> held != condition.value
+			ConditionOperator.GT -> held > condition.value
+			ConditionOperator.LT -> held < condition.value
+			ConditionOperator.ACHIEVEMENT_UNLOCKED -> null
+		}
+	}
 }
 
 /** The wire value of an enum member (its @SerialName), as the game API expects it. */
 @OptIn(ExperimentalSerializationApi::class)
 private inline fun <reified T : Enum<T>> T.queryValue(): String =
 	serializer<T>().descriptor.getElementName(ordinal)
+
+/** The game's "conditions not met" status (map access, transitions, item usage). */
+private const val CONDITIONS_NOT_MET = 496
+
+/** Condition code for carried gold. */
+private const val GOLD = "gold"

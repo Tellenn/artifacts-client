@@ -149,4 +149,15 @@ class ReportControllerTest @Autowired constructor(
 			jsonPath("$.characters[4].role") { value("MINER") }
 		}
 	}
+
+	@Test
+	fun `the raids endpoint is idle when no raid is armed`() {
+		mockMvc.get("/report/raids") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			content { json("""{"run":null}""") }
+		}
+	}
 }

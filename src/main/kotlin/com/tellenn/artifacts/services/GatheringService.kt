@@ -28,9 +28,13 @@ class GatheringService(
 	 */
 	suspend fun gatherUntilFull(character: Character): Character {
 		var current = character
-		while (current.inventory.count { it.isOccupied } < current.inventoryMaxItems) {
+		while (!isFull(current)) {
 			current = gather(current)
 		}
 		return current
 	}
+
+	/** Whether every inventory slot is occupied (listed empty slots are free space). */
+	fun isFull(character: Character): Boolean =
+		character.inventory.count { it.isOccupied } >= character.inventoryMaxItems
 }

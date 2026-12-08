@@ -90,6 +90,8 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 - **Represents:** the overflow queue for items received while offline/full.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/pending_items/
+- **Notes:** raid rewards land here after the raid ends; the crafter's loop
+  claims and banks them at the start of every pass (`PendingItemsService`).
 - **Status:** pinned — pinned (model `PendingItem`, claim action wired)
 
 ## Task
@@ -111,12 +113,43 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Upstream:** https://docs.artifactsmmo.com/concepts/grand_exchange/
 - **Status:** pinned — pinned (models `GrandExchangeOrder`, `GrandExchangeOrderHistory`, actions wired)
 
+## GeCommand
+
+- **Represents:** a manual Grand Exchange task (roadmap #10), queued from the
+  front-end for the alchemist and run at the Manual priority (#12).
+- **Shape (v2, local):** `action` (`BUY`, `FILL`, `CREATE_BUY`, `CREATE_SELL`,
+  `CANCEL`) plus `orderId`, `code`, `quantity`, `price` as each action needs;
+  validated at submission. Held in memory by `GeTaskService`, submitted at
+  `POST /commands/grand-exchange`.
+- **Report:** `GeTaskReport` (`id`, `command`, `state`
+  `QUEUED`/`RUNNING`/`DONE`/`FAILED`, `submittedAt`, `finishedAt`, `detail` —
+  the transaction summary or the API's cause), served newest-first at
+  `GET /commands/grand-exchange`, the last 50 kept.
+- **Upstream:** https://docs.artifactsmmo.com/concepts/grand_exchange/
+- **Status:** local object, wired (manual v1, no retry).
+
 ## Raid / BossEncounter
 
 - **Represents:** a cooperative fight (up to 3 characters per boss, raids with
   shared boss HP). The target of group-up logic.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/raids/
-- **Status:** pinned — catalog pinned (model `Raid`); the group-up **encounter** object is still to shape
+- **Shape (v2):** the `Raid` catalog entry (`code`, `monster`, `schedule`,
+  `rewards`, `status`, `next_start_at`, `active_instance`/`latest_instance`
+  with `total_hp`/`remaining_hp`/`participant_count`/`result`) plus the
+  local-only `RaidEncounter` (roadmap #9): `raid`, `boss`, `target` (the raid
+  map tile), `leader` (the fighter), `participants` (the fixed trio),
+  `armedAt`, the `ready`/`rested` sets, `fights`, `potions` (the survival
+  gate's resolved loadout) and `phase`
+  (`PREPARING` / `FIGHTING` / `RESTING` / `DONE`).
+- **Notes:** the raid map's content code is the raid code
+  (`GET /maps?content_type=raid`), so routing reuses #8's
+  `moveToNearest(character, contentType, code)`. The gate reads the team
+  simulation's `survivalRate` (every character alive at the end), not its
+  `winRate` (boss killed): a raid fight is won by surviving all 100 turns too.
+- **Status:** done (v1) — catalog pinned (model `Raid`),
+  `RaidService`/`RaidEncounter` landed, rewards claimed through pending items,
+  run state on the report API. Raid websocket events stay unsubscribed on
+  purpose: the schedule keeps us ahead of them.
 
 ## ActionLog / FightResult
 
@@ -131,10 +164,11 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Represents:** the work units on the internal queue between the 5
   character loops (`engine/InterCharacterBus`). Local-only object, no
   upstream.
-- **Shape (v2):** `WorkChunk` — `recipient` (the gatherer, resolved by the
-  requester from the material's gathering skill), `requester`, `itemCode`,
+- **Shape (v2):** `WorkChunk` — `recipient` (the producer, resolved by the
+  requester from the material: its resource's gatherer, or the fighter when
+  only monsters drop it), `requester`, `itemCode`,
   `quantity` (chunks are ≤ 80 units), `state` (`OPEN` / `LOCKED`),
-  `claimedBy` (the lock: the gatherer working it), `banked` (live progress),
+  `claimedBy` (the lock: the producer working it), `banked` (live progress),
   `createdAt` (30-minute TTL, pruned lazily). The requester reconciles the
   OPEN chunks to its current shortfall every pass; a chunk completes (lock
   releases) when its quantity is banked. The bank is the hand-off — there

@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.RestController
  *
  * - `GET /report/status` — the crew and its loops (no game reads);
  * - `GET /report/queue` — the work queue with its locks and progress (#4);
+ * - `GET /report/raids` — the raid run in progress, if any (#9, no game reads);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
  * - `GET /report/bank` — the shared bank's contents;
  * - `GET /report/events` — the recent world-event feed and active events;
@@ -35,6 +36,9 @@ class ReportController(
 
 	@GetMapping("/queue")
 	fun queue(): List<WorkChunkView> = reports.queue()
+
+	@GetMapping("/raids")
+	fun raids(): RaidReportView = reports.raids()
 
 	@GetMapping("/characters")
 	fun characters(): List<CharacterStatus> = runBlocking { reports.characters() }
