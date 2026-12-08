@@ -359,6 +359,27 @@ class BattleEngineTest {
 	}
 
 	@Test
+	fun `the crit roll is shared by every element of one action`() {
+		val hero = sampleCharacter("Hero").copy(
+			maxHp = 1000,
+			initiative = 10,
+			attackFire = 20,
+			attackEarth = 20,
+			criticalStrike = 50,
+		)
+		val monster = testMonster(hp = 10_000)
+
+		val battle = BattleEngine.simulateRound(hero, monster, random = kotlin.random.Random(5))
+
+		val attacks = battle.log.filter { "Hero attacks:" in it }
+		assertTrue(attacks.size >= 20, "expected a long fight, got ${attacks.size} attacks")
+		for (line in attacks) {
+			val crits = Regex("\\(CRIT\\)").findAll(line).count()
+			assertTrue(crits == 0 || crits == 2, "both elements crit together: $line")
+		}
+	}
+
+	@Test
 	fun `xp follows the upstream formula with the wisdom bonus`() {
 		val hero = sampleCharacter("Hero").copy(maxHp = 200, initiative = 10, attackFire = 100, level = 10)
 		// (10/10 × 20 + 60 × 0.04) = 22.4 → 22 XP.

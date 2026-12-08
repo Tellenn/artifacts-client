@@ -31,6 +31,29 @@ The Maven wrapper is script-only (`.mvn/wrapper/maven-wrapper.properties`); no s
 - MongoDB repositories live under the `com.tellenn.artifacts` package so repository scanning finds them.
 - Strict JSR-305 nullability is enforced (`-Xjsr305=strict`).
 
+## Bugs
+
+- **Every bug gets logged and pinned.** A bug fix lands with (a) an entry in
+  [`docs/bugs.md`](docs/bugs.md) (symptom, root cause, fix) and (b) a unit or
+  integration test that would have caught it. No fix without the test.
+- **Fixtures mirror the real payload shape.** When the live API disagrees
+  with a test fixture (e.g. it lists every inventory slot, empty ones with a
+  blank code), fix the fixture first: faithful fixtures are what turn a live
+  bug into a caught one.
+- **Renames are repo-wide.** After renaming anything a test or doc mentions,
+  grep every reference and run `./mvnw test` before committing.
+
+## Simulation ground truth
+
+- **The game is the oracle.** When the `/effects` or item catalog leaves a
+  detail open (trigger timing, rounding, scope of a rune/potion effect), call
+  the official `POST /simulation/fight` endpoint and pin the observed numbers
+  in a unit test instead of guessing. Document any interpretation the catalog
+  alone forced, and note that it is unverified.
+- **The token comes from the environment.** `ARTIFACTS_API_TOKEN` is provided
+  by the environment (IntelliJ run configuration or shell export). Never
+  hardcode, print or commit it, and keep the token-less test context inert.
+
 ## Notes
 
 - Dependency versions are **frozen**: direct deps carry explicit `<version>` tags in `pom.xml` (Kotlin ones via the pinned `kotlin.version` property, 2.4.21), and the `spring-boot-starter-parent` 4.2.0 BOM pins all transitives. Bumping anything is a deliberate pom edit, never a silent drift.

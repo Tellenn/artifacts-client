@@ -119,6 +119,36 @@ data class WorldEventView(
 	val receivedAt: Instant,
 )
 
+/** `GET /report/history` — one recorded character activity (an account log). */
+data class ActivityView(
+	val character: String,
+	/** The action type, e.g. "gathering" or "deposit_item". */
+	val type: String,
+	val description: String,
+	/** When the game recorded it (ISO-8601, upstream). */
+	val createdAt: String,
+	/** When our listener stored it. */
+	val receivedAt: Instant,
+)
+
+/** `GET /report/errors` — one persisted API failure, with everything known about it. */
+data class ApiErrorView(
+	val occurredAt: Instant,
+	val method: String,
+	val path: String,
+	val params: Map<String, String>,
+	/** HTTP status; null when no response arrived (network failure). */
+	val statusCode: Int?,
+	val errorCode: Int?,
+	val message: String?,
+	val errorData: String?,
+	val requestBody: String?,
+	val responseBody: String?,
+	val character: String?,
+	val exception: String?,
+	val stackTrace: String?,
+)
+
 /** One active world event and the map coordinates the report front-end needs. */
 data class ActiveEventView(
 	val name: String,

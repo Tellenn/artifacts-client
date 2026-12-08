@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.api.model.character
 
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.StorageEffect
 import com.tellenn.artifacts.api.model.shared.MapLayer
@@ -98,3 +99,11 @@ data class Character(
 	@SerialName("inventory_max_items") val inventoryMaxItems: Int,
 	val inventory: List<InventorySlot> = emptyList(),
 )
+
+/** The character's level in a [GatheringSkill] — what gates which resources it may gather. */
+fun Character.gatheringLevel(skill: GatheringSkill): Int = when (skill) {
+	GatheringSkill.MINING -> miningLevel
+	GatheringSkill.WOODCUTTING -> woodcuttingLevel
+	GatheringSkill.FISHING -> fishingLevel
+	GatheringSkill.ALCHEMY -> alchemyLevel
+}

@@ -10,6 +10,9 @@ import java.time.Duration
 import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CharacterTimegateTest {
@@ -30,6 +33,21 @@ class CharacterTimegateTest {
 
 		assertEquals(listOf("first", "second"), order)
 		assertTrue(currentTime - before >= 5000, "expected a >=5s wait, got ${currentTime - before}ms")
+	}
+
+	@Test
+	fun `a pending interrupt refuses the next action and releases the gate`() = runTest {
+		val interrupts = InterruptFlag()
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Kepo")
+		var ran = false
+
+		interrupts.request("Kepo", "group-up")
+		assertFailsWith<PassInterrupted> { gate.execute { ran = true; cooled(Instant.now()) } }
+		assertFalse(ran, "the interrupted action must never fire")
+		assertNull(interrupts.reasonOf("Kepo"), "the interrupt is one-shot: consumed by the refused action")
+
+		gate.execute { ran = true; cooled(Instant.now()) }
+		assertTrue(ran, "the gate works again (the mutex was released)")
 	}
 
 	@Test
@@ -59,5 +77,29 @@ class CharacterTimegateTest {
 		kotlinx.coroutines.joinAll(a, b)
 		assertEquals(setOf("alpha", "beta"), order.toSet())
 		assertEquals(0, currentTime, "no virtual time should be spent waiting on another character's gate")
+	}
+
+	@Test
+	fun `a 499 cooldown rejection waits the remaining seconds and retries`() = runTest {
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250))
+		var calls = 0
+		val before = currentTime
+
+		gate.execute {
+			calls += 1
+			if (calls == 1) {
+				throw GameApiException(
+					499,
+					GameError(499, "The character is in cooldown: 2.0 seconds remaining."),
+				)
+			}
+			cooled(Instant.now().plusSeconds(1))
+		}
+
+		assertEquals(2, calls, "the rejected action must be retried once, not failed")
+		assertTrue(
+			currentTime - before >= 2000,
+			"expected the remaining cooldown to be waited out, got ${currentTime - before}ms",
+		)
 	}
 }

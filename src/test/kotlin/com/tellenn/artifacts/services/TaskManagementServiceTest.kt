@@ -274,7 +274,7 @@ class TaskManagementServiceTest {
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
 			),
-			requests,
+			requests.simFetchOrderCanonical(),
 			"the pass must be: task, sim gate, fights, complete, bank",
 		)
 		assertEquals(bank.mapId, after.mapId, "the pass ends parked at the bank")
@@ -315,7 +315,7 @@ class TaskManagementServiceTest {
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
 			),
-			requests,
+			requests.simFetchOrderCanonical(),
 			"the 40 HP fights must each be preceded by a rest (the last fight ends the task, no rest after)",
 		)
 		assertEquals(bank.mapId, after.mapId)
@@ -360,7 +360,7 @@ class TaskManagementServiceTest {
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
 			),
-			requests,
+			requests.simFetchOrderCanonical(),
 			"the items task must be canceled without any sim gate or fight — only the monsters task is fought",
 		)
 		assertEquals(bank.mapId, after.mapId)
@@ -393,7 +393,7 @@ class TaskManagementServiceTest {
 				"my/Cloud/action/task/cancel",
 				"my/Cloud/action/task/new",
 			),
-			requests,
+			requests.simFetchOrderCanonical(),
 			"three draws, two cancel-redraws, no fight and no banking",
 		)
 		assertEquals(TaskType.ITEMS.wireName, after.taskType, "the last task is kept for the next pass")
@@ -474,4 +474,26 @@ class TaskManagementServiceTest {
 		startedAt = "2026-12-03T00:00:00Z",
 		expiration = "2026-12-03T00:00:01Z",
 	)
+
+	/**
+	 * The sim gate fetches the character and the monster concurrently, so the
+	 * two requests can be recorded in either order: normalize the pair to
+	 * (characters/…, monsters/…) before asserting the exact call chain.
+	 */
+	private fun List<String>.simFetchOrderCanonical(): MutableList<String> {
+		val result = toMutableList()
+		var index = 0
+		while (index < result.size - 1) {
+			val current = result[index]
+			val next = result[index + 1]
+			if (current.startsWith("monsters/") && next.startsWith("characters/")) {
+				result[index] = next
+				result[index + 1] = current
+				index += 2
+			} else {
+				index++
+			}
+		}
+		return result
+	}
 }

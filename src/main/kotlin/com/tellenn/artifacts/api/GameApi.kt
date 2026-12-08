@@ -47,6 +47,20 @@ class GameApi internal constructor(
 		ownsHttp = true,
 	)
 
+	/** Production wiring: failed calls are persisted through [errorRecorder]. */
+	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder) : this(
+		GameApiHttp(config, errorRecorder = errorRecorder),
+		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin),
+		ownsHttp = true,
+	)
+
+	/** Production wiring with the shared interrupt flag the group-up coordinator sets. */
+	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder, interrupts: InterruptFlag) : this(
+		GameApiHttp(config, errorRecorder = errorRecorder),
+		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
+		ownsHttp = true,
+	)
+
 	/** Alternate wiring (e.g. tests with a mock transport): the HTTP base is owned by the caller. */
 	constructor(config: GameApiConfig, http: GameApiHttp) : this(
 		http,

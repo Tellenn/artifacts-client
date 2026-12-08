@@ -93,4 +93,19 @@ class GatheringServiceTest {
 		assertTrue(requests.isEmpty(), "no harvest should fire when the bag is already full")
 		assertSame(character, after)
 	}
+
+	@Test
+	fun `listed empty slots are free space, not a full bag`() = runTest {
+		val (gameApi, requests) = gameApi()
+		// The live API lists every slot; all-empty ones must not read as "inventory full".
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = (0 until capacity).map { InventorySlot(slot = it, code = "", quantity = 0) },
+		).copy(inventoryMaxItems = capacity)
+
+		val after = GatheringService(gameApi).gatherUntilFull(character)
+
+		assertEquals(capacity, requests.size, "one harvest per free slot")
+		assertEquals(capacity, after.inventory.count { it.isOccupied })
+	}
 }

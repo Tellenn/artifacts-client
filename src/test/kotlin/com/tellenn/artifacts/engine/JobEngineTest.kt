@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.engine
 
+import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
@@ -39,7 +40,7 @@ class JobEngineTest {
 		try {
 			engine.startAll()
 
-			assertTrue(manager.isRunning("Gustave"), "the miner's loop must run")
+			assertTrue(manager.isRunning("Tellenn"), "the miner's loop must run")
 			assertTrue(manager.isRunning("Kepo"), "the woodworker's loop must run")
 			listOf("Renoir", "Cloud", "Aerith").forEach { name ->
 				assertFalse(manager.isRunning(name), "$name has no job and must stay idle")
@@ -65,5 +66,23 @@ class JobEngineTest {
 
 		assertEquals(3, job.passes.get(), "pass 1 fails, pass 2 succeeds, pass 3 stops the loop")
 		assertEquals(600_000L, currentTime, "the retry must wait exactly the 10-minute delay (virtual time)")
+	}
+
+	@Test
+	fun `an interrupted pass costs no retry delay`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			when (attempt) {
+				1 -> throw PassInterrupted("Tellenn", "group-up")
+				2 -> Unit
+				else -> throw CancellationException("stop")
+			}
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job))
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals(3, job.passes.get())
+		assertEquals(0L, currentTime, "an interrupt is not a failure: the next pass starts immediately")
 	}
 }

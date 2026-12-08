@@ -9,6 +9,9 @@ target/
 # OS
 .DS_Store
 
+# Local secrets
+.env
+
 # Logs
 *.log
 logs/

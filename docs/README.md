@@ -11,6 +11,8 @@ between the humans and the AI working on this repo — update it as plans turn i
 | [game-api.md](game-api.md) | ArtifactsMMO reference: where to find behaviours, endpoints, and API conventions |
 | [objects.md](objects.md) | **Catalog of domain objects** we will model — one section per object, filled in as features are planned |
 | [roadmap.md](roadmap.md) | One stub per planned feature (start-up routine, character control, WS listener, …), detailed one by one |
+| [bugs.md](bugs.md) | Bug log — one entry per bug: symptom, root cause, fix, and the regression test that pins it |
+| [feature-comparison.md](feature-comparison.md) | Capability-level comparison of the `main` and `v2` branches: what each offers and what v2 is still missing |
 | [deployment.md](deployment.md) | docker-compose stack, metrics pipeline, and how the website (front reverse proxy) reaches app/grafana/prometheus |
 
 ## Ground rules

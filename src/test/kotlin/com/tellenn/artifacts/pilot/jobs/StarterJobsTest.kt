@@ -23,8 +23,10 @@ import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftService
+import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
@@ -227,6 +229,8 @@ class StarterJobsTest {
 		MaterialCostEstimator(gameApi),
 		InterCharacterBus(),
 		BankService(gameApi),
+		CraftingBenchmark { 1 },
+		HuntFallback { it },
 	)
 
 	@Test

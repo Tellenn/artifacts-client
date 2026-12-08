@@ -4,6 +4,8 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.CraftSkill
+import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.CharacterRoster
 import org.springframework.stereotype.Service
 import kotlin.math.max
 import kotlin.math.round
@@ -102,27 +104,30 @@ class CraftPlanner(
 
 	/**
 	 * The crew's gear needs (part 1): for every crew character and every
-	 * equipment slot, the best (highest-level) craftable item of the
-	 * character's **current level bracket** (1-4, 5-9, 10-14, …) that beats
-	 * what is equipped there. "Best" is by item level only — effect quality
-	 * is a follow-up. Demands are deduped per code (two crew members needing
-	 * the same item → one demand ×2), highest level first.
+	 * equipment slot, the best craftable item of the character's **current
+	 * level bracket** (1-4, 5-9, 10-14, …) that beats what is equipped
+	 * there. "Best" is for the member: the fighter ranks by combat effects,
+	 * everyone else by wisdom (crafting AND gathering XP scale with it),
+	 * with item level as the tie-break. Demands are deduped per code (two
+	 * crew members needing the same item → one demand ×2), highest level
+	 * first.
 	 */
 	suspend fun gearNeeds(crafter: Character, crew: List<Character>): List<GearDemand> {
 		val catalog = catalog(crafter)
-		val itemLevels = mutableMapOf<String, Int>()
+		val items = mutableMapOf<String, Item>()
 		val demands = mutableListOf<GearDemand>()
 
 		for (member in crew) {
 			val bracket = bracket(member.level)
+			val score = scorer(member)
 			for (slot in slots) {
 				val equippedCode = slot.equipped(member)
-				val equippedLevel = if (equippedCode.isBlank()) 0 else itemLevel(equippedCode, itemLevels)
+				val equipped = equippedCode.takeIf { it.isNotBlank() }?.let { item(it, items) }
 				val best = catalog
 					.filter { it.type == slot.type && it.level in bracket && craftableBy(crafter, it) }
-					.maxByOrNull { it.level }
+					.maxWithOrNull(compareBy<Item> { score(it) }.thenBy { it.level })
 					?: continue
-				if (best.level > equippedLevel) {
+				if (equipped == null || beats(best, equipped, score)) {
 					demands += GearDemand(best.code, quantity = 1, level = best.level)
 				}
 			}
@@ -173,8 +178,20 @@ class CraftPlanner(
 		return (recipe.level ?: 0) <= crafter.skillLevel(skill)
 	}
 
-	private suspend fun itemLevel(code: String, cache: MutableMap<String, Int>): Int =
-		cache.getOrPut(code) { gameApi.docs.items.get(code).level }
+	/**
+	 * What a crew member values in gear: combat effects for the fighter,
+	 * wisdom for everyone else (crafting and gathering XP scale with it).
+	 */
+	private fun scorer(member: Character): (Item) -> Int =
+		if (CharacterRoster.byName(member.name)?.role == CharacterRole.FIGHTER) GearScoring::combat else GearScoring::wisdom
+
+	/** True when [candidate] is better for the wearer than [equipped]: more of what they value, then the higher level. */
+	private fun beats(candidate: Item, equipped: Item, score: (Item) -> Int): Boolean =
+		score(candidate) > score(equipped) ||
+			(score(candidate) == score(equipped) && candidate.level > equipped.level)
+
+	private suspend fun item(code: String, cache: MutableMap<String, Item>): Item =
+		cache.getOrPut(code) { gameApi.docs.items.get(code) }
 
 	/** A character's current gear tier: 1-4, 5-9, 10-14, … (the XP brackets). */
 	private fun bracket(level: Int): IntRange =

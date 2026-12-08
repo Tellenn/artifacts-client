@@ -54,6 +54,9 @@ from `ARTIFACTS_API_TOKEN`, and the game API base URL is baked into
   `management.endpoints.web.exposure.include: health,prometheus` in
   `application.yaml`). Prometheus scrapes it every 15s as job `artifa`
   (`monitoring/prometheus.yml`).
+- `artifa_api_errors_total` counts failed game API calls, tagged `method`
+  and `status` (`network` when no response arrived) — the metric twin of the
+  Mongo API error log (`GET /report/errors`).
 - Grafana auto-loads the Prometheus datasource and the starter dashboard
   `monitoring/grafana/dashboards/artifa-overview.json` (up, CPU, heap,
   HTTP rate, GC, Mongo command rate) — refine it in the UI; provisioning

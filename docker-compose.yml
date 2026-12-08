@@ -16,10 +16,11 @@ services:
       - "8880:8080"
     environment:
       - ARTIFACTS_API_TOKEN=${ARTIFACTS_API_TOKEN}
-      # One aligned database name (v1 set "tellenn-artifacts" in the URI but
-      # "artifacts" as the database — they disagreed).
-      - SPRING_DATA_MONGODB_URI=mongodb://mongo:27017/tellenn-artifacts
-      - SPRING_DATA_MONGODB_DATABASE=tellenn-artifacts
+      # Spring Boot 4 binds Mongo under `spring.mongodb.*` (Boot 3's
+      # `spring.data.mongodb.*` is gone). One aligned database name: the URI
+      # and the explicit database agree on "tellenn-artifacts".
+      - SPRING_MONGODB_URI=mongodb://mongo:27017/tellenn-artifacts
+      - SPRING_MONGODB_DATABASE=tellenn-artifacts
       # Honoured by the Dockerfile entrypoint ("exec java $JAVA_OPTS ...").
       - JAVA_OPTS=-Xmx2g -Xms1g
     deploy:

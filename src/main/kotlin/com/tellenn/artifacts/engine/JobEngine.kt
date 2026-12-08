@@ -3,6 +3,9 @@ package com.tellenn.artifacts.engine
 import com.tellenn.artifacts.pilot.CharacterDefinition
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.GroupUpService
+import com.tellenn.artifacts.pilot.WorldEventPriority
+import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -26,6 +29,8 @@ import kotlin.time.Duration.Companion.minutes
 class JobEngine(
 	private val manager: CharacterManager,
 	jobs: List<CharacterJob>,
+	private val groupUp: GroupUpService? = null,
+	private val worldEvents: WorldEventPriority? = null,
 ) {
 
 	/**
@@ -54,7 +59,24 @@ class JobEngine(
 		var attempt = 1
 		while (true) {
 			try {
+				// Priority: Manual (none yet, #12) → world event → crafter bus → the job.
+				if (worldEvents?.step(definition.name) == true) {
+					attempt = 1
+					continue
+				}
+				// A live group-up makes this pass a group-up step, not the job's.
+				if (groupUp?.step(definition.name) == true) {
+					attempt = 1
+					continue
+				}
 				job.pass(definition.name)
+				attempt = 1
+			} catch (interrupted: PassInterrupted) {
+				// Not a failure: the next pass runs the interrupting activity.
+				log.info(
+					"{} ({}): pass interrupted ({}) — starting the next pass.",
+					definition.name, definition.role, interrupted.reason,
+				)
 				attempt = 1
 			} catch (cancelled: CancellationException) {
 				throw cancelled

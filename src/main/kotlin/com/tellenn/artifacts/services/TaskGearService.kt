@@ -87,7 +87,7 @@ class TaskGearService(
 
 	/** Dress [character] in the bank's best wisdom gear; a no-op when nothing beats what is worn. */
 	suspend fun equipWisdomGear(character: Character): Character =
-		equipChoice(character, bestGear(character, ::wisdomScore))
+		equipChoice(character, bestGear(character, GearScoring::wisdom))
 
 	/**
 	 * Dress the fighter against [monsterCode]: the wisdom set when the
@@ -95,8 +95,8 @@ class TaskGearService(
 	 * turns to win no worse than the combat set — else the combat set.
 	 */
 	suspend fun equipFightGear(character: Character, monsterCode: String): Character {
-		val wisdomSet = bestGear(character, ::wisdomScore)
-		val combatSet = bestGear(character, ::combatScore)
+		val wisdomSet = bestGear(character, GearScoring::wisdom)
+		val combatSet = bestGear(character, GearScoring::combat)
 		if (wisdomSet.isEmpty() && combatSet.isEmpty()) return character
 
 		val chosen = when {
@@ -229,14 +229,6 @@ class TaskGearService(
 		)
 	}
 
-	/** An item's total wisdom. */
-	private fun wisdomScore(item: Item): Int =
-		item.effects.filter { it.code == "wisdom" }.sumOf { it.value }
-
-	/** A rough total of the item's combat stats. */
-	private fun combatScore(item: Item): Int =
-		item.effects.filter { it.code in COMBAT_EFFECTS }.sumOf { it.value }
-
 	private fun sameCodes(a: Map<ItemSlot, String>, b: Map<ItemSlot, String>): Boolean = a == b
 
 	companion object {
@@ -245,13 +237,5 @@ class TaskGearService(
 
 		/** Battles per gear decision — cheap, local, and only needs to rank two candidate sets. */
 		private const val SIM_BATTLES = 30
-
-		/** The stat effect codes combat gear is scored on. */
-		private val COMBAT_EFFECTS = setOf(
-			"attack_fire", "attack_earth", "attack_water", "attack_air",
-			"dmg", "dmg_fire", "dmg_earth", "dmg_water", "dmg_air",
-			"res_fire", "res_earth", "res_water", "res_air",
-			"hp", "haste", "critical_strike",
-		)
 	}
 }

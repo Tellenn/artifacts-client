@@ -79,7 +79,7 @@ class ProductionService(
 		check(recipe.items.isNotEmpty()) {
 			"The \"$itemCode\" recipe lists no materials — its quantity cannot be auto-sized."
 		}
-		val owned = character.inventory.groupBy({ it.code }, { it.quantity })
+		val owned = character.inventory.filter { it.isOccupied }.groupBy({ it.code }, { it.quantity })
 			.mapValues { (_, quantities) -> quantities.sum() }
 		val craftable = recipe.items.minOf { (owned[it.code] ?: 0) / it.quantity }
 		check(craftable > 0) {
@@ -111,7 +111,7 @@ class ProductionService(
 	 * "insufficient materials" error, and it costs no cooldown.
 	 */
 	private fun ensureMaterials(character: Character, needed: List<SimpleItem>): Character {
-		val owned = character.inventory.groupBy({ it.code }, { it.quantity })
+		val owned = character.inventory.filter { it.isOccupied }.groupBy({ it.code }, { it.quantity })
 			.mapValues { (_, quantities) -> quantities.sum() }
 		val missing = needed.mapNotNull { want ->
 			val shortfall = want.quantity - (owned[want.code] ?: 0)

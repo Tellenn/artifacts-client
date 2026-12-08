@@ -60,7 +60,7 @@ class CraftProgressionServiceTest {
 	 * both react to withdrawals, gatherings, crafts and deposits, so the
 	 * grind loop drains the bank exactly like the game would.
 	 * [resourceSkill] decides who can produce copper: a mining resource is
-	 * Gustave's to gather (delegated), anything else stays Renoir's own.
+	 * Tellenn's to gather (delegated), anything else stays Renoir's own.
 	 */
 	private fun script(
 		initialBank: Map<String, Int>,
@@ -247,7 +247,8 @@ class CraftProgressionServiceTest {
 			sampleCharacter(name = "Kepo").copy(level = 5),
 		)
 
-		flow.work(renoir, crew)
+		val outcome = flow.work(renoir, crew)
+		assertTrue(outcome.worked, "crafts happened this pass")
 
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
 		assertEquals(9, crafts.size, "1 gear sword (3 copper) + 8 rings from stock — the top-up is delegated, not crafted")
@@ -275,7 +276,7 @@ class CraftProgressionServiceTest {
 
 		// The delegated shortfall is on the queue, open for the miner to claim.
 		val queued = bus.queue().single()
-		assertEquals("Gustave", queued.recipient)
+		assertEquals("Tellenn", queued.recipient)
 		assertEquals("Renoir", queued.requester)
 		assertEquals("copper", queued.itemCode)
 		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short")
@@ -296,7 +297,7 @@ class CraftProgressionServiceTest {
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
 
 		val queued = bus.queue().single()
-		assertEquals("Gustave", queued.recipient, "copper is the miner's to gather")
+		assertEquals("Tellenn", queued.recipient, "copper is the miner's to gather")
 		assertEquals("Renoir", queued.requester)
 		assertEquals("copper", queued.itemCode)
 		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short — the latest reconciled need")

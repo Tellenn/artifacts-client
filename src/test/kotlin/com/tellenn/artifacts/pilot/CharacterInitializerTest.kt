@@ -67,7 +67,7 @@ class CharacterInitializerTest {
 
 	@Test
 	fun `creates only the roster characters that do not exist`() = runTest {
-		val (gameApi, requests) = gameApi(existingNames = listOf("Kepo", "Cloud", "Aerith", "Gustave"))
+		val (gameApi, requests) = gameApi(existingNames = listOf("Kepo", "Cloud", "Aerith", "Tellenn"))
 
 		val state = CharacterInitializer(gameApi).ensureRoster()
 

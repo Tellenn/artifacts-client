@@ -28,8 +28,10 @@ import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftService
+import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
@@ -80,9 +82,16 @@ class ResourceProductionTest {
 	 * The scripted game with REAL state: the bank grows with every deposit,
 	 * so the chunk progress counting sees its own work land.
 	 */
-	private fun script(initialBank: Map<String, Int> = emptyMap()): Triple<ResourceProduction, InterCharacterBus, MutableList<String>> {
+	private val hunts = mutableListOf<String>()
+
+	private fun script(
+		initialBank: Map<String, Int> = emptyMap(),
+		craftingLevel: Int = 1,
+		resourceLevel: Int = 1,
+	): Triple<ResourceProduction, InterCharacterBus, MutableList<String>> {
 		val requests = mutableListOf<String>()
 		val bankStock = initialBank.toMutableMap()
+		val treeResource = ashTreeResource.copy(level = resourceLevel)
 		var harvested = 0
 		var carrying: List<InventorySlot> = emptyList()
 		val bus = InterCharacterBus()
@@ -113,7 +122,7 @@ class ResourceProductionTest {
 
 				path == "resources" -> {
 					val drop = request.url.parameters["drop"]
-					val matching = listOf(ashTreeResource).filter { resource ->
+					val matching = listOf(treeResource).filter { resource ->
 						drop == null || resource.drops.any { it.code == drop }
 					}
 					respond(
@@ -215,11 +224,17 @@ class ResourceProductionTest {
 			MaterialCostEstimator(gameApi),
 			bus,
 			bankService,
+			CraftingBenchmark { craftingLevel },
+			HuntFallback { character -> hunts += character.name; character },
 		)
 		return Triple(resourceProduction, bus, requests)
 	}
 
-	private val defaultSpec = ResourceProduction.Spec(resource = "ash_tree", product = "ash_plank")
+	private val defaultSpec = ResourceProduction.Spec(
+		resource = "ash_tree",
+		skill = GatheringSkill.WOODCUTTING,
+		product = "ash_plank",
+	)
 
 	@Test
 	fun `a claimed chunk is locked and worked one bag at a time`() = runTest {
@@ -232,6 +247,7 @@ class ResourceProductionTest {
 			listOf(
 				"characters/Kepo",
 				"my/bank/items", // the equip re-check
+				"resources", // the claim-time skill check (the chunk item resolves to no resource)
 				"my/bank/items", // the banked-units count, before the work
 				// the claim's spec is the default one — the requested item IS this gatherer's product
 				"maps",
@@ -280,8 +296,9 @@ class ResourceProductionTest {
 			listOf(
 				"characters/Kepo",
 				"my/bank/items", // the equip re-check
-				"resources", // the chicken wing is not a gatherable drop…
-				// …logged, dropped, and the pass falls back to the default
+				"resources", // the claim-time skill check: nothing drops a chicken wing…
+				"resources", // …so the claimed chunk is dropped as unservable
+				// and the pass falls back to the default
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
@@ -298,6 +315,41 @@ class ResourceProductionTest {
 			"the chunk is one-shot either way — the next pass finds nothing to claim",
 		)
 		assertEquals(emptyList(), bus.queue())
+	}
+
+	@Test
+	fun `a chunk the character cannot gather yet stays open`() = runTest {
+		val (production, bus, requests) = script(resourceLevel = 5)
+		bus.queueWork("Kepo", "Renoir", "ash_wood", 2)
+
+		production.pass("Kepo", defaultSpec)
+
+		assertNull(bus.lockedBy("Kepo"), "the skill gate must not claim what it cannot gather")
+		assertEquals(1, bus.queue().size, "the chunk stays OPEN for its expiry instead of being dropped")
+		assertTrue(requests.contains("my/Kepo/action/gathering"), "the pass falls back to the default gathering")
+	}
+
+	@Test
+	fun `five levels behind the crafter, the gatherer hunts instead of levelling`() = runTest {
+		val (production, _, requests) = script(craftingLevel = 15)
+
+		production.pass("Kepo", defaultSpec)
+
+		assertEquals(listOf("Kepo"), hunts, "the hunt fallback runs once")
+		assertTrue(requests.none { it.startsWith("my/Kepo/action/gathering") }, "no gathering while hunting")
+		assertTrue(requests.none { it.startsWith("my/Kepo/action/crafting") }, "no crafting while hunting")
+	}
+
+	@Test
+	fun `the hunt rule needs a full five-level gap`() = runTest {
+		val (fourUnder, _, requests) = script(craftingLevel = 5) // woodcutting 1 vs benchmark 5
+		fourUnder.pass("Kepo", defaultSpec)
+		assertTrue(hunts.isEmpty(), "a four-level gap still levels the job")
+		assertTrue(requests.contains("my/Kepo/action/gathering"))
+
+		val (fiveUnder, _, _) = script(craftingLevel = 6)
+		fiveUnder.pass("Kepo", defaultSpec)
+		assertEquals(listOf("Kepo"), hunts, "exactly five levels under hunts")
 	}
 
 	// --- fixtures ---

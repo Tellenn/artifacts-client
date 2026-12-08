@@ -2,8 +2,10 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
@@ -49,28 +51,70 @@ class CraftProgressionService(
 
 	private val log = LoggerFactory.getLogger(CraftProgressionService::class.java)
 
-	/** One complete crafter pass; returns the post-bank character data. */
-	suspend fun work(crafter: Character, crew: List<Character>): Character {
-		var current = craftGearNeeds(crafter, crew)
-		return grind(current)
+	/** One complete crafter pass; returns the post-bank character and whether anything was crafted. */
+	suspend fun work(crafter: Character, crew: List<Character>): CraftPassOutcome {
+		val geared = craftGearNeeds(crafter, crew)
+		val ground = grind(geared.character)
+		return CraftPassOutcome(ground.character, geared.worked || ground.worked, geared.bossOnlyNeeds)
 	}
 
+	/**
+	 * The outcome of one crafter pass: the character, whether a craft actually
+	 * happened, and the gear needs that are **not craftable at all** (no
+	 * recipe, or the crafter's skill is too low) — the boss trigger's input.
+	 */
+	data class CraftPassOutcome(
+		val character: Character,
+		val worked: Boolean,
+		val bossOnlyNeeds: List<String> = emptyList(),
+	)
+
+	/** A pass step's result: the character, whether that step crafted anything, and uncraftable needs. */
+	private data class Step(
+		val character: Character,
+		val worked: Boolean,
+		val bossOnlyNeeds: List<String> = emptyList(),
+	)
+
 	/** Part 1: craft every needed gear item, highest level first; unacquirable ones are skipped loudly. */
-	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Character {
+	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Step {
 		var current = crafter
+		var worked = false
+		val bossOnly = mutableListOf<String>()
 		for (demand in planner.gearNeeds(current, crew)) {
 			val crafted = craftWithMaterials(current, demand.code, demand.quantity, allowGather = true)
 			if (crafted != null) {
 				current = crafted
+				worked = true
 				log.info("{} crafted {} ×{} — the crew's tier-{} gear.", current.name, demand.code, demand.quantity, demand.level)
 			} else {
 				log.info(
 					"{}: cannot acquire the materials for \"{}\" — skipped this pass.",
 					current.name, demand.code,
 				)
+				// Materials pending is a wait; no craftable path at all is a boss hunt.
+				if (!current.canCraft(demand.code)) bossOnly += demand.code
 			}
 		}
-		return current
+		return Step(current, worked, bossOnly)
+	}
+
+	/** Whether the crafter's own skill can craft [code] at all (a recipe exists and the level is met). */
+	private suspend fun Character.canCraft(code: String): Boolean {
+		val recipe = runCatching { craft.recipe(code) }.getOrNull() ?: return false
+		val skill = recipe.skill ?: return false
+		val level = recipe.level ?: return false
+		return craftLevelOf(skill) >= level
+	}
+
+	private fun Character.craftLevelOf(skill: CraftSkill): Int = when (skill) {
+		CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
+		CraftSkill.GEARCRAFTING -> gearcraftingLevel
+		CraftSkill.JEWELRYCRAFTING -> jewelrycraftingLevel
+		CraftSkill.COOKING -> cookingLevel
+		CraftSkill.WOODCUTTING -> woodcuttingLevel
+		CraftSkill.MINING -> miningLevel
+		CraftSkill.ALCHEMY -> alchemyLevel
 	}
 
 	/**
@@ -79,17 +123,19 @@ class CraftProgressionService(
 	 * pass (the next pass re-plans and continues). Falls back to the
 	 * next-cheapest recipe when even gathering cannot supply one.
 	 */
-	private suspend fun grind(crafter: Character): Character {
+	private suspend fun grind(crafter: Character): Step {
 		var current = crafter
+		var worked = false
 		val choices = planner.grindChoices(current)
 		if (choices.isEmpty()) {
 			log.warn("{}: nothing craftable to grind — no recipe at his skill levels.", current.name)
-			return current
+			return Step(current, false)
 		}
 		for (choice in choices.take(GRIND_ATTEMPTS)) {
 			while (true) {
 				val crafted = craftWithMaterials(current, choice.code, 1, allowGather = false) ?: break
 				current = crafted
+				worked = true
 			}
 			val toppedUp = craftWithMaterials(current, choice.code, 1, allowGather = true)
 			if (toppedUp != null) {
@@ -98,11 +144,11 @@ class CraftProgressionService(
 					current.name, choice.code, choice.xpPerCraft, choice.secondsPerCraft,
 					"%.2f".format(choice.xpPerSecond),
 				)
-				return toppedUp
+				return Step(toppedUp, true)
 			}
 			log.info("{}: cannot acquire the materials for \"{}\" — trying the next cheapest.", current.name, choice.code)
 		}
-		return current
+		return Step(current, worked)
 	}
 
 	/**
@@ -175,17 +221,12 @@ class CraftProgressionService(
 		for ((code, quantity) in missing) {
 			val resource = gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
 				?: return null
-			val level = when (resource.skill) {
-				GatheringSkill.MINING -> current.miningLevel
-				GatheringSkill.WOODCUTTING -> current.woodcuttingLevel
-				GatheringSkill.FISHING -> current.fishingLevel
-				GatheringSkill.ALCHEMY -> current.alchemyLevel
-			}
+			val level = current.gatheringLevel(resource.skill)
 			if (level < resource.level) return null
 
 			current = movement.moveToNearest(current, contentCode = resource.code)
 			var units = current.unitsOf(code)
-			while (units < quantity && current.inventory.size < current.inventoryMaxItems) {
+			while (units < quantity && current.inventory.count { it.isOccupied } < current.inventoryMaxItems) {
 				current = gathering.gather(current)
 				units = current.unitsOf(code)
 			}

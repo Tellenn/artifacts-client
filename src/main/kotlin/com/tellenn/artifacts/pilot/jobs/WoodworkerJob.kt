@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.pilot.jobs
 
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import org.springframework.stereotype.Service
 
@@ -21,6 +22,10 @@ class WoodworkerJob(
 
 	companion object {
 		/** Ash trees → ash planks. Codes pinned from the game encyclopedia. */
-		val SPEC = ResourceProduction.Spec(resource = "ash_tree", product = "ash_plank")
+		val SPEC = ResourceProduction.Spec(
+			resource = "ash_tree",
+			skill = GatheringSkill.WOODCUTTING,
+			product = "ash_plank",
+		)
 	}
 }

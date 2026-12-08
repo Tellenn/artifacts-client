@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.ApiErrorReport
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
@@ -11,6 +12,8 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.observability.ApiErrorRecord
+import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
@@ -22,6 +25,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -71,23 +75,24 @@ class ReportServiceTest {
 		manager: CharacterManager,
 		store: FakeWorldEventStore = FakeWorldEventStore(),
 		activeEvents: ActiveEventState = ActiveEventState(),
-	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents)
+		apiErrors: ApiErrorStore = FakeApiErrorStore(),
+	) = ReportService(gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors)
 
 	@Test
 	fun `the status lists every crew member and its live loop`() {
 		val bus = InterCharacterBus()
 		val manager = CharacterManager()
 		try {
-			// Gustave's loop is alive; the rest were never started.
-			manager.start("Gustave") { awaitCancellation() }
+			// Tellenn's loop is alive; the rest were never started.
+			manager.start("Tellenn") { awaitCancellation() }
 
 			val status = service(gameApi(emptyMap(), emptyMap()), bus, manager).status()
 
 			assertEquals(5, status.characters.size)
-			val gustave = status.characters.single { it.name == "Gustave" }
-			assertTrue(gustave.loopRunning, "the started loop shows as running")
-			assertEquals("MINER", gustave.role)
-			status.characters.filter { it.name != "Gustave" }.forEach {
+			val tellenn = status.characters.single { it.name == "Tellenn" }
+			assertTrue(tellenn.loopRunning, "the started loop shows as running")
+			assertEquals("MINER", tellenn.role)
+			status.characters.filter { it.name != "Tellenn" }.forEach {
 				assertFalse(it.loopRunning, "${it.name} was never started")
 			}
 		} finally {
@@ -126,11 +131,11 @@ class ReportServiceTest {
 		val statuses = service(gameApi(crew, emptyMap()), InterCharacterBus(), CharacterManager()).characters()
 
 		assertEquals(5, statuses.size)
-		val gustave = statuses.single { it.name == "Gustave" }
-		assertEquals("MINER", gustave.role)
-		assertEquals(104, gustave.gold)
-		assertEquals(listOf(InventorySlotView(slot = 0, code = "copper", quantity = 3)), gustave.inventory)
-		assertEquals(1, gustave.skills["mining"], "the skill levels come through the map")
+		val tellenn = statuses.single { it.name == "Tellenn" }
+		assertEquals("MINER", tellenn.role)
+		assertEquals(104, tellenn.gold)
+		assertEquals(listOf(InventorySlotView(slot = 0, code = "copper", quantity = 3)), tellenn.inventory)
+		assertEquals(1, tellenn.skills["mining"], "the skill levels come through the map")
 	}
 
 	@Test
@@ -172,4 +177,73 @@ class ReportServiceTest {
 		assertEquals(4, report.activeEvents.single().map.x)
 		assertEquals(5, report.activeEvents.single().map.y)
 	}
+
+	@Test
+	fun `the history view decodes account logs and filters by character`() = runTest {
+		val store = FakeWorldEventStore()
+		store.append("announcement", """{"message":"maintenance"}""")
+		store.append(
+			"account_log",
+			"""{"character":"Kepo","account":"Tellenn","type":"gathering","description":"Mined copper","content":{},"cooldown":2,"created_at":"2026-12-01T00:00:00Z"}""",
+		)
+		store.append(
+			"account_log",
+			"""{"character":"Cloud","account":"Tellenn","type":"fight","description":"Fought a chicken","content":{},"cooldown":5,"created_at":"2026-12-01T00:01:00Z"}""",
+		)
+		val reports = service(gameApi(emptyMap(), emptyMap()), InterCharacterBus(), CharacterManager(), store)
+
+		val history = reports.history()
+
+		assertEquals(listOf("Cloud", "Kepo"), history.map { it.character }, "only account logs, newest first")
+		assertEquals("fight", history.first().type, "the wire-style type name")
+		assertEquals("Fought a chicken", history.first().description)
+
+		val kepo = reports.history(character = "Kepo")
+		assertEquals(listOf("Kepo"), kepo.map { it.character }, "the character filter narrows the feed")
+	}
+
+	@Test
+	fun `the error view exposes the persisted API failures`() = runTest {
+		val apiErrors = FakeApiErrorStore()
+		apiErrors.records += ApiErrorRecord(
+			ApiErrorReport(
+				occurredAt = Instant.parse("2026-12-07T12:00:00Z"),
+				method = "POST",
+				path = "my/Kepo/action/move",
+				params = mapOf("x" to "1"),
+				statusCode = 422,
+				errorCode = 422,
+				message = "invalid payload",
+				errorData = null,
+				requestBody = """{"x":1}""",
+				responseBody = """{"error":{}}""",
+				character = "Kepo",
+				exception = null,
+				stackTrace = null,
+			),
+		)
+
+		val views = service(
+			gameApi(emptyMap(), emptyMap()),
+			InterCharacterBus(),
+			CharacterManager(),
+			apiErrors = apiErrors,
+		).apiErrors()
+
+		assertEquals(1, views.size)
+		assertEquals("my/Kepo/action/move", views.single().path)
+		assertEquals(422, views.single().statusCode)
+		assertEquals("Kepo", views.single().character)
+	}
+}
+
+/** In-memory [ApiErrorStore] for the report tests. */
+private class FakeApiErrorStore : ApiErrorStore {
+	val records = mutableListOf<ApiErrorRecord>()
+
+	override suspend fun record(report: ApiErrorReport) {
+		records += ApiErrorRecord(report)
+	}
+
+	override suspend fun recent(limit: Int): List<ApiErrorRecord> = records.take(limit)
 }

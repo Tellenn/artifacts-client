@@ -1,11 +1,13 @@
 package com.tellenn.artifacts.engine
 
+import com.tellenn.artifacts.api.InterruptFlag
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -107,5 +109,79 @@ class InterCharacterBusTest {
 		assertEquals(emptyList(), bus.queue(), "a moved-on requester leaves nothing observable")
 		assertNull(bus.claim("Gustave"))
 		assertNull(bus.lockedBy("Gustave"))
+	}
+
+	@Test
+	fun `releasing a lock returns the chunk to the open queue with its progress`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Kepo", "Renoir", "copper", 80)
+		val chunk = bus.claim("Kepo")!!
+		bus.banked(chunk.id, 20)
+
+		bus.release(chunk.id)
+
+		val open = bus.queue().single()
+		assertEquals(ChunkState.OPEN, open.state)
+		assertNull(open.claimedBy, "the lock is freed for any gatherer")
+		assertEquals(20, open.banked, "banked progress is real work and is kept")
+	}
+
+	@Test
+	fun `queueing work flags the recipient for the next pass`() {
+		val interrupts = InterruptFlag()
+		val bus = InterCharacterBus(interrupts)
+
+		bus.queueWork("Kepo", "Renoir", "copper", 40)
+
+		assertNotNull(interrupts.reasonOf("Kepo"), "new material work preempts the gatherer's own activity")
+	}
+
+	@Test
+	fun `a recipient already on a chunk is not interrupted`() {
+		val interrupts = InterruptFlag()
+		val bus = InterCharacterBus(interrupts)
+		bus.queueWork("Kepo", "Renoir", "copper", 40)
+		bus.claim("Kepo")
+		interrupts.clear("Kepo")
+
+		bus.queueWork("Kepo", "Renoir", "copper", 40)
+
+		assertNull(interrupts.reasonOf("Kepo"), "one chunk at a time: the chunk in flight is never preempted")
+	}
+
+	@Test
+	fun `the group-up call walks its state machine and clears after the fight`() {
+		val bus = InterCharacterBus()
+		val call = bus.requestGroupUp(
+			bossCode = "boss_x",
+			target = GroupUpTarget(mapId = 7, x = 1, y = 2),
+			leader = "Cloud",
+			participants = listOf("Cloud", "Renoir", "Kepo"),
+			requester = "Renoir",
+		)
+		assertEquals(GroupUpState.REQUESTED, bus.groupUpCall()?.state)
+
+		bus.markGroupUpReady("Renoir")
+		bus.markGroupUpReady("Kepo")
+		assertEquals(GroupUpState.REQUESTED, bus.groupUpCall()?.state, "the leader is not ready yet")
+
+		bus.markGroupUpReady("Cloud")
+		assertEquals(GroupUpState.READY, bus.groupUpCall()?.state, "everyone ready → READY")
+		assertEquals(call.id, bus.groupUpCall()?.id)
+
+		assertEquals(GroupUpState.FIGHTING, bus.startGroupUpFight()?.state)
+		bus.finishGroupUp()
+		assertNull(bus.groupUpCall(), "the call is cleared once the fight happened")
+	}
+
+	@Test
+	fun `an expired group-up call is cleared`() {
+		val clock = TestClock()
+		val bus = InterCharacterBus().apply { this.clock = clock }
+		bus.requestGroupUp("boss_x", GroupUpTarget(7, 1, 2), "Cloud", listOf("Cloud"), "Renoir")
+
+		clock.now = clock.now.plusSeconds(60 * 31)
+
+		assertNull(bus.groupUpCall(), "a stuck boss never freezes the crew forever")
 	}
 }

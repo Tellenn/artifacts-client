@@ -20,6 +20,6 @@ enum class CharacterRole {
 	FIGHTER,
 	/** Aerith — alchemy and cooking; keeps the others stocked with consumables. */
 	ALCHEMIST_COOK,
-	/** Gustave — mining gathering, feeding ore to crafters. */
+	/** Tellenn — mining gathering, feeding ore to crafters. */
 	MINER,
 }

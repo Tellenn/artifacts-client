@@ -3,7 +3,9 @@ package com.tellenn.artifacts.pilot.jobs
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.CraftProgressionService
+import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.TaskGearService
 import org.springframework.stereotype.Service
 
@@ -21,6 +23,8 @@ class CrafterJob(
 	private val gameApi: GameApi,
 	private val taskGear: TaskGearService,
 	private val progression: CraftProgressionService,
+	private val groupUp: GroupUpService,
+	private val hunt: HuntFallback,
 ) : CharacterJob {
 
 	override val role: CharacterRole = CharacterRole.CRAFTER
@@ -29,6 +33,17 @@ class CrafterJob(
 		var crafter = gameApi.docs.characters.get(name)
 		crafter = taskGear.equipWisdomGear(crafter)
 		val crew = CharacterRoster.all.map { gameApi.docs.characters.get(it.name) }
-		progression.work(crafter, crew)
+		val outcome = progression.work(crafter, crew)
+		if (outcome.worked) return
+
+		// Nothing crafted: a need no craft can supply is a boss hunt; otherwise a task.
+		val bossRequested = outcome.bossOnlyNeeds.any { groupUp.requestBossFor(it, outcome.character) }
+		if (bossRequested) return
+		log.info("{} has nothing to craft this pass (waiting on materials?) — hunting a task instead.", name)
+		hunt.work(outcome.character)
+	}
+
+	companion object {
+		private val log = org.slf4j.LoggerFactory.getLogger(CrafterJob::class.java)
 	}
 }

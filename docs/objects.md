@@ -141,11 +141,43 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
   observable via `InterCharacterBus.queue()` (the read the report API, #6,
-  will expose). `GroupUpCall` (meet at tile T for boss/raid B) remains a
-  stub, waiting on multi-character combat.
+  will expose).
+
+## GroupUpCall (crew rendezvous)
+
+- **Represents:** a request for several characters to meet at a boss tile
+  and fight it together (roadmap #4 group-up). Local-only object, no
+  upstream.
+- **Shape (planned):** `bossCode` (the monster), `target` (map tile of the
+  boss), `participants` (v1: fighter leader + crafter + woodworker),
+  `requestedBy` (the crafter), `state` (`REQUESTED` / `TRAVELING` / `READY` /
+  `FIGHTING` / `DONE` / `FAILED`), per-participant readiness, `createdAt`
+  (30-minute expiry, like chunks).
+- **Upstream mechanics it must respect:** multi-character fights are
+  `boss`/`raid_boss` only, max 3 of our characters, all on the same map,
+  `participants` in the fight body; the monster targets by threat 90% /
+  lowest HP 10%; group XP uses the floored average level with per-character
+  wisdom; boss rewards are granted per character.
+- **Status:** pinned for the call and the pass — `GroupUpCall`'s state machine
+  lives on `InterCharacterBus` and `pilot/GroupUpService` runs it; the
+  crafter's trigger and boss gate remain.
+
+## ApiErrorRecord (API error log)
+
+- **Represents:** one failed game API call, persisted so it can be fixed
+  later: `occurredAt`, `method`, `path`, `params`, `statusCode` (null = no
+  response), `errorCode`, `message`, `errorData`, request/response bodies
+  (capped, 8 KB), `character` (derived from `my/{name}/...`), `exception` and
+  `stackTrace` for network failures.
+- **Upstream:** none — local-only, filled by the API client's error capture
+  (`GameApiHttp` → `ApiErrorRecorder`).
+- **Notes:** never stores the Authorization header, and drops bodies for
+  credential-bearing paths (`token`, `accounts/*`, password/email changes) —
+  the token endpoint's response carries the issued token. Mongo collection
+  `api_errors`, 90-day lazy retention; read via `GET /report/errors`.
+- **Status:** pinned — model `observability/ApiErrorRecord` + `MongoApiErrorStore`.
 
 ## WsEnvelope (websocket message)
-
 - **Represents:** the wrapper for messages arriving on the game websocket —
   world events and notifications.
 - **Upstream:** https://docs.artifactsmmo.com/members/websockets/ (verified
@@ -153,9 +185,10 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   reuses the HTTP API schema where one exists.
 - **Shape:** `type` (subscription-code string) + `data` decoded per code —
   `ActiveEvent` for `event_spawn`/`event_removed`, `GameLog` for
-  `account_log`; `announcement`/`version` are not schema'd upstream, their
-  exact payload is pinned at implementation. Unknown codes decode as raw
-  JSON, are logged and dropped — never fatal.
+  `account_log`; `version` was pinned live as `{"version":"9.0.0"}` (a plain
+  object with the server version); `announcement` is not schema'd upstream
+  and has not been observed yet — both are stored as raw JSON. Unknown codes
+  decode as raw JSON, are logged and dropped — never fatal.
 - **Status:** pinned — decoded by the world listener (#5).
 
 ## WorldEventRecord (event-store document)
@@ -195,9 +228,13 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Notes:** boost potions are consumed at fight start (one per fight, effects
   last the fight); restore potions are drunk at the start of the character's
   turn when more than half the HP is lost; antipoison potions are drunk while
-  poisoned. Splash-restore is decoded but not simulated in 1v1 engine v1.
+  poisoned. Group fights use the same per-character stacks, and splash-restore
+  is pinned from the catalog and the official logs: at the start of the turn it
+  heals the most-wounded *other* character when that one is below 50% HP, never
+  the drinker. `PotionResolver` reuses this to answer whether bank potions
+  turn a losing group fight into one that clears the 90%-over-30-battles gate.
 - **Status:** pinned — `EquippedPotion.fromItem` decoding, unit-tested against
-  catalog payloads.
+  catalog payloads; team consumption and the resolver are unit-tested.
 
 ## MonsterEffect
 
@@ -206,13 +243,38 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Upstream:** codes and descriptions pinned from the `/effects` catalog.
 - **Notes:** all 14 combat keywords are simulated (burn, poison, healing,
   reconstitution, lifesteal, void_drain, berserker_rage, frenzy, greed,
-  barrier, sun_shield, enchanted_mirror, corrupted, protective_bubble);
-  `shell`, `guard`, `healing_aura`, `vampiric_strike`, `christmas_magic` decode
-  as known-but-unsimulated. Where the catalog leaves details open (burn decay,
-  void-drain basis, frenzy duration, corrupted granularity, bubble re-roll
-  timing), the choice is documented on the effect type.
+  barrier, sun_shield, enchanted_mirror, corrupted, protective_bubble).
+  `shell`, `guard`, `healing_aura`, `vampiric_strike` and `christmas_magic`
+  are rune-side keywords no monster carries today (see HeroEffect);
+  `christmas_magic` is seasonal. Where the catalog leaves details open (burn
+  decay, void-drain basis, frenzy duration, corrupted granularity, bubble
+  re-roll timing), the choice is documented on the effect type.
 - **Status:** pinned — `MonsterEffect.from` decoding, one unit test per
   simulated effect.
+
+## HeroEffect
+
+- **Represents:** one combat keyword granted by a character's equipment
+  (runes), decoded from the character snapshot's `effects`.
+- **Upstream:** `/effects` catalog descriptions, cross-checked against the
+  official `simulation/fight` logs.
+- **Notes:** `shell`, `healing_aura` and `guard` are simulated in group
+  fights. Shell (protection rune): once per combat, at the start of the
+  bearer's turn below 40% HP, +40% resistance to all elements for 3 of the
+  bearer's turns; boss/raid fights only. Healing aura: at the end of every
+  second bearer turn, heals each other living ally for 10% of their max HP,
+  clamped to missing HP, never the bearer. Guard: at the start of the
+  bearer's turn, if an ally is below 50% HP, protects the lowest-HP-percent
+  ally and redirects 50% of its damage to the bearer until the bearer's next
+  turn (max 3 activations per combat). Vampiric strike: after a crit that
+  dealt HP damage, heals the lowest-HP ally for 30% of the HP damage dealt
+  that turn (floored), at most once every 3 turns, never the bearer (the
+  absolute-vs-percent HP choice is unverified: all official test characters
+  shared one max HP). `christmas_magic` is not decoded (seasonal).
+- **Status:** pinned for shell, healing aura, guard and vampiric strike
+  against the official logs (14 damage → 8 under shell, crit 21 → 12; +19 HP
+  on a 190-HP ally; 28 of 56 damage redirected by guard; 95 damage → 28 HP
+  healed by vampiric strike).
 
 ---
 

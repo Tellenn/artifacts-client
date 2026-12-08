@@ -9,6 +9,14 @@ import org.springframework.context.annotation.Configuration
 @EnableConfigurationProperties(GameApiConfig::class)
 class GameApiConfiguration {
 
+	/** One shared instance: the engine requests interrupts, the timegate honours them. */
 	@Bean
-	fun gameApi(config: GameApiConfig): GameApi = GameApi(config)
+	fun interruptFlag(): InterruptFlag = InterruptFlag()
+
+	@Bean
+	fun gameApi(
+		config: GameApiConfig,
+		errorRecorder: ApiErrorRecorder,
+		interrupts: InterruptFlag,
+	): GameApi = GameApi(config, errorRecorder, interrupts)
 }

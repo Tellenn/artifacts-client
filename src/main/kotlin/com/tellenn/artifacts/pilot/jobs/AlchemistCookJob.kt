@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.pilot.jobs
 
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import org.springframework.stereotype.Service
 
@@ -21,6 +22,10 @@ class AlchemistCookJob(
 
 	companion object {
 		/** Sunflower fields, gathered and banked as-is. */
-		val SPEC = ResourceProduction.Spec(resource = "sunflower_field", product = null)
+		val SPEC = ResourceProduction.Spec(
+			resource = "sunflower_field",
+			skill = GatheringSkill.ALCHEMY,
+			product = null,
+		)
 	}
 }

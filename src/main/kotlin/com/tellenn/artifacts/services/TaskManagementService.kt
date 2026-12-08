@@ -49,13 +49,13 @@ class TaskManagementService(
 	private val combat: CombatService,
 	private val bank: BankService,
 	private val taskGear: TaskGearService,
-) {
+) : HuntFallback {
 
 	private val log = LoggerFactory.getLogger(TaskManagementService::class.java)
 	private val simulator = BattleSimulator(gameApi)
 
 	/** One complete fighter pass for [character]; returns its post-bank data. */
-	suspend fun work(character: Character): Character {
+	override suspend fun work(character: Character): Character {
 		var current = ensureTasked(character)
 		repeat(MAX_DRAWS) { draw ->
 			if (current.isMonstersTask) {

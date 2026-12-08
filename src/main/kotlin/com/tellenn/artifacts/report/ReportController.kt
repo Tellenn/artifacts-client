@@ -13,7 +13,10 @@ import org.springframework.web.bind.annotation.RestController
  * - `GET /report/queue` — the work queue with its locks and progress (#4);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
  * - `GET /report/bank` — the shared bank's contents;
- * - `GET /report/events` — the recent world-event feed and active events.
+ * - `GET /report/events` — the recent world-event feed and active events;
+ * - `GET /report/errors` — the persisted API error log, newest first;
+ * - `GET /report/history` — the crew's activity history (account logs,
+ *   optionally filtered to one character).
  *
  * Polling v1: the front-end fetches on its own cadence — SSE/websocket is
  * a follow-up if polling ever gets heavy. No auth: the endpoints sit
@@ -42,4 +45,14 @@ class ReportController(
 	@GetMapping("/events")
 	fun events(@RequestParam(defaultValue = "100") limit: Int): WorldEventsReport =
 		runBlocking { reports.events(limit) }
+
+	@GetMapping("/errors")
+	fun errors(@RequestParam(defaultValue = "100") limit: Int): List<ApiErrorView> =
+		runBlocking { reports.apiErrors(limit) }
+
+	@GetMapping("/history")
+	fun history(
+		@RequestParam(defaultValue = "100") limit: Int,
+		@RequestParam(required = false) character: String?,
+	): List<ActivityView> = runBlocking { reports.history(limit, character) }
 }

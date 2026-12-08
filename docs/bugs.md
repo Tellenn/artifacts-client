@@ -1,0 +1,104 @@
+# Bug log
+
+One entry per bug, newest first. The rule (see AGENTS.md): a bug fix lands
+with its entry here **and** a unit or integration test that would have
+caught it. Entry format: symptom, root cause, fix, regression test. Entries
+marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
+yet.
+
+## 2026-12-07 — Flaky task test: the sim gate's concurrent fetches raced
+
+- **Symptom:** `TaskManagementServiceTest` failed intermittently on the exact
+  call chain: `characters/Cloud` and `monsters/chicken` swapped places.
+- **Root cause:** `BattleSimulator.fetchBattleData` fetches the character,
+  the monster and the utilities concurrently, so their request order is not
+  deterministic; the test asserted one exact order.
+- **Fix:** the test canonicalizes the concurrent pair
+  (`simFetchOrderCanonical`) before comparing.
+- **Regression test:** the same tests, now order-independent.
+
+## 2026-12-07 — Boot failed with 497: starter-stick unequip on a full bag
+
+- **Symptom:** the boot's bank-normalization failed with `497 The
+  character's inventory is full` (caught by the API error log:
+  `POST my/Kepo/action/unequip {"slot":"weapon"}`), so the crew never started.
+- **Root cause:** `JobInitializer` unequipped the creation-only starter stick
+  *before* depositing; with every inventory slot occupied the unequip has
+  nowhere to put the stick.
+- **Fix:** bank first (freeing slots), then unequip the stick, then bank again.
+- **Regression test:** `JobInitializerTest` "a full inventory is banked
+  before the starter stick is unequipped".
+
+## 2026-12-07 — OPEN: 429 rate limit on the parallel bank read during boot
+
+- **Symptom:** captured by the new API error log: `GET my/bank/items` →
+  `429 Rate limit exceeded: 10 per 1 second` while the boot routine ran the
+  crew in parallel.
+- **Root cause:** no global rate-limit pacing (roadmap #2 deliberately
+  skipped it for 5 characters); the account-wide bank read paginates while
+  five characters act at once.
+- **Fix:** none yet — needs global pacing or a 429 retry policy.
+- **Regression test:** none yet (pending the fix).
+
+## 2026-12-07 — Restart during a cooldown hit 499 (no memory across processes)
+
+- **Symptom:** the first action after a restart failed with `499 The
+  character is in cooldown` even though the timegate is supposed to pace
+  every action.
+- **Root cause:** `CharacterTimegate.readyAt` is in-memory; a fresh process
+  knows nothing of cooldowns started by the previous one, so the first
+  action per character can race a live cooldown (the boot routine then
+  retries the whole sequence 10 minutes later).
+- **Fix:** `CharacterTimegate` retries a 499 after waiting the remaining
+  seconds parsed from the error message (capped at 3 retries, 1s fallback).
+- **Regression test:** `CharacterTimegateTest` "a 499 cooldown rejection
+  waits the remaining seconds and retries".
+
+## 2026-12-07 — Deployment Mongo env vars used the Boot 3 property names
+
+- **Symptom:** the local app ignored `SPRING_DATA_MONGODB_URI` and wrote to
+  Mongo's default `test` database.
+- **Root cause:** Spring Boot 4 binds Mongo under `spring.mongodb.*`
+  (`MongoProperties` is `@ConfigurationProperties("spring.mongodb")`);
+  `spring.data.mongodb.*` no longer binds, and `docker-compose.yml` still
+  used the old env names.
+- **Fix:** compose sets `SPRING_MONGODB_URI` / `SPRING_MONGODB_DATABASE`.
+- **Regression test:** `DeploymentConfigTest` "docker compose uses the
+  Spring Boot 4 mongo property names".
+
+## 2026-12-07 — Empty inventory slots sent to the bank (live 422)
+
+- **Symptom:** against the live game, the boot routine's bank-normalization
+  failed with `422 invalid payload`; the crew never started.
+- **Root cause:** the game lists **every** inventory slot, empty ones with a
+  blank code and zero quantity. `BankService.depositAll` checked
+  `inventory.isNotEmpty()` (always true) and sent every slot as a deposit
+  item.
+- **Fix:** `InventorySlot.isOccupied` (blank code / zero quantity = empty)
+  and filters in `BankService.depositAll` and `ProductionService` material
+  math.
+- **Regression test:** `BankServiceTest` "empty inventory slots are never
+  sent to the bank".
+
+## 2026-12-07 — Bag-capacity checks counted listed slots (gatherers would never gather)
+
+- **Symptom:** latent (found by the same live payload): `gatherUntilFull`
+  and the crafter's gather loop compared `inventory.size` with
+  `inventoryMaxItems`; with every slot listed the bag always read as full,
+  so they gathered nothing.
+- **Root cause:** same API-shape assumption as the entry above.
+- **Fix:** count occupied slots (`it.isOccupied`) in `GatheringService` and
+  `CraftProgressionService`.
+- **Regression test:** `GatheringServiceTest` "listed empty slots are free
+  space, not a full bag".
+
+## 2026-12-07 — Roster rename left stale references (suite red at HEAD)
+
+- **Symptom:** after `Gustave` → `Tellenn` (the name was taken in-game), the
+  suite failed in five classes still expecting `Gustave`.
+- **Root cause:** the rename was committed without a full-suite run and
+  without grepping every reference.
+- **Fix:** update tests, comments and docs to `Tellenn`.
+- **Regression test:** the suite itself pins the roster names
+  (`CharacterInitializerTest` roster constants, the report/job tests using
+  roster names); the practice is to run `./mvnw test` after any rename.

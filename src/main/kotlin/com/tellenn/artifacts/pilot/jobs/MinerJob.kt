@@ -1,10 +1,11 @@
 package com.tellenn.artifacts.pilot.jobs
 
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import org.springframework.stereotype.Service
 
 /**
- * The job of the [CharacterRole.MINER] (Gustave, skin `gold_founder`).
+ * The job of the [CharacterRole.MINER] (Tellenn, skin `gold_founder`).
  *
  * Starter: work the nearest copper rocks — fill the bag with copper ore,
  * smelt it all into copper bars at the mining workshop, bank the bars.
@@ -20,6 +21,10 @@ class MinerJob(
 
 	companion object {
 		/** Copper rocks → copper bars. Codes pinned from the game encyclopedia. */
-		val SPEC = ResourceProduction.Spec(resource = "copper_rocks", product = "copper_bar")
+		val SPEC = ResourceProduction.Spec(
+			resource = "copper_rocks",
+			skill = GatheringSkill.MINING,
+			product = "copper_bar",
+		)
 	}
 }

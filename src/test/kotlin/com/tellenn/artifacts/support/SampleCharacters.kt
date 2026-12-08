@@ -13,6 +13,7 @@ fun sampleCharacter(
 	mapId: Int = 1,
 	gold: Int = 0,
 	inventory: List<InventorySlot> = emptyList(),
+	weaponSlot: String = "",
 ): Character = Character(
 	name = name,
 	account = "tellenn",
@@ -39,7 +40,7 @@ fun sampleCharacter(
 	layer = layer,
 	mapId = mapId,
 	cooldown = 0,
-	weaponSlot = "", runeSlot = "", shieldSlot = "", helmetSlot = "", bodyArmorSlot = "",
+	weaponSlot = weaponSlot, runeSlot = "", shieldSlot = "", helmetSlot = "", bodyArmorSlot = "",
 	legArmorSlot = "", bootsSlot = "", ring1Slot = "", ring2Slot = "", amuletSlot = "",
 	artifact1Slot = "", artifact2Slot = "", artifact3Slot = "",
 	utility1Slot = "", utility1SlotQuantity = 0, utility2Slot = "", utility2SlotQuantity = 0,

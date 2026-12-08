@@ -112,13 +112,16 @@ data class SimpleItem(
 	val quantity: Int,
 )
 
-/** An occupied inventory slot on a character. */
+/** An inventory slot on a character. The API lists every slot; empty ones carry a blank code. */
 @Serializable
 data class InventorySlot(
 	val slot: Int,
 	val code: String,
 	val quantity: Int,
-)
+) {
+	/** True when the slot actually holds an item (empty slots are listed with a blank code). */
+	val isOccupied: Boolean get() = code.isNotBlank() && quantity > 0
+}
 
 /** An effect currently stored on a character (active effect, value). */
 @Serializable

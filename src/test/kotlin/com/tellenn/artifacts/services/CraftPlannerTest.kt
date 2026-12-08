@@ -11,6 +11,7 @@ import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -19,6 +20,8 @@ import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class CraftPlannerTest {
 
@@ -49,13 +52,23 @@ class CraftPlannerTest {
 		craft = Craft(skill = CraftSkill.JEWELRYCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
 	)
 
-	/** A [GameApi] serving the scripted catalogs: weapons, jewelry, and the copper resource. */
-	private fun gameApi(): GameApi {
-		val catalog = mapOf(
-			"weaponcrafting" to listOf(copperSword, ironSword),
-			"gearcrafting" to emptyList(),
-			"jewelrycrafting" to listOf(copperRing),
-		)
+	/** The default scripted catalogs: weapons, jewelry (no gear), and the copper resource. */
+	private val defaultCatalog = mapOf(
+		"weaponcrafting" to listOf(copperSword, ironSword),
+		"gearcrafting" to emptyList(),
+		"jewelrycrafting" to listOf(copperRing),
+	)
+
+	private val woodenStick = item("wooden_stick", type = "weapon", level = 1)
+
+	/** Non-craftable items the crew may wear, served by code. */
+	private val defaultExtraItems = mapOf(woodenStick.code to woodenStick)
+
+	/** A [GameApi] serving the scripted [catalog] plus [extraItems] by code (worn gear reads). */
+	private fun gameApi(
+		catalog: Map<String, List<Item>> = defaultCatalog,
+		extraItems: Map<String, Item> = defaultExtraItems,
+	): GameApi {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			when {
@@ -72,12 +85,17 @@ class CraftPlannerTest {
 					),
 				)
 
-				path == "items/wooden_stick" -> respond(
-					json.encodeToString(
-						GameEnvelope.serializer(Item.serializer()),
-						GameEnvelope(item("wooden_stick", type = "weapon", level = 1)),
-					),
-				)
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					val found = (catalog.values.flatten() + extraItems.values).firstOrNull { it.code == code }
+						?: error("unexpected item: $code")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Item.serializer()),
+							GameEnvelope(found),
+						),
+					)
+				}
 
 				path == "resources" -> respond(
 					json.encodeToString(
@@ -138,6 +156,101 @@ class CraftPlannerTest {
 	}
 
 	@Test
+	fun `the fighter's gear need ranks combat effects over level`() = runTest {
+		val sharpSword = item(
+			code = "sharp_sword",
+			type = "weapon",
+			level = 1,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+			effects = listOf(SimpleEffect("attack_fire", 5, "Sharp.")),
+		)
+		val plainSword = item(
+			code = "plain_sword",
+			type = "weapon",
+			level = 4,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val api = gameApi(catalog = defaultCatalog + ("weaponcrafting" to listOf(sharpSword, plainSword)))
+
+		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Cloud")))
+
+		assertTrue(needs.any { it.code == "sharp_sword" }, "the fighter wants the stronger blade, not the higher-level one")
+		assertFalse(needs.any { it.code == "plain_sword" })
+	}
+
+	@Test
+	fun `non-fighters rank wisdom over level`() = runTest {
+		val wiseHelmet = item(
+			code = "wise_helmet",
+			type = "helmet",
+			level = 1,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
+			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
+		)
+		val heavyHelmet = item(
+			code = "heavy_helmet",
+			type = "helmet",
+			level = 4,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
+		)
+		val api = gameApi(catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet, heavyHelmet)))
+
+		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo")))
+
+		assertTrue(needs.any { it.code == "wise_helmet" }, "gatherers live on wisdom XP, whatever the level")
+		assertFalse(needs.any { it.code == "heavy_helmet" })
+	}
+
+	@Test
+	fun `equal effects keep the higher level`() = runTest {
+		val wiseHelmet = item(
+			code = "wise_helmet",
+			type = "helmet",
+			level = 1,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
+			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
+		)
+		val sawHelmet = item(
+			code = "saw_helmet",
+			type = "helmet",
+			level = 4,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
+			effects = listOf(SimpleEffect("wisdom", 3, "Wise, and saw-edged.")),
+		)
+		val api = gameApi(catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet, sawHelmet)))
+
+		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo")))
+
+		assertTrue(needs.any { it.code == "saw_helmet" }, "same effects: the higher level breaks the tie")
+		assertFalse(needs.any { it.code == "wise_helmet" })
+	}
+
+	@Test
+	fun `worn gear that already has more of the effect is not re-crafted`() = runTest {
+		val wornHelmet = item(
+			code = "worn_helmet",
+			type = "helmet",
+			level = 1,
+			effects = listOf(SimpleEffect("wisdom", 9, "Worn.")),
+		)
+		val wiseHelmet = item(
+			code = "wise_helmet",
+			type = "helmet",
+			level = 4,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
+			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
+		)
+		val api = gameApi(
+			catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet)),
+			extraItems = defaultExtraItems + ("worn_helmet" to wornHelmet),
+		)
+
+		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo").copy(helmetSlot = "worn_helmet")))
+
+		assertFalse(needs.any { it.code == "wise_helmet" }, "more wisdom already worn beats a higher level with less of it")
+	}
+
+	@Test
 	fun `grind choices rank by xp per estimated second`() = runTest {
 		val choices = planner(gameApi()).grindChoices(renoir)
 
@@ -156,7 +269,13 @@ class CraftPlannerTest {
 
 	// --- fixtures ---
 
-	private fun item(code: String, type: String, level: Int, craft: Craft? = null) = Item(
+	private fun item(
+		code: String,
+		type: String,
+		level: Int,
+		craft: Craft? = null,
+		effects: List<SimpleEffect> = emptyList(),
+	) = Item(
 		name = code,
 		code = code,
 		level = level,
@@ -165,5 +284,6 @@ class CraftPlannerTest {
 		description = "A scripted item.",
 		tradeable = true,
 		craft = craft,
+		effects = effects,
 	)
 }

@@ -127,6 +127,28 @@ class BankServiceTest {
 	}
 
 	@Test
+	fun `empty inventory slots are never sent to the bank`() = runTest {
+		val (gameApi, requests) = gameApi()
+		// The live API lists every slot: empty ones arrive with a blank code and zero quantity.
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = listOf(
+				InventorySlot(slot = 0, code = "copper_ore", quantity = 10),
+				InventorySlot(slot = 1, code = "", quantity = 0),
+				InventorySlot(slot = 2, code = "", quantity = 0),
+			),
+		)
+
+		BankService(gameApi).depositAll(character)
+
+		assertEquals(
+			"""[{"code":"copper_ore","quantity":10}]""",
+			requests.single().third,
+			"only occupied slots may reach the deposit payload (empty ones are a 422)",
+		)
+	}
+
+	@Test
 	fun `withdrawing items carries the exact list and returns the post-withdraw character`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character: Character = sampleCharacter(name = "Kepo")

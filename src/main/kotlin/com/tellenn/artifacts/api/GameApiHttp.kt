@@ -19,7 +19,10 @@ import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.serializer
+import org.slf4j.LoggerFactory
+import java.time.Instant
 import java.util.Base64
+import kotlin.coroutines.cancellation.CancellationException
 
 /** Every game API response is wrapped in `{data, error?}`. */
 @PublishedApi
@@ -41,6 +44,7 @@ class GameApiHttp(
 	private val config: GameApiConfig,
 	@PublishedApi internal val json: Json = DEFAULT_JSON,
 	@PublishedApi internal val client: HttpClient = defaultClient(config),
+	@PublishedApi internal val errorRecorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
 ) : AutoCloseable {
 
 	suspend inline fun <reified T> get(path: String, params: Map<String, String?> = emptyMap()): T =
@@ -51,10 +55,12 @@ class GameApiHttp(
 	 * Paged endpoints return the page object itself, whose `data` field is the list.
 	 */
 	suspend inline fun <reified T> getDirect(path: String, params: Map<String, String?> = emptyMap()): T {
-		val response = execute(HttpMethod.Get, path, params, null)
+		val response = executeOrRecord(HttpMethod.Get, path, params, null)
 		val text = response.bodyAsText()
 		if (!response.status.isSuccess()) {
-			throw GameApiException(response.status.value, decodeError(text))
+			val error = decodeError(text)
+			recordFailure(HttpMethod.Get, path, params, null, response.status.value, text, error, null)
+			throw GameApiException(response.status.value, error)
 		}
 		return json.decodeFromString(serializer<T>(), text)
 	}
@@ -82,16 +88,19 @@ class GameApiHttp(
 		body: String?,
 		authorization: String? = null,
 	): T {
-		val response = execute(method, path, params, body, authorization)
+		val response = executeOrRecord(method, path, params, body, authorization)
 		val text = response.bodyAsText()
 		if (!response.status.isSuccess()) {
-			throw GameApiException(response.status.value, decodeError(text))
+			val error = decodeError(text)
+			recordFailure(method, path, params, body, response.status.value, text, error, null)
+			throw GameApiException(response.status.value, error)
 		}
 		val envelope = json.decodeFromString(GameEnvelope.serializer(serializer<T>()), text)
-		return envelope.data ?: throw GameApiException(
-			response.status.value,
-			envelope.error ?: GameError(response.status.value, "Malformed response payload"),
-		)
+		return envelope.data ?: run {
+			val error = envelope.error ?: GameError(response.status.value, "Malformed response payload")
+			recordFailure(method, path, params, body, response.status.value, text, error, null)
+			throw GameApiException(response.status.value, error)
+		}
 	}
 
 	@PublishedApi
@@ -108,6 +117,69 @@ class GameApiHttp(
 			header(HttpHeaders.Accept, ContentType.Application.Json.toString())
 			if (body != null) setBody(TextContent(body, ContentType.Application.Json))
 		}
+
+	/**
+	 * [execute], recording transport failures first: a thrown network error is
+	 * an API error too (no response, hence no status). Coroutine cancellation is
+	 * not an API failure and is never recorded.
+	 */
+	@PublishedApi
+	internal suspend fun executeOrRecord(
+		method: HttpMethod,
+		path: String,
+		params: Map<String, String?>,
+		body: String?,
+		authorization: String? = null,
+	): HttpResponse = try {
+		execute(method, path, params, body, authorization)
+	} catch (cancelled: CancellationException) {
+		throw cancelled
+	} catch (failure: Exception) {
+		recordFailure(method, path, params, body, statusCode = null, responseText = null, error = null, failure = failure)
+		throw failure
+	}
+
+	/**
+	 * Stores everything about a failed call through [errorRecorder] (no-op by
+	 * default). Never stores the Authorization header, and drops bodies for
+	 * credential-bearing paths (token/account admin) since they can echo secrets.
+	 */
+	@PublishedApi
+	internal suspend fun recordFailure(
+		method: HttpMethod,
+		path: String,
+		params: Map<String, String?>,
+		body: String?,
+		statusCode: Int?,
+		responseText: String?,
+		error: GameError?,
+		failure: Throwable?,
+	) {
+		if (errorRecorder === ApiErrorRecorder.NONE) return
+		val sensitive = isSensitivePath(path)
+		val report = ApiErrorReport(
+			occurredAt = Instant.now(),
+			method = method.value,
+			path = path,
+			params = params.filterValues { !it.isNullOrEmpty() }.mapValues { it.value.orEmpty() },
+			statusCode = statusCode,
+			errorCode = error?.code,
+			message = error?.message ?: failure?.message,
+			errorData = error?.data?.takeIf { it.isNotEmpty() }?.let { JsonObject(it).toString() }?.take(MAX_STORED_CHARS),
+			requestBody = body?.takeUnless { sensitive }?.take(MAX_STORED_CHARS),
+			responseBody = responseText?.takeUnless { sensitive }?.take(MAX_STORED_CHARS),
+			character = CHARACTER_PATH.find(path)?.groupValues?.get(1),
+			exception = failure?.javaClass?.name,
+			stackTrace = failure?.stackTraceToString()?.take(MAX_STORED_STACK),
+		)
+		runCatching { errorRecorder.record(report) }
+			.onFailure { log.warn("API error could not be recorded: {}", it.message) }
+	}
+
+	/** Paths whose bodies may carry credentials or issued tokens: never stored. */
+	private fun isSensitivePath(path: String): Boolean =
+		path == "token" || path.startsWith("accounts/") ||
+			path.contains("change_password") || path.contains("change_email")
 
 	@PublishedApi
 	internal fun decodeError(text: String): GameError? = runCatching {
@@ -126,6 +198,11 @@ class GameApiHttp(
 	override fun close() = client.close()
 
 	companion object {
+		private val log = LoggerFactory.getLogger(GameApiHttp::class.java)
+
+		private const val MAX_STORED_CHARS = 8192
+		private const val MAX_STORED_STACK = 8192
+		private val CHARACTER_PATH = Regex("^my/([^/]+)/action/")
 		val DEFAULT_JSON: Json = Json {
 			ignoreUnknownKeys = true
 			explicitNulls = false

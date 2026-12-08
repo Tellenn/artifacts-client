@@ -42,10 +42,11 @@ class BankService(
 	 */
 	suspend fun depositAll(character: Character): Character {
 		var current = character
-		if (character.inventory.isNotEmpty()) {
+		val carried = character.inventory.filter { it.isOccupied }
+		if (carried.isNotEmpty()) {
 			current = gameApi.actions.bank.depositItem(
 				character.name,
-				character.inventory.map { SimpleItem(code = it.code, quantity = it.quantity) },
+				carried.map { SimpleItem(code = it.code, quantity = it.quantity) },
 			).character
 		}
 		if (character.gold > 0) {

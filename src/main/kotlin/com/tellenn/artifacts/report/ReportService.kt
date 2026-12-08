@@ -1,8 +1,11 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.model.log.GameLog
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.realtime.WorldEventStore
 import com.tellenn.artifacts.services.BankService
@@ -24,6 +27,7 @@ class ReportService(
 	private val bank: BankService,
 	private val eventStore: WorldEventStore,
 	private val activeEvents: ActiveEventState,
+	private val apiErrorStore: ApiErrorStore,
 ) {
 
 	/** The crew and its loops: who runs, who idles. */
@@ -72,6 +76,53 @@ class ReportService(
 		},
 		activeEvents = activeEvents.snapshot().map { ActiveEventView.from(it) },
 	)
+
+	/** The persisted API error log, newest first — what failed and everything known about it. */
+	suspend fun apiErrors(limit: Int = 100): List<ApiErrorView> =
+		apiErrorStore.recent(limit.coerceIn(1, MAX_EVENT_FEED_SIZE)).map { record ->
+			ApiErrorView(
+				occurredAt = record.occurredAt,
+				method = record.method,
+				path = record.path,
+				params = record.params,
+				statusCode = record.statusCode,
+				errorCode = record.errorCode,
+				message = record.message,
+				errorData = record.errorData,
+				requestBody = record.requestBody,
+				responseBody = record.responseBody,
+				character = record.character,
+				exception = record.exception,
+				stackTrace = record.stackTrace,
+			)
+		}
+
+	/**
+	 * The crew's activity history (#6): the `account_log` notifications the
+	 * world listener stored, newest first, decoded into readable entries and
+	 * optionally narrowed to one character.
+	 */
+	suspend fun history(limit: Int = 100, character: String? = null): List<ActivityView> {
+		val wanted = limit.coerceIn(1, MAX_EVENT_FEED_SIZE)
+		// Filtering happens here, so a character query reads the whole retained feed.
+		val records = eventStore.recent(if (character == null) wanted else MAX_EVENT_FEED_SIZE)
+		return records
+			.filter { it.type == "account_log" }
+			.mapNotNull { record ->
+				val log = runCatching {
+					GameApiHttp.DEFAULT_JSON.decodeFromString(GameLog.serializer(), record.payload)
+				}.getOrNull() ?: return@mapNotNull null
+				ActivityView(
+					character = log.character,
+					type = log.type.name.lowercase(),
+					description = log.description,
+					createdAt = log.createdAt,
+					receivedAt = record.receivedAt,
+				)
+			}
+			.filter { character == null || it.character == character }
+			.take(wanted)
+	}
 
 	companion object {
 		const val MAX_EVENT_FEED_SIZE = 500
