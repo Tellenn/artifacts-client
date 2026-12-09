@@ -74,14 +74,19 @@ class CombatService(
 	 * best, then rest for the remainder. A downed character is recovered the
 	 * same way: the game respawns it at 1 HP, so food still applies before
 	 * the rest.
+	 *
+	 * Eating is one 3-second action per item code however many units it
+	 * consumes, so the plan is batched per code instead of spending a
+	 * cooldown per unit. Resting costs 1 second per 1% of missing HP (the
+	 * game's own cooldown, enforced by the timegate).
 	 */
 	suspend fun recover(character: Character): Character {
 		if (character.hp >= character.maxHp) return character
 		val missing = character.maxHp - character.hp
 		val planned = planFood(carriedFood(character), missing)
 		var current = character
-		for (unit in planned) {
-			current = gameApi.actions.characters.use(current.name, unit.code, 1).character
+		for ((code, units) in planned.groupBy { it.code }) {
+			current = gameApi.actions.characters.use(current.name, code, units.size).character
 		}
 		return if (current.hp < current.maxHp) gameApi.actions.characters.rest(current.name).character else current
 	}

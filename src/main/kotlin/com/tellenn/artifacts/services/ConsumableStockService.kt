@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
@@ -18,6 +19,15 @@ data class PotionRestock(
 	val brewed: Boolean,
 )
 
+/** The outcome of one food-stock restock attempt: what was planned and whether the cook landed. */
+data class FoodRestock(
+	val code: String,
+	val stock: Int,
+	val target: Int,
+	val quantity: Int,
+	val cooked: Boolean,
+)
+
 /**
  * Keeps a character's consumable stock up from the shared bank:
  *
@@ -28,7 +38,10 @@ data class PotionRestock(
  *   a fighting task takes the bank's best food before walking to the monster,
  *   when it carries none;
  * - **potions are the alchemist's reserve** (roadmap #21) — the bank keeps
- *   every kind at its target, and a kind under half is brewed back up.
+ *   every kind at its target, and a kind under half is brewed back up;
+ * - **food is the same reserve** (#21/#22) — every cookable food is kept at
+ *   its target from banked ingredients (wolf meat) or freshly fished ones,
+ *   so the fighter always finds something to eat.
  *
  * **High-level: it never calls the game action API itself** — only
  * [BankService] (deposit/withdraw, bank reads), [MovementService] (the bank
@@ -50,9 +63,10 @@ class ConsumableStockService(
 	 * first batch pushes it back over half. In memory only (a restart resumes
 	 * from the half trigger); a kind that cannot be brewed
 	 * [MAX_RESTOCK_MISSES] times in a row is released so it never starves the
-	 * others.
+	 * others. Food keeps its own tracker, same policy.
 	 */
-	private val restocking = ConcurrentHashMap<String, Int>()
+	private val restockingPotions = ConcurrentHashMap<String, Int>()
+	private val restockingFood = ConcurrentHashMap<String, Int>()
 
 	/**
 	 * Bank the bag while keeping the teleport potions, then withdraw each
@@ -118,8 +132,8 @@ class ConsumableStockService(
 		if (potions.isEmpty()) return null
 		val stock = bank.contents()
 		val need = PotionStockPlanner.next(stock, potions, { code ->
-			craftable(character, potions.getValue(code))
-		}, restocking.keys) ?: return null
+			craftable(character, potions.getValue(code).item)
+		}, restockingPotions.keys) ?: return null
 
 		val covered = need.potion.item.craft?.items
 			?.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: 1
@@ -128,7 +142,7 @@ class ConsumableStockService(
 			else -> minOf(need.missing, MAX_CRAFTS_PER_PASS, covered)
 		}
 		val after = brewer.craft(character, need.code, quantity)
-		updateRestocking(need, quantity, after != null)
+		updateRestocking(restockingPotions, need.code, need.stock, need.target, quantity, after != null)
 		log.info(
 			"{}: \"{}\" stock {}/{} is {} half — brewing {} ({}).",
 			character.name, need.code, need.stock, need.target,
@@ -139,23 +153,71 @@ class ConsumableStockService(
 	}
 
 	/**
-	 * The hysteresis bookkeeping after one brew attempt: a landed brew that
-	 * misses the target keeps the kind in [restocking]; a failed one counts a
-	 * miss and releases the kind after [MAX_RESTOCK_MISSES] so the other
-	 * potions get their turn.
+	 * One food-stock pass (roadmap #21): cook the most useful food that is
+	 * under its target and either under half or mid-restock, through [cook]
+	 * (the same material ladder as brewing: banked ingredients first, then
+	 * fishing/gathering the shortfall). Banked ingredients make a recipe
+	 * preferred, so wolf meat sitting in the bank is cooked before a fish
+	 * that still has to be caught.
+	 *
+	 * Returns the attempt, or null when nothing needs cooking. The product is
+	 * banked by the cook, so the next pass sees the new stock.
 	 */
-	private fun updateRestocking(need: PotionStockPlanner.Need, quantity: Int, brewed: Boolean) {
-		if (!brewed) {
-			val misses = (restocking[need.code] ?: 0) + 1
-			if (misses >= MAX_RESTOCK_MISSES) restocking.remove(need.code) else restocking[need.code] = misses
-			return
+	suspend fun restockFood(character: Character, cook: MaterialCrafter): FoodRestock? {
+		val foods = catalog.food()
+		if (foods.isEmpty()) return null
+		val stock = bank.contents()
+		val need = FoodStockPlanner.next(
+			stock, foods,
+			canCook = { code -> craftable(character, foods.getValue(code).item) },
+			hasMaterials = { code ->
+				foods.getValue(code).item.craft?.items?.all { (stock[it.code] ?: 0) > 0 } == true
+			},
+			restocking = restockingFood.keys,
+		) ?: return null
+
+		val covered = need.food.item.craft?.items
+			?.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: 1
+		val quantity = when {
+			covered <= 0 -> minOf(need.missing, MAX_CRAFTS_PER_PASS)
+			else -> minOf(need.missing, MAX_CRAFTS_PER_PASS, covered)
 		}
-		if (need.stock + quantity >= need.target) restocking.remove(need.code) else restocking[need.code] = 0
+		val after = cook.craft(character, need.code, quantity)
+		updateRestocking(restockingFood, need.code, need.stock, FoodStockPlanner.TARGET, quantity, after != null)
+		log.info(
+			"{}: food \"{}\" stock {}/{} is {} half — cooking {} ({}).",
+			character.name, need.code, need.stock, FoodStockPlanner.TARGET,
+			if (need.stock * 2 < FoodStockPlanner.TARGET) "under" else "being refilled past",
+			quantity, if (after != null) "banked" else "materials pending",
+		)
+		return FoodRestock(need.code, need.stock, FoodStockPlanner.TARGET, quantity, cooked = after != null)
 	}
 
-	/** Whether the character's own levels can brew [potion] (recipe known, skill level met). */
-	private fun craftable(character: Character, potion: Potion): Boolean {
-		val recipe = potion.item.craft ?: return false
+	/**
+	 * The hysteresis bookkeeping after one brew/cook attempt: a landed batch
+	 * that misses the target keeps the kind in [tracker]; a failed one counts
+	 * a miss and releases the kind after [MAX_RESTOCK_MISSES] so the others
+	 * get their turn.
+	 */
+	private fun updateRestocking(
+		tracker: MutableMap<String, Int>,
+		code: String,
+		stock: Int,
+		target: Int,
+		quantity: Int,
+		crafted: Boolean,
+	) {
+		if (!crafted) {
+			val misses = (tracker[code] ?: 0) + 1
+			if (misses >= MAX_RESTOCK_MISSES) tracker.remove(code) else tracker[code] = misses
+			return
+		}
+		if (stock + quantity >= target) tracker.remove(code) else tracker[code] = 0
+	}
+
+	/** Whether the character's own levels can craft [item] (recipe known, skill level met). */
+	private fun craftable(character: Character, item: Item): Boolean {
+		val recipe = item.craft ?: return false
 		val level = when (recipe.skill) {
 			CraftSkill.ALCHEMY -> character.alchemyLevel
 			CraftSkill.COOKING -> character.cookingLevel

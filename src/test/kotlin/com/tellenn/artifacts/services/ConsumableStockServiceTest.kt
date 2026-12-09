@@ -60,6 +60,18 @@ class ConsumableStockServiceTest {
 	private fun apple() = item("apple", SimpleEffect("heal", 50, "Restores 50 HP."))
 	private fun chicken() = item("cooked_chicken", SimpleEffect("heal", 80, "Restores 80 HP."))
 
+	private fun food(code: String, heal: Int, recipe: Craft? = null) = Item(
+		name = code,
+		code = code,
+		level = 1,
+		type = "consumable",
+		subtype = "food",
+		description = "A food.",
+		effects = listOf(SimpleEffect("heal", heal, "Restores $heal HP.")),
+		craft = recipe,
+		tradeable = true,
+	)
+
 	private fun potion(
 		code: String,
 		kind: PotionKind,
@@ -431,5 +443,65 @@ class ConsumableStockServiceTest {
 		val attempt = service.restockPotions(character) { _, _, _ -> null }
 
 		assertEquals(false, attempt?.brewed, "a delegated material shortfall is reported, not a craft")
+	}
+
+	@Test
+	fun `banked ingredients are cooked into food, highest heal first`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+			.copy(cookingLevel = 20)
+		val wolf = food("cooked_wolf_meat", 200, Craft(CraftSkill.COOKING, 15, listOf(SimpleItem("raw_wolf_meat", 1)), 1))
+		val gudgeon = food("cooked_gudgeon", 75, Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("gudgeon", 1)), 1))
+		val (service, _) = script(
+			character,
+			startBank = mapOf("raw_wolf_meat" to 5, "gudgeon" to 500),
+			catalog = catalog(wolf, gudgeon),
+		)
+		val cooks = mutableListOf<Pair<String, Int>>()
+
+		val attempt = service.restockFood(character) { current, code, quantity ->
+			cooks += code to quantity
+			current
+		}
+
+		assertEquals("cooked_wolf_meat", attempt?.code, "the bank's ingredients make the higher-heal recipe the pick")
+		assertEquals(5, attempt?.quantity, "the batch is capped by the 5 banked units")
+		assertEquals(true, attempt?.cooked)
+		assertEquals(listOf("cooked_wolf_meat" to 5), cooks)
+	}
+
+	@Test
+	fun `a food above her cooking level is skipped`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+			.copy(cookingLevel = 10)
+		val wolf = food("cooked_wolf_meat", 200, Craft(CraftSkill.COOKING, 15, listOf(SimpleItem("raw_wolf_meat", 1)), 1))
+		val gudgeon = food("cooked_gudgeon", 75, Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("gudgeon", 1)), 1))
+		val (service, _) = script(
+			character,
+			startBank = mapOf("raw_wolf_meat" to 5, "gudgeon" to 5),
+			catalog = catalog(wolf, gudgeon),
+		)
+		val cooks = mutableListOf<String>()
+
+		service.restockFood(character) { current, code, _ ->
+			cooks += code
+			current
+		}
+
+		assertEquals(listOf("cooked_gudgeon"), cooks, "cooking 15 needs a level-15 cook")
+	}
+
+	@Test
+	fun `pending ingredients keep the food attempt uncooked`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val gudgeon = food("cooked_gudgeon", 75, Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("gudgeon", 1)), 1))
+		val (service, _) = script(
+			character,
+			startBank = mapOf("gudgeon" to 5),
+			catalog = catalog(gudgeon),
+		)
+
+		val attempt = service.restockFood(character) { _, _, _ -> null }
+
+		assertEquals(false, attempt?.cooked, "a pending material shortfall is reported, not a cook")
 	}
 }

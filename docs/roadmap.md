@@ -98,7 +98,8 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   workshop);
 - **Kepo/WOODWORKER** — `ash_tree` → `ash_plank` (sawn at the woodcutting
   workshop);
-- **Aerith/ALCHEMIST_COOK** — `sunflower_field`, gathered and banked as-is;
+- **Aerith/ALCHEMIST_COOK** — potion and food stock first, then leveling the
+  lowest of her fishing/cooking/alchemy, `sunflower_field` as the fallback;
 - **Cloud/FIGHTER** — the task cycle (`services/TaskManagementService`): no
   task → walk to the nearest tasks master and accept one; before any fight
   fires, the local battle simulator (#7) gates the task's monster —
@@ -1057,9 +1058,9 @@ Gear crafts are never recycled — the crew keeps what it wears.
   grind (also recycled).
 
 Decided: recycling stays in the grind (a leveling mode), not the
-cheapest-in-time planner. Open questions: none blocking; the planner still
-prices a craft without the recycle action's cooldown, which would only
-reorder the ranking.
+cheapest-in-time planner, and the planner deliberately does not price the
+recycle action's cooldown (it would only reorder the ranking). Open
+questions: none.
 
 ## 17. Persistent bank state
 
@@ -1164,9 +1165,8 @@ payload encoder keeping defaults and nulls for the front's shape) with its
 `CharacterSnapshotStoreTest`, `ReportStreamServiceTest` (initial snapshot,
 full replacement, dead-client drop, payload shape, SSE wire format) and the
 world-listener test that an `account_log` feeds the store. The front-end half
-is tracked in the artifacts-front repo's roadmap (`docs/roadmap.md`): its SSE
-client, snapshot store and UI wiring are in place (build + lint green), live
-verification pending.
+lives in the artifacts-front repo's roadmap (`docs/roadmap.md`): its SSE client,
+snapshot store and UI wiring are in place and considered done.
 
 Open questions: none blocking.
 
@@ -1230,7 +1230,7 @@ listener state and work-queue chunks. Alerting stays a deployment concern
 
 ## 21. Alchemist production & potion stock
 
-**Status:** done (stock v1) — potion reserve maintained; cooking and the leveling planner stay open
+**Status:** done (stock v2) — potion and food reserves maintained; the leveling planner landed
 
 From starter gatherer to the crew's consumables supplier. Aerith
 (`ALCHEMIST_COOK`) kept filling bags at `sunflower_field` and banking them
@@ -1270,13 +1270,20 @@ Landed: `ConsumableCatalog.potions` (+ `Potion` / `PotionKind`),
 and the `AlchemistCookJob` pass order (stock first, starter gathering after).
 `MaterialCrafter` is also the seam the achievement worker could reuse.
 
-Still open: the leveling planner (craft the best potion her level allows when
-no stock needs her) instead of the plain sunflower gathering fallback.
-
-**Food stock (planned, with #22):** keep food stocked like potions, sourced by
-fishing and cooking, and cook what the bank already holds (wolf meat and other
-ingredients) instead of only brewing from scratch. The stock policy (targets,
-half-trigger, one kind per pass) is the potion one generalized to food.
+**Food stock and leveling (landed).** `FoodStockPlanner` extends the reserve
+policy to food: every cookable food is kept at 100 in the bank (half trigger,
+hysteresis, one food per pass) and `ConsumableStockService.restockFood` cooks it
+through the material ladder. Banked ingredients decide the order first (wolf
+meat already in the bank is cooked before a fish still to be caught), then
+heal, then depletion. `AlchemistLevelPlanner` levels her three trades when no
+stock needs her: the lowest of fishing / cooking / alchemy (level plus XP
+fraction) is trained next — fishing at the best spot her level unlocks,
+cooking/alchemy via the cheapest-in-time recipe of that skill (the crafter's
+grind ranking, generalized to any skill list). One character holds all three
+trades, so "fisher, cook and alchemist" stay level with each other. Gatherers
+level through their normal gather pass (it already gathers and crafts the skill
+they train); `CraftPlanner.grindChoices(character, skills)` is the seam if they
+ever want a separate craft-leveling step.
 
 ## 22. Consuming food instead of resting
 
@@ -1301,8 +1308,13 @@ Decided: **carried stock only** — when the food bag runs out, the character
 rests for the remainder instead of tripping to a bank; revisit if that ever
 hurts.
 
-Open questions: does using food share the action cooldown with rest, or is it
-free between actions? Does the simulator (#7) need a food model for the gates
-to price it?
+Decided: **eat before rest, and both are actions.** Eating is always a 3s
+cooldown, however many units one action consumes (the recovery plan is batched
+per item code, one action each); resting is the game's missing-health cooldown,
+1s per 1% of missing HP. The landed preference stays (eat first, rest the
+remainder), and the timegate enforces both.
+
+Decided: **no food model** in the simulator's gates — only potions are priced
+(rest is the game's own cooldown, not a gate input).
 
 

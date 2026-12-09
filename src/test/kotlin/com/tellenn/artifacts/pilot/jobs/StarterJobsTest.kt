@@ -21,6 +21,7 @@ import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.services.AlchemistLevelPlanner
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableCatalog
 import com.tellenn.artifacts.services.ConsumableStockService
@@ -43,6 +44,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
+import org.mockito.Mockito.mock
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -308,6 +310,9 @@ class StarterJobsTest {
 			resourceProduction(gameApi),
 			stock,
 			MaterialCrafter { character, _, _ -> character },
+			// No catalogs loaded: the level planner has nothing to say, the starter runs.
+			mock(AlchemistLevelPlanner::class.java),
+			mock(TaskGearService::class.java),
 		)
 
 		assertEquals(CharacterRole.ALCHEMIST_COOK, job.role)

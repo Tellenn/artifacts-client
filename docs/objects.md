@@ -395,10 +395,15 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   it takes one stack of the bank's highest-heal food, up to
   `ConsumableStockService.FOOD_TARGET` (10) units, walking to a bank only
   when the bank actually has food. `CombatService.recover` consumes it when
-  wounded: the least-wasteful units covering the missing HP are eaten first,
-  rest heals only the remainder.
-- **Notes:** cooking it is #21.
-- **Status:** pinned for provisioning v1 and recovery consumption (#22).
+  wounded: the least-wasteful units covering the missing HP are eaten first
+  (batched per item code — eating is one 3s action however many units it
+  consumes), rest heals only the remainder at 1s per 1% missing HP.
+- **Notes:** cooked by the alchemist's food stock (#21): `FoodStockPlanner`
+  keeps every cookable food at 100 in the bank (half trigger, banked
+  ingredients first) and `ConsumableStockService.restockFood` cooks one food
+  per pass through the material ladder.
+- **Status:** pinned for provisioning v1, recovery consumption and food stock
+  (#22, #21).
 
 ## Potion / PotionStock (bank reserve)
 

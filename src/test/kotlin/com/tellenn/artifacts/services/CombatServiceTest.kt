@@ -90,8 +90,8 @@ class CombatServiceTest {
 					val use = json.decodeFromString(UseItemRequest.serializer(), checkNotNull(body))
 					val heal = checkNotNull(food[use.code]).heal
 					val held = state.holding().toMutableMap()
-					held.merge(use.code, -1, Int::plus)
-					state = state.withHolding(held).copy(hp = (state.hp + heal).coerceAtMost(state.maxHp))
+					held.merge(use.code, -use.quantity, Int::plus)
+					state = state.withHolding(held).copy(hp = (state.hp + heal * use.quantity).coerceAtMost(state.maxHp))
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(UseItemActionData.serializer()),
@@ -123,9 +123,9 @@ class CombatServiceTest {
 
 		val after = service.recover(character)
 
-		assertEquals(listOf("my/Cloud/action/use", "my/Cloud/action/use"), requests.map { it.first }, "no rest when food heals to full")
+		assertEquals(listOf("my/Cloud/action/use"), requests.map { it.first }, "no rest when food heals to full")
 		assertEquals(100, after.hp)
-		assertEquals(emptyMap(), after.holding(), "both apples were eaten")
+		assertEquals(emptyMap(), after.holding(), "both apples were eaten in one action")
 	}
 
 	@Test
@@ -138,9 +138,26 @@ class CombatServiceTest {
 
 		val after = service.recover(character)
 
-		assertEquals(listOf("my/Cloud/action/use", "my/Cloud/action/use"), requests.map { it.first })
+		assertEquals(listOf("my/Cloud/action/use"), requests.map { it.first })
 		assertEquals(mapOf("feast" to 1), after.holding(), "the 800-HP feast is kept: two apples cover the 90 missing HP with less waste")
 		assertEquals(100, after.hp)
+	}
+
+	@Test
+	fun `different foods are one eat action each`() = runTest {
+		val character = sampleCharacter(
+			name = "Cloud",
+			inventory = inventory("apple" to 1, "bread" to 1),
+		).copy(hp = 10, maxHp = 100)
+		val (service, requests) = script(character, catalog(item("apple", 50), item("bread", 40)))
+
+		service.recover(character)
+
+		assertEquals(
+			listOf("my/Cloud/action/use", "my/Cloud/action/use"),
+			requests.map { it.first },
+			"one 3s action per item code: two codes, two actions",
+		)
 	}
 
 	@Test

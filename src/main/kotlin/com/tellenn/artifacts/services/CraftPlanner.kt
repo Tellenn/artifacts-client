@@ -113,7 +113,7 @@ class CraftPlanner(
 	 * first.
 	 */
 	suspend fun gearNeeds(crafter: Character, crew: List<Character>): List<GearDemand> {
-		val catalog = catalog(crafter)
+		val catalog = catalog(skills)
 		val items = mutableMapOf<String, Item>()
 		val demands = mutableListOf<GearDemand>()
 
@@ -145,14 +145,20 @@ class CraftPlanner(
 	 * the craft cooldown plus each material unit's acquisition time, so a
 	 * chicken wing is pricier than a copper bar, and the ranking knows it.
 	 */
-	suspend fun grindChoices(crafter: Character): List<GrindCandidate> =
-		catalog(crafter)
-			.filter { craftableBy(crafter, it) }
+	suspend fun grindChoices(crafter: Character): List<GrindCandidate> = grindChoices(crafter, skills)
+
+	/**
+	 * The same ranking for any [skills] of a character: the alchemist's
+	 * cooking and alchemy leveling (#21) reuses it, one skill at a time.
+	 */
+	suspend fun grindChoices(character: Character, skills: List<CraftSkill>): List<GrindCandidate> =
+		catalog(skills)
+			.filter { craftableBy(character, it) }
 			.mapNotNull { item ->
 				val recipe = item.craft ?: return@mapNotNull null
 				val skill = recipe.skill ?: return@mapNotNull null
 				val units = recipe.items.sumOf { it.quantity }
-				val xp = CraftXp.perCraft(recipe.level ?: item.level, crafter.skillLevel(skill), units, crafter.wisdom)
+				val xp = CraftXp.perCraft(recipe.level ?: item.level, character.skillLevel(skill), units, character.wisdom)
 				if (xp <= 0) return@mapNotNull null
 				val seconds = CRAFT_SECONDS + recipe.items.sumOf {
 					it.quantity * costs.secondsPerUnit(it.code)
@@ -161,8 +167,8 @@ class CraftPlanner(
 			}
 			.sortedByDescending { it.xpPerSecond }
 
-	/** The full craftable catalog of the crafter's three skills, following pagination. */
-	private suspend fun catalog(crafter: Character): List<Item> = skills.flatMap { skill ->
+	/** The full craftable catalog of [skills], following pagination. */
+	private suspend fun catalog(skills: List<CraftSkill>): List<Item> = skills.flatMap { skill ->
 		val size = 100
 		val first = gameApi.docs.items.getAll(craftSkill = skill, page = 1, size = size)
 		val rest = (2..first.pages).flatMap { page ->
