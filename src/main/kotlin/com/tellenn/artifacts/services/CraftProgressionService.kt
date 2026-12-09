@@ -14,6 +14,16 @@ import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
 
 /**
+ * The material ladder as a narrow seam: craft [quantity] of [itemCode] for
+ * [character], or null when the materials cannot be acquired this pass.
+ * [CraftProgressionService] is the production implementation; the potion
+ * stock (roadmap #21) reuses it so brewing never re-implements acquisition.
+ */
+fun interface MaterialCrafter {
+	suspend fun craft(character: Character, itemCode: String, quantity: Int): Character?
+}
+
+/**
  * The crafter's progression cycle (roadmap #3, Renoir): he is the one that
  * unlocks the crew's progression, so his passes go, in order:
  *
@@ -52,7 +62,7 @@ class CraftProgressionService(
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
 	private val merchant: MerchantService,
-) {
+) : MaterialCrafter {
 
 	private val log = LoggerFactory.getLogger(CraftProgressionService::class.java)
 
@@ -95,7 +105,7 @@ class CraftProgressionService(
 	 * achievement worker (#15) reuses it so an objective never re-implements
 	 * the acquisition ladder.
 	 */
-	suspend fun craft(character: Character, itemCode: String, quantity: Int = 1): Character? =
+	override suspend fun craft(character: Character, itemCode: String, quantity: Int): Character? =
 		craftWithMaterials(character, itemCode, quantity, allowGather = true)
 
 	/** Part 1: craft every needed gear item, highest level first; unacquirable ones are skipped loudly. */

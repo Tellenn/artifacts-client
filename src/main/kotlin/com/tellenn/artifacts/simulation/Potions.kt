@@ -1,7 +1,13 @@
 package com.tellenn.artifacts.simulation
 
+import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
+
+/** The character's utility slots as (item code, equipped quantity), blanks skipped. */
+fun Character.utilityStacks(): List<Pair<String, Int>> =
+	listOf(utility1Slot to utility1SlotQuantity, utility2Slot to utility2SlotQuantity)
+		.filter { (code, _) -> code.isNotBlank() }
 
 /** The four combat elements, as the game names them in effect codes and fight logs. */
 enum class Element(val code: String) {

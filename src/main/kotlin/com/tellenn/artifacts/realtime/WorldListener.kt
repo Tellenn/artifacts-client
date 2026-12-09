@@ -3,6 +3,7 @@ package com.tellenn.artifacts.realtime
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
@@ -41,16 +42,22 @@ class WorldListener(
 	private val transport: RealtimeTransport,
 	private val store: WorldEventStore,
 	private val activeEvents: ActiveEventState,
+	private val snapshots: CharacterSnapshotStore,
 	private val scope: CoroutineScope = defaultScope(),
 	private val initialBackoff: Duration = 5.seconds,
 	private val maxBackoff: Duration = 5.minutes,
 	private val sleep: suspend (Duration) -> Unit = { delay(it) },
+	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 ) : AutoCloseable {
 
 	private val decoder = RealtimeMessageDecoder()
 
 	@Volatile
 	private var job: Job? = null
+
+	/** True while the listener coroutine is live (the gauge in `EngineMetrics` reads it). */
+	val isRunning: Boolean
+		get() = job?.isActive == true
 
 	/** Starts best-effort. A missing token or disabled listener is a safe no-op. */
 	@Synchronized
@@ -86,6 +93,7 @@ class WorldListener(
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
+				metrics.worldReconnect()
 				val wait = retryDelay
 				retryDelay = (retryDelay * 2).coerceAtMost(maxBackoff)
 				log.warn(
@@ -107,7 +115,12 @@ class WorldListener(
 	internal suspend fun receiveLoop(session: RealtimeSession) {
 		while (true) {
 			val text = session.receive() ?: throw IOException("Realtime websocket closed")
-			val message = decoder.decode(text) ?: continue
+			val message = decoder.decode(text)
+			if (message == null) {
+				metrics.worldEvent("undecoded")
+				continue
+			}
+			metrics.worldEvent(message.type)
 			store.append(message.type, message.payload)
 			when (message) {
 				is WorldEventMessage -> when (message.type) {
@@ -115,7 +128,9 @@ class WorldListener(
 					"event_removed" -> activeEvents.remove(message.event)
 				}
 
-				is AccountLogMessage, is RawRealtimeMessage -> Unit
+				is AccountLogMessage -> snapshots.update(message.log)
+
+				is RawRealtimeMessage -> Unit
 			}
 		}
 	}

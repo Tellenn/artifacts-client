@@ -60,7 +60,7 @@ class AchievementWorker(
 			groupUp.requestBoss(step.monsterCode, character)
 			character
 		}
-		is AchievementStep.Craft -> progression.craft(character, step.itemCode) ?: character
+		is AchievementStep.Craft -> progression.craft(character, step.itemCode, 1) ?: character
 		is AchievementStep.Use -> use(character, step.itemCode)
 		is AchievementStep.Buy -> buy(character, step.itemCode)
 		is AchievementStep.Sell -> sell(character, step.itemCode)
@@ -88,7 +88,7 @@ class AchievementWorker(
 		val carried = current.inventory.filter { it.isOccupied && it.code == code }.sumOf { it.quantity }
 		if (carried == 0) {
 			if ((bank.contents()[code] ?: 0) == 0) {
-				current = progression.craft(current, code) ?: run {
+				current = progression.craft(current, code, 1) ?: run {
 					log.info("{}: \"{}\" is neither carried, banked nor craftable right now.", current.name, code)
 					return current
 				}

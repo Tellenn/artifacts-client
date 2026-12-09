@@ -8,6 +8,7 @@ import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.WorldEventPriority
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -15,6 +16,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.nanoseconds
 
 /**
  * Bridges jobs to loops: for every roster character whose role has a
@@ -36,6 +38,7 @@ class JobEngine(
 	private val groupUp: GroupUpService? = null,
 	private val worldEvents: WorldEventPriority? = null,
 	private val endgame: com.tellenn.artifacts.pilot.achievements.EndgameService? = null,
+	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 ) {
 
 	/**
@@ -66,31 +69,34 @@ class JobEngine(
 			try {
 				// Priority: Manual (queued GE / merchant / gather-fight-grind orders, #10-#12) → raid → world event → group-up → the job.
 				// A raid is a committed weekly plan, so it outranks ad-hoc events.
-				if (manualTasks?.step(definition.name) == true) {
+				if (timedStep(definition, "manual") { manualTasks?.step(definition.name) == true }) {
 					attempt = 1
 					continue
 				}
-				if (raid?.step(definition.name) == true) {
+				if (timedStep(definition, "raid") { raid?.step(definition.name) == true }) {
 					attempt = 1
 					continue
 				}
-				if (worldEvents?.step(definition.name) == true) {
+				if (timedStep(definition, "event") { worldEvents?.step(definition.name) == true }) {
 					attempt = 1
 					continue
 				}
 				// A live group-up makes this pass a group-up step, not the job's.
-				if (groupUp?.step(definition.name) == true) {
+				if (timedStep(definition, "group_up") { groupUp?.step(definition.name) == true }) {
 					attempt = 1
 					continue
 				}
 				// At max level the endgame owns the pass: achievements for everyone
 				// but the crafter (whose own job keeps crafting). Material work for
 				// the crafter was checked there and falls through to the job.
-				if (endgame?.step(definition.name) == true) {
+				if (timedStep(definition, "endgame") { endgame?.step(definition.name) == true }) {
 					attempt = 1
 					continue
 				}
-				job.pass(definition.name)
+				timedStep(definition, "job") {
+					job.pass(definition.name)
+					true
+				}
 				attempt = 1
 			} catch (interrupted: PassInterrupted) {
 				// Not a failure: the next pass runs the interrupting activity.
@@ -109,6 +115,30 @@ class JobEngine(
 				delay(retryDelay)
 				attempt += 1
 			}
+		}
+	}
+
+	/**
+	 * Runs one pass step and records its duration under [kind] (roadmap #20):
+	 * the outcome is the step's own ending, so a failure never inherits the
+	 * label of the step that was never reached.
+	 */
+	private suspend fun timedStep(definition: CharacterDefinition, kind: String, block: suspend () -> Boolean): Boolean {
+		val startedAt = System.nanoTime()
+		var outcome = "done"
+		try {
+			return block()
+		} catch (interrupted: PassInterrupted) {
+			outcome = "interrupted"
+			throw interrupted
+		} catch (cancelled: CancellationException) {
+			outcome = "cancelled"
+			throw cancelled
+		} catch (failure: Exception) {
+			outcome = "failed"
+			throw failure
+		} finally {
+			metrics.pass(definition.name, kind, outcome, (System.nanoTime() - startedAt).nanoseconds)
 		}
 	}
 

@@ -28,6 +28,7 @@ import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.action.RestActionData
 import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.task.RewardActionData
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -226,7 +227,7 @@ class TaskManagementServiceTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bankService = BankService(gameApi)
+		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
 		val taskGear = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi))
 		val service = TaskManagementService(
 			gameApi,

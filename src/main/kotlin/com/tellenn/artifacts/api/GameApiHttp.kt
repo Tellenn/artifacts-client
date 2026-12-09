@@ -46,7 +46,10 @@ class GameApiHttp(
 	@PublishedApi internal val json: Json = DEFAULT_JSON,
 	@PublishedApi internal val client: HttpClient = defaultClient(config),
 	@PublishedApi internal val errorRecorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
-	private val pacer: RateLimitPacer = RateLimitPacer(),
+	private val metrics: ApiCallMetrics = ApiCallMetrics.NONE,
+	/** The clock every wait is measured on; [MetaApi.server] keeps it aligned to the game server. */
+	internal val clock: ServerClock = ServerClock(),
+	private val pacer: RateLimitPacer = RateLimitPacer(clock),
 ) : AutoCloseable {
 
 	suspend inline fun <reified T> get(path: String, params: Map<String, String?> = emptyMap()): T =
@@ -142,14 +145,25 @@ class GameApiHttp(
 		var attempt = 0
 		while (true) {
 			pacer.await()
+			val startedAt = System.nanoTime()
 			val response = try {
 				execute(method, path, params, body, authorization)
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
+				metrics.record(method.value, "network", elapsedSince(startedAt))
 				recordFailure(method, path, params, body, statusCode = null, responseText = null, error = null, failure = failure)
 				throw failure
 			}
+			metrics.record(
+				method.value,
+				when {
+					response.status.value == RATE_LIMIT_STATUS -> "rate_limited"
+					response.status.isSuccess() -> "success"
+					else -> "error"
+				},
+				elapsedSince(startedAt),
+			)
 			if (response.status.value != RATE_LIMIT_STATUS) {
 				// Proactive pacing: an exhausted window header parks everyone until reset.
 				pacer.paceFrom(response.headers, config.rateLimitMaxWait)
@@ -172,6 +186,9 @@ class GameApiHttp(
 			)
 		}
 	}
+
+	/** Wall-clock duration of one HTTP attempt, for the call metrics. */
+	private fun elapsedSince(startedAt: Long): Duration = Duration.ofNanos(System.nanoTime() - startedAt)
 
 	/** Exponential fallback when the server sends no rate-limit information: 1s, 2s, 4s… capped. */
 	private fun backoff(attempt: Int): Duration =

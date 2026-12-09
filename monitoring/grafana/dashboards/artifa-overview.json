@@ -99,6 +99,184 @@
 				{ "refId": "A", "expr": "sum by (command)(rate(mongodb_driver_commands_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{command}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
+		},
+		{
+			"id": 8,
+			"title": "Game API calls / s",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 24, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (outcome) (rate(artifa_api_calls_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{outcome}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+		},
+		{
+			"id": 9,
+			"title": "Game API latency",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 24, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(artifa_api_calls_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "p95" },
+				{ "refId": "B", "expr": "sum(rate(artifa_api_calls_seconds_sum{job=\"artifa\"}[5m])) / sum(rate(artifa_api_calls_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "mean" }
+			],
+			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+		},
+		{
+			"id": 10,
+			"title": "Game API errors / min",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (status) (rate(artifa_api_errors_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{status}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 11,
+			"title": "Passes / min by kind",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (kind) (rate(artifa_pass_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{kind}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 12,
+			"title": "Pass duration p95 by kind",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 40, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(artifa_pass_duration_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "{{kind}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+		},
+		{
+			"id": 13,
+			"title": "Pass outcomes / min",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 40, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (outcome) (rate(artifa_pass_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{outcome}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 14,
+			"title": "Running character loops",
+			"type": "stat",
+			"gridPos": { "x": 0, "y": 48, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "artifa_loops_running{job=\"artifa\"}" }
+			],
+			"fieldConfig": { "defaults": {}, "overrides": [] }
+		},
+		{
+			"id": 15,
+			"title": "Loop up by character",
+			"type": "timeseries",
+			"gridPos": { "x": 6, "y": 48, "w": 18, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "artifa_loop_running{job=\"artifa\"}", "legendFormat": "{{character}}" }
+			],
+			"fieldConfig": { "defaults": { "min": 0, "max": 1 }, "overrides": [] }
+		},
+		{
+			"id": 16,
+			"title": "Combat outcomes / min",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 56, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (mode, result) (rate(artifa_combat_fights_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{mode}} {{result}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 17,
+			"title": "World events / min",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 56, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (type) (rate(artifa_world_events_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{type}}" },
+				{ "refId": "B", "expr": "rate(artifa_world_reconnects_total{job=\"artifa\"}[5m]) * 60", "legendFormat": "reconnects" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 18,
+			"title": "Manual orders / min",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 64, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (order, outcome) (rate(artifa_manual_order_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{order}} {{outcome}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 19,
+			"title": "Manual order duration p95",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 64, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, order) (rate(artifa_manual_order_duration_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "{{order}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+		},
+		{
+			"id": 20,
+			"title": "Manual queue depth",
+			"type": "stat",
+			"gridPos": { "x": 0, "y": 72, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "artifa_manual_queue_depth{job=\"artifa\"}" }
+			],
+			"fieldConfig": { "defaults": {}, "overrides": [] }
+		},
+		{
+			"id": 21,
+			"title": "Active world events",
+			"type": "stat",
+			"gridPos": { "x": 6, "y": 72, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "artifa_world_events_active{job=\"artifa\"}" }
+			],
+			"fieldConfig": { "defaults": {}, "overrides": [] }
+		},
+		{
+			"id": 22,
+			"title": "World listener running",
+			"type": "stat",
+			"gridPos": { "x": 12, "y": 72, "w": 6, "h": 4 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "artifa_world_listener_running{job=\"artifa\"}" }
+			],
+			"fieldConfig": { "defaults": {}, "overrides": [] }
+		},
+		{
+			"id": 23,
+			"title": "Work-queue chunks",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 76, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (state) (artifa_workqueue_chunks{job=\"artifa\"})", "legendFormat": "{{state}}" }
+			],
+			"fieldConfig": { "defaults": {}, "overrides": [] }
 		}
 	],
 	"templating": { "list": [] }

@@ -33,10 +33,12 @@
 | **Game API client** | Typed HTTP client for https://api.artifactsmmo.com, token auth, cooldown/serialization handling, shared rate-limit pacing + 429 retry | done (v1) — see [roadmap.md](roadmap.md) |
 | **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft, tasks, combat, equipment) own the API calls | in progress — movement, routing, production, task cycle, crafter progression, equip-for-task, merchant trading landed — see [roadmap.md](roadmap.md) |
 | **World store (Mongo)** | Pre-rendered world graph: every tile persisted with its walkable grid, synced once from `/maps` | in progress — sync, grids, routing done; boot-time sync hook pending |
+| **Bank state (Mongo)** | Local mirror of the account bank (items + gold): every bank read answers from it, bank actions keep it exact by delta, a failed bank call resyncs it from the game | done (v1) — see [roadmap.md](roadmap.md) |
 | **Character engine** | One coroutine-driven control loop per character (5 max), executing its current plan | done — `JobEngine` + starter jobs for **all five roles**, action-granular interrupt story, world-event reactions and gear-for-task landed — see [roadmap.md](roadmap.md) |
 | **Inter-character bus** | The chunked work queue between character loops: needs split into ≤80-unit chunks, claimed (locked) and banked by gatherers — locks and progress observable | in progress — material work queue landed, group-up deferred — see [roadmap.md](roadmap.md) |
 | **World listener** | Websocket client (`wss://realtime.artifactsmmo.com`) receiving world events / notifications, persisting them to the event store for the report API and feeding the event-priority reaction pass | done (v1) — see [roadmap.md](roadmap.md) |
-| **Report API** | REST endpoints (`/report/...`) consumed by the front-end | in progress — v1 polling endpoints landed (status, work queue with locks, raids, characters, bank, merchant listings) — see [roadmap.md](roadmap.md) |
+| **Report API** | REST endpoints (`/report/...`, plus the manual `/commands` and the local `/simulation` endpoints) consumed by the front-end | in progress — v1 polling endpoints landed (status, work queue with locks, raids, characters, bank, merchant listings) plus the local simulation endpoint — see [roadmap.md](roadmap.md) |
+| **Observability** | Metrics for the API client, engine passes, manual orders, combat, world events and live engine gauges, exposed to Prometheus through the actuator for Grafana | done — see [roadmap.md](roadmap.md) (§20) |
 
 ## Concurrency model (direction)
 

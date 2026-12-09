@@ -52,6 +52,7 @@ import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -255,7 +256,7 @@ class ManualTaskServiceTest {
 		val gameApi = GameApi(GameApiConfig(), http)
 		val world = emptyWorld()
 		val movement = MovementService(gameApi, world)
-		val bank = BankService(gameApi)
+		val bank = BankService(gameApi, PassthroughBankState(gameApi))
 		val interrupts = InterruptFlag()
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
 		val bus = InterCharacterBus()

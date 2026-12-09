@@ -7,16 +7,19 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -56,6 +59,41 @@ class ConsumableStockServiceTest {
 	private fun forestBank() = item("forest_bank_potion", SimpleEffect("teleport", 955, "Teleports to map ID 955."))
 	private fun apple() = item("apple", SimpleEffect("heal", 50, "Restores 50 HP."))
 	private fun chicken() = item("cooked_chicken", SimpleEffect("heal", 80, "Restores 80 HP."))
+
+	private fun potion(
+		code: String,
+		kind: PotionKind,
+		recipe: Craft? = Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("sunflower", 1)), 1),
+	): Potion {
+		val effect = when (kind) {
+			PotionKind.HEALING -> SimpleEffect("restore", 100, "Restores 100 HP.")
+			PotionKind.TELEPORT -> SimpleEffect("teleport", 271, "Teleports to map ID 271.")
+			PotionKind.OTHER -> SimpleEffect("boost_hp", 10, "Boosts max HP.")
+		}
+		return Potion(
+			Item(
+				name = code,
+				code = code,
+				level = 1,
+				type = if (kind == PotionKind.TELEPORT) "consumable" else "utility",
+				subtype = "potion",
+				description = "A potion.",
+				effects = listOf(effect),
+				craft = recipe,
+				tradeable = true,
+			),
+			kind,
+		)
+	}
+
+	/** A catalog over [potions] only (no teleport stock, no food). */
+	private fun potionCatalog(vararg potions: Potion): ConsumableCatalog = object : ConsumableCatalog {
+		override suspend fun teleportPotions(): Map<String, TeleportPotion> = emptyMap()
+
+		override suspend fun food(): Map<String, Food> = emptyMap()
+
+		override suspend fun potions(): Map<String, Potion> = potions.associateBy { it.item.code }
+	}
 
 	/** An in-memory catalog over [items]: teleport effects become travel stock, heal effects food. */
 	private fun catalog(vararg items: Item): ConsumableCatalog = object : ConsumableCatalog {
@@ -145,7 +183,7 @@ class ConsumableStockServiceTest {
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
-		val service = ConsumableStockService(BankService(gameApi), MovementService(gameApi, emptyWorld()), catalog)
+		val service = ConsumableStockService(BankService(gameApi, PassthroughBankState(gameApi)), MovementService(gameApi, emptyWorld()), catalog)
 		return service to requests
 	}
 
@@ -253,5 +291,145 @@ class ConsumableStockServiceTest {
 
 		assertEquals(character, after)
 		assertEquals(emptyList(), requests, "carried food is enough — no bank read, no travel")
+	}
+
+	@Test
+	fun `a potion under half its target is brewed up to the batch`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("health_potion" to 10, "sunflower" to 500),
+			catalog = potionCatalog(healing),
+		)
+		val brews = mutableListOf<Triple<String, String, Int>>()
+
+		val attempt = service.restockPotions(character) { current, code, quantity ->
+			brews += Triple(current.name, code, quantity)
+			current
+		}
+
+		assertEquals("health_potion", attempt?.code)
+		assertEquals(20, attempt?.quantity, "the pass batch caps the 390 missing")
+		assertEquals(true, attempt?.brewed)
+		assertEquals(listOf(Triple("Aerith", "health_potion", 20)), brews)
+	}
+
+	@Test
+	fun `a potion at half its target or more is left alone`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("health_potion" to 200, "sunflower" to 500),
+			catalog = potionCatalog(healing),
+		)
+
+		val attempt = service.restockPotions(character) { _, _, _ -> error("nothing should brew at half") }
+
+		assertEquals(null, attempt)
+	}
+
+	@Test
+	fun `the most depleted potion kind is brewed first`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val recall = potion("recall_potion", PotionKind.TELEPORT)
+		val (service, _) = script(
+			character,
+			// 99/200 = 49.5% is more depleted than 199/400 = 49.75%
+			startBank = mapOf("health_potion" to 199, "recall_potion" to 99, "sunflower" to 500),
+			catalog = potionCatalog(healing, recall),
+		)
+		val brewed = mutableListOf<String>()
+
+		service.restockPotions(character) { current, code, _ ->
+			brewed += code
+			current
+		}
+
+		assertEquals(listOf("recall_potion"), brewed)
+	}
+
+	@Test
+	fun `an uncraftable potion is skipped`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val elixir = potion("diabolic_elixir", PotionKind.OTHER, recipe = null)
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("sunflower" to 500),
+			catalog = potionCatalog(elixir, healing),
+		)
+		val brewed = mutableListOf<String>()
+
+		service.restockPotions(character) { current, code, _ ->
+			brewed += code
+			current
+		}
+
+		assertEquals(listOf("health_potion"), brewed, "the recipe-less elixir is never a target")
+	}
+
+	@Test
+	fun `a potion above her level is skipped`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val tooHigh = potion(
+			"enhanced_health_potion",
+			PotionKind.HEALING,
+			recipe = Craft(CraftSkill.ALCHEMY, 50, listOf(SimpleItem("sunflower", 1)), 1),
+		)
+		val brewable = potion("small_health_potion", PotionKind.HEALING)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("sunflower" to 500),
+			catalog = potionCatalog(tooHigh, brewable),
+		)
+		val brewed = mutableListOf<String>()
+
+		service.restockPotions(character) { current, code, _ ->
+			brewed += code
+			current
+		}
+
+		assertEquals(listOf("small_health_potion"), brewed, "level 50 needs a level-50 alchemist")
+	}
+
+	@Test
+	fun `the batch is capped by what the bank can pay`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val healing = potion(
+			"health_potion",
+			PotionKind.HEALING,
+			recipe = Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("sunflower", 2)), 1),
+		)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("sunflower" to 5),
+			catalog = potionCatalog(healing),
+		)
+		val quantities = mutableListOf<Int>()
+
+		service.restockPotions(character) { current, _, quantity ->
+			quantities += quantity
+			current
+		}
+
+		assertEquals(listOf(2), quantities, "5 sunflowers cover 2 crafts of 2")
+	}
+
+	@Test
+	fun `pending materials keep the attempt unbrewed`() = runTest {
+		val character = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("sunflower" to 500),
+			catalog = potionCatalog(healing),
+		)
+
+		val attempt = service.restockPotions(character) { _, _, _ -> null }
+
+		assertEquals(false, attempt?.brewed, "a delegated material shortfall is reported, not a craft")
 	}
 }

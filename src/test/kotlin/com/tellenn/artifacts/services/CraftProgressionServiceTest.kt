@@ -39,6 +39,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -338,7 +339,7 @@ class CraftProgressionServiceTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bankService = BankService(gameApi)
+		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
 		val production = ProductionService(
 			movement,
 			GatheringService(gameApi),

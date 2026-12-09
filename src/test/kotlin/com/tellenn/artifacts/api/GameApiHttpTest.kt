@@ -2,11 +2,13 @@ package com.tellenn.artifacts.api
 
 import com.tellenn.artifacts.api.documentation.ItemsApi
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.client.request.HttpRequestData
 import io.ktor.http.HttpStatusCode
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -18,13 +20,19 @@ class GameApiHttpTest {
 	private fun http(
 		responseBody: String,
 		status: HttpStatusCode = HttpStatusCode.OK,
+		metrics: ApiCallMetrics = ApiCallMetrics.NONE,
 		capture: (HttpRequestData) -> Unit = {},
 	): GameApiHttp {
 		val engine = MockEngine { request ->
 			capture(request)
 			respond(responseBody, status)
 		}
-		return GameApiHttp(GameApiConfig(token = "test-token"), GameApiHttp.DEFAULT_JSON, HttpClient(engine))
+		return GameApiHttp(
+			GameApiConfig(token = "test-token"),
+			GameApiHttp.DEFAULT_JSON,
+			HttpClient(engine),
+			metrics = metrics,
+		)
 	}
 
 	@Test
@@ -40,6 +48,31 @@ class GameApiHttpTest {
 		assertEquals(404, ex.statusCode)
 		assertEquals(404, ex.error?.code)
 		assertEquals("Not found.", ex.error?.message)
+	}
+
+	@Test
+	fun `a successful call records its method, outcome and latency`() = runTest {
+		val registry = SimpleMeterRegistry()
+		val api = http("""{"data":{"code":"copper_ore","quantity":3}}""", metrics = ArtifaMetrics(registry))
+
+		api.get<SimpleItem>("items/copper_ore")
+
+		val timer = registry.get("artifa.api.calls").tag("method", "GET").tag("outcome", "success").timer()
+		assertEquals(1, timer.count())
+	}
+
+	@Test
+	fun `a failed call records the error outcome`() = runTest {
+		val registry = SimpleMeterRegistry()
+		val api = http(
+			"""{"error":{"code":404,"message":"Not found."}}""",
+			HttpStatusCode.NotFound,
+			metrics = ArtifaMetrics(registry),
+		)
+
+		assertFailsWith<GameApiException> { api.get<SimpleItem>("items/unknown") }
+
+		assertEquals(1, registry.get("artifa.api.calls").tag("method", "GET").tag("outcome", "error").timer().count())
 	}
 
 	@Test

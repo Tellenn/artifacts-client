@@ -56,6 +56,7 @@ import com.tellenn.artifacts.api.model.task.TaskFull
 import com.tellenn.artifacts.api.model.task.TaskType
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.serializer
+import java.time.Instant
 
 @OptIn(ExperimentalSerializationApi::class)
 private inline fun <reified T : Enum<T>> T.queryValue(): String =
@@ -563,8 +564,17 @@ class AccountsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 /** Meta endpoints: server details, token generation, combat simulation. */
 class MetaApi(http: GameApiHttp) : DocumentationApiBase(http) {
 
-	/** Current game server details. */
-	suspend fun server(): ServerStatus = fetch("")
+	/**
+	 * Current game server details. Also the clock-alignment read (roadmap #13):
+	 * the answer's `server_time` is compared to the midpoint of this call to
+	 * correct [GameApiHttp.clock] for the whole process.
+	 */
+	suspend fun server(): ServerStatus {
+		val startedAt = http.clock.instant()
+		val status = fetch<ServerStatus>("")
+		http.clock.observe(Instant.parse(status.serverTime), startedAt, http.clock.instant())
+		return status
+	}
 
 	/** Today's seasonal offerings rotation (resets at midnight UTC). */
 	suspend fun dailyOfferings(): DailySeasonalOfferings = fetch("seasonal_offerings")

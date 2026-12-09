@@ -203,7 +203,7 @@ class WorldEventPriority(
 			is EventTask.Fight -> {
 				val there = movement.travelTo(character, tile)
 				val armed = gear.equipFightGear(there, task.monster.code)
-				val poised = if (armed.hp < armed.maxHp * WOUNDED_RATIO) combat.rest(armed) else armed
+				val poised = if (armed.hp < armed.maxHp * WOUNDED_RATIO) combat.recover(armed) else armed
 				log.info("{} fights the \"{}\" event monster \"{}\".", name, task.event.code, task.monster.code)
 				combat.fight(poised)
 			}

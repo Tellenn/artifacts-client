@@ -18,5 +18,6 @@ class GameApiConfiguration {
 		config: GameApiConfig,
 		errorRecorder: ApiErrorRecorder,
 		interrupts: InterruptFlag,
-	): GameApi = GameApi(config, errorRecorder, interrupts)
+		metrics: ApiCallMetrics,
+	): GameApi = GameApi(config, errorRecorder, interrupts, metrics)
 }

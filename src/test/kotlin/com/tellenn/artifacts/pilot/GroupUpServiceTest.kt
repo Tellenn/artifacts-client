@@ -28,6 +28,7 @@ import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -138,7 +139,7 @@ class GroupUpServiceTest {
 		val service = GroupUpService(
 			gameApi,
 			movement,
-			TaskGearService(gameApi, movement, BankService(gameApi), EquipmentService(gameApi)),
+			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			bus,
 			interrupts,
 		)

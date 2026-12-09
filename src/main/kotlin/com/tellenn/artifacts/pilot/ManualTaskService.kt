@@ -16,6 +16,7 @@ import com.tellenn.artifacts.command.ManualTaskReport
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.command.causeOf
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MerchantService
@@ -31,6 +32,7 @@ import org.springframework.stereotype.Service
 import java.time.Instant
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
@@ -71,6 +73,7 @@ class ManualTaskService(
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
+	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 ) {
 
 	/** A submitted order waiting for its runner's next pass. */
@@ -198,13 +201,17 @@ class ManualTaskService(
 		} ?: return false
 		interrupts.clear(name) // this pass is the interrupt's destination
 		update(queued.id) { it.copy(state = ManualTaskState.RUNNING) }
+		val startedAt = System.nanoTime()
+		var outcome = "done"
 		try {
 			val detail = run(name, queued.order, queued.command)
 			update(queued.id) { it.copy(state = ManualTaskState.DONE, detail = detail, finishedAt = Instant.now()) }
 		} catch (cancelled: CancellationException) {
+			outcome = "cancelled"
 			update(queued.id) { it.copy(state = ManualTaskState.FAILED, detail = "cancelled", finishedAt = Instant.now()) }
 			throw cancelled
 		} catch (interrupted: PassInterrupted) {
+			outcome = "interrupted"
 			update(queued.id) {
 				it.copy(
 					state = ManualTaskState.FAILED,
@@ -215,13 +222,19 @@ class ManualTaskService(
 			throw interrupted
 		} catch (failure: Exception) {
 			// No retry policy: a failed manual order is reported and dropped; the job resumes.
+			outcome = "failed"
 			log.error("{}: manual {} order {} failed: {}", name, queued.order, queued.id, failure.message, failure)
 			update(queued.id) {
 				it.copy(state = ManualTaskState.FAILED, detail = causeOf(failure), finishedAt = Instant.now())
 			}
+		} finally {
+			metrics.manualOrder(queued.order.label(), outcome, (System.nanoTime() - startedAt).nanoseconds)
 		}
 		return true
 	}
+
+	/** Orders still waiting for a runner — a live queue depth for the gauges (roadmap #20). */
+	fun pendingCount(): Int = synchronized(lock) { pending.size }
 
 	/** Execute one order for [runner]; returns the report's summary. */
 	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): String {

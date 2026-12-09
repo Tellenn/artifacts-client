@@ -1,10 +1,12 @@
 package com.tellenn.artifacts.engine
 
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.achievements.EndgameService
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
@@ -86,6 +88,49 @@ class JobEngineTest {
 
 		assertEquals(0, job.passes.get(), "the job never ran while the endgame owned the pass")
 		verify(endgame, times(2)).step("Tellenn")
+	}
+
+	@Test
+	fun `a pass records its kind, character and outcome`() = runTest {
+		val registry = SimpleMeterRegistry()
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			if (attempt == 1) Unit else throw CancellationException("stop")
+		}
+		val manager = CharacterManager()
+		val engine = JobEngine(manager, listOf(job), metrics = ArtifaMetrics(registry))
+		try {
+			launch { engine.loop(CharacterRoster.TELLENN, job) }
+			advanceUntilIdle()
+
+			val timer = registry.get("artifa.pass.duration")
+				.tag("character", "Tellenn").tag("kind", "job").tag("outcome", "done").timer()
+			assertEquals(1, timer.count())
+		} finally {
+			manager.close()
+		}
+	}
+
+	@Test
+	fun `a failed pass is recorded as failed, an interrupt as interrupted`() = runTest {
+		val registry = SimpleMeterRegistry()
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			when (attempt) {
+				1 -> throw IllegalStateException("game hiccup")
+				2 -> throw PassInterrupted("Tellenn", "group-up")
+				else -> throw CancellationException("stop")
+			}
+		}
+		val manager = CharacterManager()
+		val engine = JobEngine(manager, listOf(job), metrics = ArtifaMetrics(registry))
+		try {
+			launch { engine.loop(CharacterRoster.TELLENN, job) }
+			advanceUntilIdle()
+
+			assertEquals(1, registry.get("artifa.pass.duration").tag("outcome", "failed").timer().count())
+			assertEquals(1, registry.get("artifa.pass.duration").tag("outcome", "interrupted").timer().count())
+		} finally {
+			manager.close()
+		}
 	}
 
 	@Test

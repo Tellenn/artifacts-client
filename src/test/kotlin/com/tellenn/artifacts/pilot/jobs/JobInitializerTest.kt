@@ -17,6 +17,7 @@ import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import com.tellenn.artifacts.services.BankService
@@ -154,7 +155,7 @@ class JobInitializerTest {
 		val banks = listOf(bankTile(x = 4, y = 5, mapId = 271), bankTile(x = 20, y = 20, mapId = 300))
 		val (gameApi, requests) = gameApi(character, banks)
 
-		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Kepo")
+		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Kepo")
 
 		assertEquals("Kepo", after.name)
 		assertEquals(
@@ -182,7 +183,7 @@ class JobInitializerTest {
 		val character = sampleCharacter(name = "Kepo", x = 4, y = 5, mapId = 271, gold = 0)
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Kepo")
+		val after = JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Kepo")
 
 		assertEquals("Kepo", after.name)
 		assertEquals(
@@ -198,7 +199,7 @@ class JobInitializerTest {
 		val character = sampleCharacter(name = "Kepo", x = 4, y = 5, mapId = 271, weaponSlot = "wooden_stick")
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Kepo")
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Kepo")
 
 		assertEquals(
 			listOf(
@@ -230,7 +231,7 @@ class JobInitializerTest {
 		).copy(inventoryMaxItems = 20)
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Kepo")
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Kepo")
 
 		assertEquals(
 			listOf(
@@ -252,7 +253,7 @@ class JobInitializerTest {
 		val character = sampleCharacter(name = "Cloud", x = 4, y = 5, mapId = 271, weaponSlot = "wooden_stick")
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Cloud")
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Cloud")
 
 		assertEquals(
 			listOf("characters/Cloud", "maps"),
@@ -267,7 +268,7 @@ class JobInitializerTest {
 		val character = sampleCharacter(name = "Kepo", x = 4, y = 5, mapId = 271, weaponSlot = "copper_dagger")
 		val (gameApi, requests) = gameApi(character, listOf(bank))
 
-		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)).initialize("Kepo")
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)).initialize("Kepo")
 
 		assertEquals(
 			listOf("characters/Kepo", "maps"),

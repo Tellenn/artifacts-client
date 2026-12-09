@@ -27,7 +27,9 @@ import kotlin.time.Duration.Companion.minutes
  * The start-up routine (roadmap #1): runs once on application boot, off the
  * main thread, and brings the whole crew to a known state:
  *
- *  1. **token validation** — one cheap authenticated read (`GET /my/rates`);
+ *  1. **clock alignment + token validation** — one free `GET /` (its
+ *     `server_time` aligns the process clock, roadmap #13) and one cheap
+ *     authenticated read (`GET /my/rates`);
  *  2. **world sync** — [WorldGraphProvider.refresh], eagerly at boot so every
  *     later `travelTo` plans over a fresh, persisted graph;
  *  3. **roster** — [CharacterInitializer.ensureRoster], idempotent;
@@ -78,6 +80,7 @@ class BootRoutine(
 
 	/** The boot sequence, one pass. Every step is idempotent — a retry just re-runs it. */
 	suspend fun boot() {
+		gameApi.docs.meta.server()
 		gameApi.docs.account.rates()
 		log.info("Token accepted; syncing the world graph from the game…")
 		world.refresh()

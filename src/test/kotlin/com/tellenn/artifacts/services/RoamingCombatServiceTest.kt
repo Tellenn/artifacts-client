@@ -26,6 +26,7 @@ import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.support.FakeWorldGraph
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.sampleCharacter
 import com.tellenn.artifacts.world.WorldGraph
 import io.ktor.client.HttpClient
@@ -227,8 +228,8 @@ class RoamingCombatServiceTest {
 			gameApi,
 			movement,
 			CombatService(gameApi),
-			BankService(gameApi),
-			TaskGearService(gameApi, movement, BankService(gameApi), EquipmentService(gameApi)),
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			FakeWorldGraph(WorldGraph(tiles + bank, (tiles + bank).associate { it.mapId to 0 })),
 		)
 		return service to requests

@@ -34,6 +34,7 @@ import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.simulation.EquippedPotion
 import com.tellenn.artifacts.support.FakeWorldEventStore
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleActiveEvent
 import com.tellenn.artifacts.support.sampleCharacter
@@ -99,8 +100,8 @@ class ReportServiceTest {
 		apiErrors: ApiErrorStore = FakeApiErrorStore(),
 		raids: RaidService = mock(RaidService::class.java),
 	) = ReportService(
-		gameApi, bus, manager, BankService(gameApi), store, activeEvents, apiErrors, raids,
-		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi)),
+		gameApi, bus, manager, BankService(gameApi, PassthroughBankState(gameApi)), store, activeEvents, apiErrors, raids,
+		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi))),
 	)
 
 	private fun raid() = Raid(

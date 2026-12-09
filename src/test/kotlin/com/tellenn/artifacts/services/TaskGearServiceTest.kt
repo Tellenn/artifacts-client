@@ -22,6 +22,7 @@ import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.simulation.BattleEngine
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -136,7 +137,7 @@ class TaskGearServiceTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bankService = BankService(gameApi)
+		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
 		val service = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi))
 		return service to requests
 	}

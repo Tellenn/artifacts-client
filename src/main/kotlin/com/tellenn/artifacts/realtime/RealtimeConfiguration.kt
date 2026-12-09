@@ -2,6 +2,7 @@ package com.tellenn.artifacts.realtime
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
@@ -23,6 +24,8 @@ class RealtimeConfiguration {
 		transport: RealtimeTransport,
 		store: WorldEventStore,
 		activeEvents: ActiveEventState,
+		snapshots: CharacterSnapshotStore,
+		metrics: ArtifaMetrics,
 	): WorldListener = WorldListener(
 		config,
 		gameApiConfig,
@@ -30,5 +33,7 @@ class RealtimeConfiguration {
 		transport,
 		store,
 		activeEvents,
+		snapshots,
+		metrics = metrics,
 	)
 }

@@ -3,6 +3,9 @@ package com.tellenn.artifacts.services
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.bank.BankState
+import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
 /**
@@ -11,29 +14,27 @@ import org.springframework.stereotype.Service
  * this service never moves anyone.
  *
  * Low-level: it calls the bank action API directly and returns the
- * post-action character data embedded in the responses. [contents] is the
- * one exception on movement: a free account-wide read, no bank tile needed.
+ * post-action character data embedded in the responses. Reads ([contents],
+ * [gold]) answer from the local bank state (roadmap #17) instead of the game;
+ * every successful action keeps that state exact, and a failed one resyncs it
+ * before the error propagates.
  */
 @Service
 class BankService(
 	private val gameApi: GameApi,
+	private val state: BankState,
 ) {
+
+	private val log = LoggerFactory.getLogger(BankService::class.java)
 
 	/**
 	 * Everything currently in the account bank, as item code → total
-	 * quantity, following pagination. A free read (no cooldown, no tile).
+	 * quantity, answered from the local bank state.
 	 */
-	suspend fun contents(): Map<String, Int> {
-		val size = 100
-		var page = 1
-		val stock = mutableMapOf<String, Int>()
-		while (true) {
-			val result = gameApi.docs.account.bankItems(page = page, size = size)
-			result.data.forEach { stock.merge(it.code, it.quantity, Int::plus) }
-			if (page >= result.pages) return stock
-			page += 1
-		}
-	}
+	suspend fun contents(): Map<String, Int> = state.contents()
+
+	/** The account bank's gold balance, answered from the local bank state. */
+	suspend fun gold(): Int = state.gold()
 
 	/**
 	 * Deposit the whole inventory, then all the gold; each step is skipped
@@ -48,22 +49,59 @@ class BankService(
 		var current = character
 		val carried = character.inventory.filter { it.isOccupied && it.code !in keep }
 		if (carried.isNotEmpty()) {
-			current = gameApi.actions.bank.depositItem(
-				character.name,
-				carried.map { SimpleItem(code = it.code, quantity = it.quantity) },
-			).character
+			val deposit = guarded {
+				gameApi.actions.bank.depositItem(
+					character.name,
+					carried.map { SimpleItem(code = it.code, quantity = it.quantity) },
+				)
+			}
+			state.deposited(deposit.items)
+			current = deposit.character
 		}
 		if (depositGold && character.gold > 0) {
-			current = gameApi.actions.bank.depositGold(character.name, character.gold).character
+			val deposit = guarded { gameApi.actions.bank.depositGold(character.name, character.gold) }
+			state.deposited(emptyList(), character.gold)
+			current = deposit.character
 		}
 		return current
 	}
 
 	/** Take [items] from the bank into the character's inventory. Returns the post-withdraw character. */
-	suspend fun withdraw(character: Character, items: List<SimpleItem>): Character =
-		gameApi.actions.bank.withdrawItem(character.name, items).character
+	suspend fun withdraw(character: Character, items: List<SimpleItem>): Character {
+		val withdraw = guarded { gameApi.actions.bank.withdrawItem(character.name, items) }
+		state.withdrawn(withdraw.items)
+		return withdraw.character
+	}
 
 	/** Withdraw [quantity] gold from the bank. Returns the post-withdraw character. */
-	suspend fun withdrawGold(character: Character, quantity: Int): Character =
-		gameApi.actions.bank.withdrawGold(character.name, quantity).character
+	suspend fun withdrawGold(character: Character, quantity: Int): Character {
+		val withdraw = guarded { gameApi.actions.bank.withdrawGold(character.name, quantity) }
+		state.withdrawn(emptyList(), quantity)
+		return withdraw.character
+	}
+
+	/**
+	 * Runs one bank call and, when it fails, repairs the local bank state
+	 * before rethrowing: a failure is the one signal that the cache may have
+	 * drifted from the game (it should not happen, but the game is
+	 * authoritative).
+	 */
+	private suspend fun <T> guarded(call: suspend () -> T): T = try {
+		call()
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Exception) {
+		repairState()
+		throw e
+	}
+
+	private suspend fun repairState() {
+		try {
+			state.resync()
+		} catch (e: CancellationException) {
+			throw e
+		} catch (e: Exception) {
+			log.warn("Resyncing the bank state after a failed bank call also failed.", e)
+		}
+	}
 }

@@ -2,10 +2,16 @@ package com.tellenn.artifacts.realtime
 
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.event.ActiveEvent
+import com.tellenn.artifacts.api.model.log.GameLog
+import com.tellenn.artifacts.api.model.log.LogType
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import com.tellenn.artifacts.support.FakeWorldEventStore
 import com.tellenn.artifacts.support.sampleActiveEvent
+import com.tellenn.artifacts.support.sampleCharacter
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -16,6 +22,8 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import java.io.IOException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -64,9 +72,11 @@ class WorldListenerTest {
 		transport: RealtimeTransport,
 		store: WorldEventStore = FakeWorldEventStore(),
 		activeEvents: ActiveEventState = ActiveEventState(),
+		snapshots: CharacterSnapshotStore = CharacterSnapshotStore(),
 		initialBackoff: Duration = 5.seconds,
 		maxBackoff: Duration = 5.minutes,
 		sleep: suspend (Duration) -> Unit = { kotlinx.coroutines.delay(it) },
+		metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 	) = WorldListener(
 		config,
 		apiConfig,
@@ -74,10 +84,12 @@ class WorldListenerTest {
 		transport,
 		store,
 		activeEvents,
+		snapshots,
 		this,
 		initialBackoff,
 		maxBackoff,
 		sleep,
+		metrics,
 	)
 
 	private fun eventEnvelope(type: String, event: ActiveEvent): String =
@@ -130,11 +142,13 @@ class WorldListenerTest {
 		val calls = mutableListOf<Int>()
 		val store = FakeWorldEventStore()
 		val activeEvents = ActiveEventState().apply { spawn(sampleActiveEvent(code = "stale")) }
+		val registry = SimpleMeterRegistry()
 		val listener = backgroundScope.listener(
 			activeEventSource = activeSource(listOf(initial), calls),
 			transport = transport,
 			store = store,
 			activeEvents = activeEvents,
+			metrics = ArtifaMetrics(registry),
 		)
 		val job = launch { listener.listenForever() }
 		try {
@@ -156,6 +170,45 @@ class WorldListenerTest {
 				"the unknown upstream code is logged and never persisted",
 			)
 			assertEquals(listOf(initial), activeEvents.snapshot(), "the remove delta removes only its event")
+			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "event_spawn").counter().count())
+			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "account_log").counter().count())
+			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "undecoded").counter().count())
+		} finally {
+			job.cancel()
+			listener.close()
+			runCurrent()
+		}
+	}
+
+	@Test
+	fun `an account log feeds the character snapshot store`() = runTest {
+		val session = FakeSession()
+		val snapshots = CharacterSnapshotStore()
+		val listener = backgroundScope.listener(
+			activeEventSource = activeSource(emptyList(), mutableListOf()),
+			transport = FakeTransport { session },
+			snapshots = snapshots,
+		)
+		val job = launch { listener.listenForever() }
+		try {
+			advanceUntilIdle()
+
+			val character = sampleCharacter("Kepo", x = 4, y = 2, gold = 12)
+			val log = GameLog(
+				character = character.name,
+				account = "tellenn",
+				type = LogType.MOVEMENT,
+				description = "Moved",
+				content = buildJsonObject {
+					put("character", json.encodeToJsonElement(Character.serializer(), character))
+				},
+				cooldown = 5,
+				createdAt = "2026-12-01T00:00:00Z",
+			)
+			session.messages.send("""{"type":"account_log","data":${json.encodeToString(GameLog.serializer(), log)}}""")
+			runCurrent()
+
+			assertEquals(character, snapshots.get("Kepo"))
 		} finally {
 			job.cancel()
 			listener.close()
@@ -173,9 +226,11 @@ class WorldListenerTest {
 			if (connections == 1) first else second
 		}
 		val calls = mutableListOf<Int>()
+		val registry = SimpleMeterRegistry()
 		val listener = backgroundScope.listener(
 			activeEventSource = activeSource(emptyList(), calls),
 			transport = transport,
+			metrics = ArtifaMetrics(registry),
 		)
 		val job = launch { listener.listenForever() }
 		try {
@@ -185,6 +240,7 @@ class WorldListenerTest {
 
 			first.messages.close()
 			runCurrent()
+			assertEquals(1.0, registry.get("artifa.world.reconnects").counter().count())
 			advanceTimeBy(4_999)
 			runCurrent()
 			assertEquals(1, connections, "the five-second backoff has not elapsed")

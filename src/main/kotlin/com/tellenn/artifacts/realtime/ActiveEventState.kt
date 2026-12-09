@@ -33,6 +33,9 @@ class ActiveEventState {
 		compareBy({ it.code }, { it.map.mapId }, { it.map.x }, { it.map.y }),
 	)
 
+	/** How many events are active right now — the gauge's read (roadmap #20). */
+	fun activeCount(): Int = events.size
+
 	private fun key(event: ActiveEvent): String =
 		"${event.code}:${event.map.mapId}:${event.map.x}:${event.map.y}"
 }

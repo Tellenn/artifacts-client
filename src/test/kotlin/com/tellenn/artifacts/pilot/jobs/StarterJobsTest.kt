@@ -22,17 +22,21 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.ConsumableCatalog
+import com.tellenn.artifacts.services.ConsumableStockService
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
 import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
+import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -217,7 +221,7 @@ class StarterJobsTest {
 	private fun production(gameApi: GameApi) = ProductionService(
 		MovementService(gameApi, emptyWorld()),
 		GatheringService(gameApi),
-		BankService(gameApi),
+		BankService(gameApi, PassthroughBankState(gameApi)),
 		CraftService(gameApi),
 		RecyclingService(gameApi),
 	)
@@ -227,10 +231,10 @@ class StarterJobsTest {
 		gameApi,
 		MovementService(gameApi, emptyWorld()),
 		production(gameApi),
-		TaskGearService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)),
+		TaskGearService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 		MaterialCostEstimator(gameApi),
 		InterCharacterBus(),
-		BankService(gameApi),
+		BankService(gameApi, PassthroughBankState(gameApi)),
 		CraftingBenchmark { 1 },
 		HuntFallback { it },
 	)
@@ -294,7 +298,17 @@ class StarterJobsTest {
 			drop = "sunflower",
 			recipe = null,
 		)
-		val job = AlchemistCookJob(resourceProduction(gameApi))
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			MaterialCrafter { character, _, _ -> character },
+		)
 
 		assertEquals(CharacterRole.ALCHEMIST_COOK, job.role)
 		assertEquals("sunflower_field", AlchemistCookJob.SPEC.resource)
@@ -304,6 +318,7 @@ class StarterJobsTest {
 
 		assertEquals(
 			listOf(
+				"characters/Aerith",
 				"characters/Aerith",
 				"my/bank/items",
 				"maps",

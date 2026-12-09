@@ -51,6 +51,7 @@ import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.FakeWorldGraph
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import com.tellenn.artifacts.world.WorldGraph
@@ -261,7 +262,7 @@ class WorldEventPriorityTest {
 		world: WorldGraphProvider = emptyWorld(),
 	): WorldEventPriority {
 		val movement = MovementService(api, world)
-		val bank = BankService(api)
+		val bank = BankService(api, PassthroughBankState(api))
 		return WorldEventPriority(
 			gameApi = api,
 			movement = movement,

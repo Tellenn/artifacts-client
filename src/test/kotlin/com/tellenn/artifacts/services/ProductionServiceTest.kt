@@ -22,6 +22,7 @@ import com.tellenn.artifacts.api.model.shared.Drop
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -213,7 +214,7 @@ class ProductionServiceTest {
 		val production = ProductionService(
 			MovementService(gameApi, emptyWorld()),
 			GatheringService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -269,7 +270,7 @@ class ProductionServiceTest {
 		val production = ProductionService(
 			MovementService(gameApi, emptyWorld()),
 			GatheringService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -305,7 +306,7 @@ class ProductionServiceTest {
 		val production = ProductionService(
 			MovementService(gameApi, emptyWorld()),
 			GatheringService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -331,7 +332,7 @@ class ProductionServiceTest {
 		val production = ProductionService(
 			MovementService(gameApi, emptyWorld()),
 			GatheringService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -369,7 +370,7 @@ class ProductionServiceTest {
 		val production = ProductionService(
 			MovementService(gameApi, emptyWorld()),
 			GatheringService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)

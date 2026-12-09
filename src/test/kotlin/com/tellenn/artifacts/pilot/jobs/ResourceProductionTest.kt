@@ -37,6 +37,7 @@ import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -210,7 +211,7 @@ class ResourceProductionTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bankService = BankService(gameApi)
+		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
 		val production = ProductionService(
 			movement,
 			GatheringService(gameApi),

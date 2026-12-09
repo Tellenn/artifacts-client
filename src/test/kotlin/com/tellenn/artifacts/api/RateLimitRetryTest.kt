@@ -35,7 +35,7 @@ class RateLimitRetryTest {
 	private fun http(
 		engine: MockEngine,
 		recorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
-	) = GameApiHttp(GameApiConfig(), GameApiHttp.DEFAULT_JSON, HttpClient(engine), recorder, RateLimitPacer(clock))
+	) = GameApiHttp(GameApiConfig(), GameApiHttp.DEFAULT_JSON, HttpClient(engine), recorder, pacer = RateLimitPacer(clock))
 
 	private fun itemJson() = """{"data":{"code":"copper_ore","quantity":3}}"""
 

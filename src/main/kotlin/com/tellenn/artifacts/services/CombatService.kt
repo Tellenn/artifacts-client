@@ -2,17 +2,50 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.combat.FightActionData
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import org.springframework.stereotype.Service
+
+/** One unit of carried food: the item [code] and the HP it restores. */
+data class FoodUnit(val code: String, val heal: Int)
+
+/**
+ * Chooses which carried food units to eat for [missing] HP: the subset whose
+ * total heal covers it with the least overshoot (an exact cover always wins),
+ * or everything when the bag cannot cover it at all. Nothing to eat for no
+ * missing HP or an empty bag.
+ */
+fun planFood(units: List<FoodUnit>, missing: Int): List<FoodUnit> {
+	if (missing <= 0 || units.isEmpty()) return emptyList()
+	if (units.sumOf { it.heal } < missing) return units
+	// Subset-sum over reachable totals, capped just past the target: the first
+	// reachable total at or over [missing] is the minimal overshoot.
+	val cap = missing + units.maxOf { it.heal }
+	val subsets = arrayOfNulls<List<FoodUnit>>(cap + 1)
+	subsets[0] = emptyList()
+	for (unit in units) {
+		for (total in cap downTo unit.heal) {
+			val previous = subsets[total - unit.heal] ?: continue
+			if (subsets[total] == null) subsets[total] = previous + unit
+		}
+	}
+	return (missing..cap).firstNotNullOfOrNull { subsets[it] } ?: units
+}
 
 /**
  * Combat actions: fighting the monster hosted on the character's tile, and
- * resting to recover. Low-level: it calls the action API directly and
- * returns the post-action character data; moving to the monster is the
- * caller's business ([MovementService]).
+ * recovering hit points from carried food before resting. Low-level: it calls
+ * the action API directly and returns the post-action character data; moving
+ * to the monster is the caller's business ([MovementService]).
+ *
+ * Every fight goes through here (solo, group-up, raid), so the win/loss metric
+ * is counted once, at the one place that sees the result.
  */
 @Service
 class CombatService(
 	private val gameApi: GameApi,
+	private val catalog: ConsumableCatalog = ConsumableCatalog.Empty,
+	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 ) {
 
 	/**
@@ -22,13 +55,43 @@ class CombatService(
 	 */
 	suspend fun fight(character: Character): Character {
 		val result = gameApi.actions.characters.fight(character.name)
+		metrics.combatFight(result.fight.result.name.lowercase(), "solo")
 		return result.characters.first { it.name == character.name }
 	}
 
 	/**
-	 * Recover hit points by resting — one call heals to full; the cooldown
-	 * the game reports scales with the HP restored.
+	 * Team fight (group-up, raid): the full result is returned for the
+	 * caller's log, and the outcome is counted under its [mode] too.
 	 */
-	suspend fun rest(character: Character): Character =
-		gameApi.actions.characters.rest(character.name).character
+	suspend fun fightTeam(name: String, participants: List<String>, mode: String): FightActionData {
+		val result = gameApi.actions.characters.fight(name, participants)
+		metrics.combatFight(result.fight.result.name.lowercase(), mode)
+		return result
+	}
+
+	/**
+	 * Recover hit points: eat the carried food that covers the missing HP
+	 * best, then rest for the remainder. A downed character is recovered the
+	 * same way: the game respawns it at 1 HP, so food still applies before
+	 * the rest.
+	 */
+	suspend fun recover(character: Character): Character {
+		if (character.hp >= character.maxHp) return character
+		val missing = character.maxHp - character.hp
+		val planned = planFood(carriedFood(character), missing)
+		var current = character
+		for (unit in planned) {
+			current = gameApi.actions.characters.use(current.name, unit.code, 1).character
+		}
+		return if (current.hp < current.maxHp) gameApi.actions.characters.rest(current.name).character else current
+	}
+
+	/** Every carried unit of food, expanded per unit so the planner can pick exact covers. */
+	private suspend fun carriedFood(character: Character): List<FoodUnit> {
+		val food = catalog.food()
+		return character.inventory.filter { it.isOccupied }.flatMap { slot ->
+			val heal = food[slot.code]?.heal ?: return@flatMap emptyList()
+			List(slot.quantity) { FoodUnit(slot.code, heal) }
+		}
+	}
 }

@@ -34,6 +34,7 @@ import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.simulation.EquippedPotion
 import com.tellenn.artifacts.simulation.PotionEffect
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -190,9 +191,9 @@ class RaidServiceTest {
 		val service = RaidService(
 			gameApi,
 			movement,
-			TaskGearService(gameApi, movement, BankService(gameApi), EquipmentService(gameApi)),
+			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			CombatService(gameApi),
-			BankService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 			EquipmentService(gameApi),
 			interrupts,
 		)

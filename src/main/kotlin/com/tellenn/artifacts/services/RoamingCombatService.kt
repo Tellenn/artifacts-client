@@ -24,7 +24,8 @@ import kotlin.math.abs
  *     [MIN_WIN_RATE] over [SIM_BATTLES] battles (bosses are never roam
  *     targets — they are group content, #4/#9);
  *  3. travel to the tile ([MovementService.travelTo] — exact routing),
- *     rest below [REST_HP_RATIO] of max HP, fight ([CombatService.fight])
+ *     recover (food, then rest) below [REST_HP_RATIO] of max HP,
+ *     fight ([CombatService.fight])
  *     until [quantity] units are carried, banking a full bag
  *     ([MovementService.moveToNearestAvailableBank]) and walking back;
  *  4. bank everything at the nearest bank and return the post-bank data.
@@ -228,12 +229,12 @@ class RoamingCombatService(
 		return first.data + remaining
 	}
 
-	/** Rest until back above [REST_HP_RATIO] of max HP (one rest heals to full). */
+	/** Recover (food, then rest) until back above [REST_HP_RATIO] of max HP. */
 	private suspend fun restIfWounded(character: Character): Character {
 		var current = character
 		while (current.hp < REST_HP_RATIO * current.maxHp) {
-			log.info("{} is at {}/{} HP — resting before the next fight.", current.name, current.hp, current.maxHp)
-			current = combat.rest(current)
+			log.info("{} is at {}/{} HP — recovering before the next fight.", current.name, current.hp, current.maxHp)
+			current = combat.recover(current)
 		}
 		return current
 	}

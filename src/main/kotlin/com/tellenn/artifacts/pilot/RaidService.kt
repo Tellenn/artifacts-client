@@ -357,7 +357,7 @@ class RaidService(
 			pause()
 			return
 		}
-		val healed = if (back.hp < back.maxHp) combat.rest(back) else back
+		val healed = if (back.hp < back.maxHp) combat.recover(back) else back
 		plan.ready += name
 		log.info(
 			"{} is ready for raid \"{}\" ({}/{} at {}/{} HP).",
@@ -411,7 +411,7 @@ class RaidService(
 			return
 		}
 		val participants = plan.participants - name
-		val result = gameApi.actions.characters.fight(name, participants)
+		val result = combat.fightTeam(name, participants, mode = "raid")
 		plan.fights += 1
 		val fallen = result.characters.filter { it.hp <= 0 }
 		log.info(
@@ -436,8 +436,8 @@ class RaidService(
 		if (name !in plan.rested) {
 			val character = gameApi.docs.characters.get(name)
 			if (character.hp < character.maxHp) {
-				combat.rest(character)
-				log.info("{} rested after the raid fight.", name)
+				combat.recover(character)
+				log.info("{} recovered after the raid fight.", name)
 			}
 			plan.rested += name
 		}

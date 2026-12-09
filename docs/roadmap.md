@@ -13,7 +13,9 @@ Runs on application boot. The sequence lives in `boot/BootRoutine`, an
 `artifa.boot.run-on-startup` (true in the production yaml, so the test
 context — no token, no Mongo — stays inert). One pass:
 
-1. **token validation** — one cheap authenticated read (`GET /my/rates`);
+1. **clock alignment + token validation** — one free `GET /` (its
+   `server_time` aligns the process clock, #13) and one cheap authenticated
+   read (`GET /my/rates`);
 2. **world sync** — `MongoWorldGraph.refresh()`, eagerly at boot (decision:
    eager, not lazy bootstrap — anything planning routes may assume the graph
    is fresh);
@@ -38,7 +40,8 @@ Decisions:
   defined yet, there is nothing to resume. **Decided:** no local state is
   persisted across boots — the fighter's task survives server-side (it lives
   on the game server), everything else resets, and the boot routine rebuilds
-  the clean state. See #17.
+  the clean state. The one persisted read cache is the bank state (#17): a
+  mirror of the game's bank, not loop intent. See #17.
 
 Open questions: none.
 
@@ -360,7 +363,7 @@ state plus fresh free game reads:
   when the trio is on its normal jobs (in-process state, no game reads);
 - `GET /report/characters` — the crew's live data (position, HP, gold,
   wisdom, task, inventory, skill levels — one free read per member);
-- `GET /report/bank` — the shared bank's contents, biggest stacks first;
+- `GET /report/bank` — the shared bank's contents, biggest stacks first (the local bank state, #17);
 - `GET /report/errors` — the persisted API error log (newest first) with the
   full context of every failed call, for fixing issues after the fact;
 - `GET /report/history?limit=&character=` — the crew's activity history: the
@@ -682,9 +685,9 @@ Landed: `pilot/RaidService` (catalog scheduler + per-pass step),
 start-of-pass housekeeping, the JobEngine priority (a raid outranks world
 events for the trio) and the BootRoutine start-up step.
 
-Follow-ups: the first live run (the next opening is 2026-12-09 21:00 UTC
-for `god_of_the_sun`) is the last validation; anything it surfaces is
-treated as a bug (logged and pinned in [bugs.md](bugs.md)). The run state is
+Follow-ups: no live validation is planned (deliberately not pursued); anything
+a live run surfaces is treated as a bug (logged and pinned in
+[bugs.md](bugs.md)). The run state is
 exposed to the front-end on `GET /report/raids` (#6): raid/boss codes and
 names, phase (PREPARING/FIGHTING/RESTING/DONE), leader, participants,
 ready/rested sets, fight count, arming time, target map and the gate's
@@ -903,10 +906,16 @@ Decisions:
   same reset wait in parallel; a longer reset arriving mid-wait extends it.
   One wait is capped at `rate-limit-max-wait` (5 min), so an hour-window reset
   is re-checked in chunks instead of parking a loop for an hour.
-- **Clock skew:** a fixed 250 ms margin pads every computed wait (same as the
-  timegate); the server-clock alignment question stays open.
+- **Server clock alignment (landed):** `ServerClock` is the local clock plus
+  an offset learned from `GET /`'s `server_time` (the server time minus the
+  local midpoint of the call, so the round trip is split evenly; a later read
+  adjusts the offset by its residual instead of resetting it). One instance is
+  shared by every `CharacterTimegate` and the pacer, so cooldowns and window
+  resets are computed on the server's timeline. Boot aligns it as its first
+  read (#1), and every later server-status read re-aligns. The 250 ms margin
+  stays as a jitter allowance around the aligned clock.
 
-Open question: server clock alignment instead of the fixed margin?
+Open questions: none.
 
 ## 14. Teleportation
 
@@ -938,9 +947,9 @@ Only the inventory is travel stock: an equipped utility potion is a combat
 loadout, not travel supply. Item conditions are checked against the snapshot
 when they can be answered locally; the game enforces the rest. The teleport
 stock is the `ConsumableCatalog` object (see [objects.md](objects.md)): the
-production `GameConsumableCatalog` scans the consumable catalog once and
-caches code → destination, and the inert `Empty` source keeps movement
-working (it just walks) where travel isn't the subject.
+production `GameConsumableCatalog` scans the item catalog once (consumable and
+utility types) and caches code → destination, and the inert `Empty` source
+keeps movement working (it just walks) where travel isn't the subject.
 
 **Travel stock (landed).** The fighter's task cycle keeps potions on the
 character instead of banking them: when a task completes, `ConsumableStockService`
@@ -1054,100 +1063,246 @@ reorder the ranking.
 
 ## 17. Persistent bank state
 
-**Status:** planned (stub)
+**Status:** done (v1) — the bank cache persists; reservations stay open
 
-Persist what survives a restart: bank quantities in Mongo (so the
-`/my/bank/items` quota is not drained on every read) and reservations so
-two characters never withdraw the same stack. `main` persists the bank cache
-and reserves in memory; `v2` re-reads the bank live and keeps the work queue
-in memory. Overlaps #4's in-memory queue design and #12's restart-survival
-question.
+The bank is the crew's shared cupboard and a pass reads it many times (banked
+progress before/after, gear checks, crafting shortfalls): re-reading
+`/my/bank/items` every time drained the data quota. The bank is now cached
+locally in Mongo, one document per account.
 
-Decided so far: nothing local survives a restart except what the game server
-keeps (the fighter's task) — reservations and the work queue reset.
-Open questions: are in-memory reservations with an expiry enough, or must
-they persist too? Does work-queue persistence ride along or stay separate?
+- **The collection** — `bank_state` (`bank/BankStateRecord`): `items` (item
+  code → quantity), `gold`, `syncedAt`. One document, id `account`, replaced
+  atomically on a full sync. Served by `bank/MongoBankState`; `BankService`
+  exposes it as `contents()` / `gold()`, so every caller (the report API
+  included) reads locally.
+- **One sync per process** — the first bank interaction of a process reads the
+  whole bank once (all `/my/bank/items` pages + `/my/bank` for gold), persists
+  it and flips the in-process flag; afterwards Mongo alone answers. A restart
+  pays one free read, never a per-read cost (`main` syncs unconditionally
+  every boot; the lazy first touch is the same read without a boot hook).
+- **Kept exact by the actions themselves** — every successful deposit or
+  withdrawal applies its server-confirmed delta to the local state under one
+  mutex: the moved `items` of the response and the gold amount. Deltas are
+  order-independent, unlike the response snapshots (parallel characters can
+  get responses out of order).
+- **Resync is the repair path** — any failed bank call resyncs the collection
+  from the game before rethrowing the original error (a failure is the signal
+  the cache may have drifted: GE fills, pending items delivered to the bank,
+  an out-of-process change). A resync failure is logged, never masking the
+  bank error, and a state-write failure is logged and leaves the next read to
+  resync. It should not happen, but the game is authoritative.
+- **No reservations yet** — two characters can still race for the same stack;
+  the cache only makes the reads free and exact. The work queue stays
+  in-memory: only the bank cache survives a restart (a cache, not source of
+  truth).
+
+Decided: **withdraw reservations do not persist** through an app reset (in
+memory, with an expiry, is enough) and **neither does the work queue** — a
+restart rebuilds it from the live state (the requester reconciles its chunks
+every pass). Only the bank cache is persisted.
+
+Open questions: none.
 
 ## 18. Front-end push channel
 
-**Status:** planned (stub)
+**Status:** done (v1)
 
-Push instead of poll for the front-end: SSE or a WebSocket (STOMP on
-`main`) once the report API's polling gets heavy. `v2` is polling-only
-today and names this as a follow-up in the report API (#6).
+Server-sent events (SSE) from the report API to the front-end: the browser
+subscribes once and receives state as it changes, instead of polling. The
+channel is one-way (server → browser); everything the front sends stays
+plain HTTP on the existing REST endpoints (#10–#12).
 
-Open questions: SSE vs WebSocket? Push every snapshot or only deltas?
+Decisions:
+- **SSE, not WebSocket** (the stub's first question). The front only needs
+  push; its writes are already REST. SSE is native in the browser
+  (`EventSource`), reconnects on its own, rides plain HTTP (no protocol
+  upgrade, so the deployment's reverse proxy needs no special route), and
+  Spring MVC serves it with `SseEmitter` (the app is servlet-based, not
+  reactive). A WebSocket/STOMP channel would add a dependency and a
+  bidirectional channel nothing uses.
+- **Snapshots, never deltas** (the second question). Every event carries a
+  complete state the client replaces wholesale: for a character, the entire
+  character object the backend already receives from the game websocket
+  (`account_log`'s `content.character` — the shape `artifacts-front`'s
+  `ArtifactsCharacter` already mirrors). Everything about a character is in
+  one object, a few KB per event. The client keeps no merge logic, applies
+  one assignment, and a missed or late event can never leave it out of sync
+  (the next snapshot heals it). No diffing code on either side. Deliberately
+  not the reduced `CharacterStatus` view: the stream is a transport swap for
+  the live UI, not a UI rewrite; the polled pages keep their display DTOs.
+- **One-way stream, HTTP writes.** Commands (GE, merchant, gather, fight,
+  grind, group-up) keep their typed REST endpoints (#10–#12); nothing is
+  ever sent up the stream.
+- **The stream adds no game reads.** The snapshot state is fed by what the
+  world listener (#5) already receives: every `account_log` carries the
+  character's full state, so the stream re-publishes it. On subscribe (or
+  after a restart, before any log arrived) the initial snapshot falls back
+  to one fresh free read per missing member through the normal rate-limit
+  pacer (#13).
+- **Endpoint and events.** `GET /report/stream` (`text/event-stream`):
+  `event: character` with the full character JSON as `data:` — one event per
+  roster member on connect, then one per later `account_log` of that member.
+  A heartbeat comment every 30 s and a `retry:` hint keep proxies from
+  closing an idle stream. Other report surfaces (queue, raids, history, …)
+  keep polling in v1 and may join later as new event names, each carrying
+  the same JSON as its REST endpoint.
+- **Reconnect is the client's job.** `EventSource` retries by itself; since
+  every event is a full snapshot, no `Last-Event-ID` replay buffer is
+  needed. A dead stream degrades to the existing polling (#6).
+- **Slow clients are dropped, not buffered for everyone.** A failed or
+  timed-out emitter is removed; the browser reconnects and gets a fresh
+  snapshot. Skipping intermediate snapshots is always safe, which is what
+  makes this policy trivial.
+- **No auth**, like the rest of the report API (#6): behind the deployment's
+  reverse proxy.
+
+Landed: `realtime/CharacterSnapshotStore` (the full character per member, fed
+by the world listener's `account_log`), `report/ReportStreamService` (the
+subscriber registry, the shared heartbeat that drops dead clients, the
+payload encoder keeping defaults and nulls for the front's shape) with its
+`SseSubscriber`, and `GET /report/stream` on `ReportController`. Pinned by
+`CharacterSnapshotStoreTest`, `ReportStreamServiceTest` (initial snapshot,
+full replacement, dead-client drop, payload shape, SSE wire format) and the
+world-listener test that an `account_log` feeds the store. The front-end half
+is tracked in the artifacts-front repo's roadmap (`docs/roadmap.md`): its SSE
+client, snapshot store and UI wiring are in place (build + lint green), live
+verification pending.
+
+Open questions: none blocking.
 
 ## 19. Simulation endpoint
 
-**Status:** planned (stub)
+**Status:** done
 
-Expose the battle simulator over HTTP as `main` does: a remote (upstream)
-simulation with an optional bank-gear overlay, and a local Monte-Carlo with
-`runs` and `includeLogs` parameters. `v2` has the simulator and the
-standalone harness but no controller.
+`POST /simulation/local` (`simulation/SimulationController` → `SimulationService`)
+exposes the battle simulator over HTTP. The body is a `SimulationRequest`:
+`character` and `monster` codes, `runs` (default 100, max 10 000), an optional
+`seed` for a reproducible batch, `includeLogs` to keep the sample battle's
+narration, an optional `gear` overlay (equipment slot → item code, applied on
+top of the live snapshot by `GearEffects.withGear`) and an optional `potions`
+utility loadout replacing the equipped one. The response is the flattened
+aggregate report (`SimulationView`: win rate, HP left, turns to win,
+consumables, XP/gold/drops and the sample battle). It makes only free game
+reads and no game action, so the front can fire as many runs as it wants.
+
+The upstream `simulation/fight` relay is not exposed: the front launches local
+batches. The front-end's own simulation launcher lives in its repository's
+roadmap.
 
 ## 20. Metrics coverage
 
-**Status:** planned (stub)
+**Status:** done
 
-Metrics beyond the API-error counter: API latency/rate, pass and mission
-durations, loop/thread gauges, combat outcomes, world-event counters, with
-the Grafana panels that read them. `main` exposes all of these; `v2` only
-exposes `artifa.api.errors`.
+Metrics beyond the API-error counter, in one facade
+(`observability/ArtifaMetrics`) so every call site names a metric the same
+way and every tag stays bounded (roster names, order kinds, outcomes, chunk
+states). Timers publish a percentile histogram, so Grafana reads p95s with
+`histogram_quantile`, not just means. A no-op instance keeps plain-Kotlin
+callers (tests, the simulation harness) inert; recording is best-effort and
+never fails the call it measures.
+
+- **API latency/rate** — `artifa.api.calls` (timer, `method` + `outcome`:
+  `success`/`error`/`rate_limited`/`network`) per attempt in `GameApiHttp`;
+  `artifa.api.errors` stays the error counter.
+- **Pass durations** — `artifa.pass.duration` (timer, `character`, `kind` =
+  `manual`/`raid`/`event`/`group_up`/`endgame`/`job`, `outcome` =
+  `done`/`interrupted`/`cancelled`/`failed`) around the one priority step
+  that ran, in `JobEngine`; a failure never inherits the label of a step
+  never reached.
+- **Mission durations** — `artifa.manual.order.duration` (timer, `order`,
+  `outcome`) per manual order run in `ManualTaskService`.
+- **Combat outcomes** — `artifa.combat.fights` (counter, `result`
+  `win`/`loss`, `mode` `solo`/`group`/`raid`), counted where the fight result
+  is seen (`CombatService`, plus the group-up and raid call sites).
+- **World-event counters** — `artifa.world.events` (counter, `type`, plus
+  `undecoded`) and `artifa.world.reconnects`, in `WorldListener`.
+- **Loop/thread gauges** (`observability/EngineMetrics`, read live at scrape
+  time): `artifa.loops.running`, `artifa.loop.running{character}`,
+  `artifa.manual.queue.depth`, `artifa.world.events.active`,
+  `artifa.world.listener.running`, `artifa.workqueue.chunks{state}`.
+
+The Grafana dashboard (`monitoring/grafana/dashboards/artifa-overview.json`)
+carries the panels that read all of it: API rate/latency/errors, passes by
+kind/outcome/p95, loops per character, combat outcomes, world events and
+reconnects, manual orders (rate and p95), queue depth, active events,
+listener state and work-queue chunks. Alerting stays a deployment concern
+(docs/deployment.md).
 
 ## 21. Alchemist production & potion stock
 
-**Status:** planned (stub)
+**Status:** done (stock v1) — potion reserve maintained; cooking and the leveling planner stay open
 
 From starter gatherer to the crew's consumables supplier. Aerith
-(`ALCHEMIST_COOK`) currently fills bags at `sunflower_field` and banks them
-raw (`AlchemistCookJob`, `product = null`); this chapter details the
-crafting side of the role, the "alchemist product" backlog line.
+(`ALCHEMIST_COOK`) kept filling bags at `sunflower_field` and banking them
+raw (`AlchemistCookJob`, `product = null`); this chapter added the crafting
+side of the role, the "alchemist product" backlog line.
 
-`main`'s alchemist:
-- cooks banked resources into food;
-- restocks teleport potions (bank stock under 50 → craft up to 100);
-- keeps a stock target (~400) of every potion once max level, healing
-  potions and antidotes before that;
-- levels alchemy by crafting the best potion its level allows, and
-  cooking/fishing with fish-based food;
-- in between: the crafter's open gathering pool, item tasks at max level,
-  achievements at crafter max.
+The stock policy (v1, the crew's reserve in the bank):
+- **Every potion is stocked**, whatever its item type: the catalog scan reads
+  both `consumable` (teleport potions) and `utility` (combat potions) and
+  keeps every `potion` subtype entry.
+- **Targets per kind, not one global level**: 400 for healing potions
+  (`restore` / `splash_restore`), 200 for teleport potions, 100 for every
+  other potion (boosts, antidotes, …). A potion with several effects takes
+  the first matching kind, healing first.
+- **Half is the trigger**: a kind enters restock only when its stock is
+  *strictly below* 50% of its target, and the refill then runs to the target
+  (no over-craft: the missing count is capped by the target). The in-memory
+  hysteresis keeps a started refill going past half; a restart resumes from
+  the half trigger, and a kind that cannot brew 3 times in a row is released.
+- **Most depleted first, one kind per pass**: a started refill goes before a
+  new trigger, and the next pass continues, so the loop stays responsive and
+  every brew is a bounded action.
+- **At most 20 units per pass** (`MAX_CRAFTS_PER_PASS`) and never more than the
+  bank can pay for right now; when the bank holds none of a material, the full
+  batch is requested so the material ladder acquires it ahead.
+- **Only what she can brew**: a potion with no recipe or above her alchemy /
+  cooking level is skipped (the recipe-less `diabolic_elixir` waits for
+  another source).
+- **Materials go through the crafter's ladder** (`MaterialCrafter`, the
+  `CraftProgressionService.craft` seam): bank first, delegate what the crew
+  gathers, gather or merchant-buy the rest. A delegated alchemy material is a
+  chunk for Aerith herself; the pass then falls through to the starter
+  gathering, which serves the chunk, and the next pass brews.
 
-`v2` already has the ingredients: crafting services (#8), bank-first
-production (`ProductionService.craftFromBank`), the bank read
-(`BankService.contents()`) and the simulator's potion model (#7) that
-`PotionResolver` uses to decide what a boss/raid gate needs. What is missing
-is the planner: what to brew, at which stock target, and when.
+Landed: `ConsumableCatalog.potions` (+ `Potion` / `PotionKind`),
+`PotionStockPlanner` (the pure policy), `ConsumableStockService.restockPotions`
+and the `AlchemistCookJob` pass order (stock first, starter gathering after).
+`MaterialCrafter` is also the seam the achievement worker could reuse.
 
-Open questions: which potions (and how many) are worth stocking per gate
-(targets per potion or one global level)? Does the role take work from the
-crafter's material queue like the gatherers, or from its own stock
-thresholds? Who owns cooking vs alchemy leveling? Teleport potions only
-become usable in movement once #14 lands.
+Still open: the leveling planner (craft the best potion her level allows when
+no stock needs her) instead of the plain sunflower gathering fallback.
+
+**Food stock (planned, with #22):** keep food stocked like potions, sourced by
+fishing and cooking, and cook what the bank already holds (wolf meat and other
+ingredients) instead of only brewing from scratch. The stock policy (targets,
+half-trigger, one kind per pass) is the potion one generalized to food.
 
 ## 22. Consuming food instead of resting
 
-**Status:** planned (stub)
+**Status:** landed (recovery); cooking supply is #21
 
-Replace the crew's rest stops with food. Every place that rests today (the
-fighter's task cycle below 55% HP, #3; fight-at-nearest, #8; the raid
-cadence between fights, #9) could instead consume a healing item from the
-bag: `v2` only rests (`CombatService.rest`), while `main` folds healing
-items into its rest path. The supply side is #21: what the alchemist cooks
-is what the crew eats.
+Every rest stop now recovers through `CombatService.recover`: carried food is
+eaten first, and rest only heals what it could not cover. The planner eats the
+smallest total heal that still covers the missing HP (an exact combination
+beats overshooting with a stronger food); when the bag cannot cover it, every
+useful unit is eaten and one rest heals the remainder. Food that heals to full
+skips the rest (and its HP-proportional cooldown) entirely; a character at
+0 HP rests directly. Callers: the fighter's task cycle (#3), fight-at-nearest
+(#8), raid prep and post-fight rest (#9), world-event fights.
 
 **Provisioning v1 (landed).** The fighter takes food for a fighting task:
 after equipping its gear, when it carries none, `ConsumableStockService`
 withdraws one stack of the bank's highest-heal food (up to 10 units), walking
 to a bank only when the bank actually has food. Leftover food is banked at
-task end like the rest of the loot. Actually consuming it (instead of
-resting) is what remains below.
+task end like the rest of the loot.
 
-Open questions: which food (best heal per cooldown, or cheapest in bank
-stock)? Does using food share the action cooldown with rest, or is it free
-between actions? Carried stock vs a bank trip when the bag runs out? Does
-the simulator (#7) need a food model for the gates to price it?
+Decided: **carried stock only** — when the food bag runs out, the character
+rests for the remainder instead of tripping to a bank; revisit if that ever
+hurts.
+
+Open questions: does using food share the action cooldown with rest, or is it
+free between actions? Does the simulator (#7) need a food model for the gates
+to price it?
 
 

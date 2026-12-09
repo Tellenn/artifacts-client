@@ -39,17 +39,10 @@ class BattleSimulator(private val gameApi: GameApi) {
 		val monster = async { gameApi.docs.monsters.get(monsterCode) }
 		val potions = async {
 			val snapshot = character.await()
-			utilityStacks(snapshot).map { (code, quantity) ->
+			snapshot.utilityStacks().map { (code, quantity) ->
 				EquippedPotion.fromItem(gameApi.docs.items.get(code), quantity)
 			}
 		}
 		BattleData(character.await(), monster.await(), potions.await())
 	}
-
-	/** The character's utility slots as (item code, equipped quantity), blanks skipped. */
-	private fun utilityStacks(character: Character): List<Pair<String, Int>> =
-		listOf(
-			character.utility1Slot to character.utility1SlotQuantity,
-			character.utility2Slot to character.utility2SlotQuantity,
-		).filter { (code, _) -> code.isNotBlank() }
 }

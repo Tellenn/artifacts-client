@@ -210,6 +210,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
   per-character gold/drops (potions not simulated in team fights).
 - Live combatant fetch; standalone dev harness; upstream simulation endpoint wired
   but unused.
+- HTTP simulation endpoint: local Monte-Carlo for a character vs a monster with
+  gear and potion overlays (`POST /simulation/local`).
 
 ### Economy
 
@@ -248,7 +250,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
   `/events`, `/errors` (read-only polling).
 - Realtime game websocket listener: explicit subscriptions, unknown types dropped,
   capped exponential-backoff reconnect, report-only (no engine reactions).
-- Prometheus API-error counter; Grafana starter dashboard.
+- Prometheus metrics across API calls, passes, manual orders, combat and world
+  events, plus live gauges; Grafana overview dashboard.
 - Front-end lives in the separate `artifacts-front` repo behind a reverse proxy.
 
 ### Ops & deployment
@@ -317,9 +320,10 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Team/group battle simulation | 🟡 | ✅ | main simulates 1v1; v2 has N-vs-boss |
 | Simulation used in fight decisions | ✅ | ✅ | |
 | Remote upstream simulation used | ✅ | 🟡 | v2 wired, unused |
+| Simulation HTTP endpoint | ✅ | ✅ | main: remote + local; v2: local Monte-Carlo (`/simulation/local`) |
 | Boss-fight orchestration (roles, potions, repeats) | ✅ | 🟡 | |
 | Auto-loot / train / fight-for-item | ✅ | ❌ | v2 only fights tasks |
-| Combat metrics | ✅ | ❌ | |
+| Combat metrics | ✅ | ✅ | |
 
 ### Economy
 
@@ -358,7 +362,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | World routing graph | 🟡 | ✅ | v2 pre-renders grids and all-pairs chains |
 | API error log | ✅ | ✅ | |
 | World-event store | ❌ | ✅ | v2 only |
-| Persisted bank/queue state | ✅ | 🟡 | main persists bank cache; v2's queue is in-memory |
+| Persisted bank/queue state | ✅ | 🟡 | v2 persists the bank cache (#17); the work queue stays in-memory |
 
 ### Interfaces
 
@@ -369,8 +373,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Simulation HTTP endpoints | ✅ | ❌ | v2 has only the standalone harness |
 | Push channel to the front-end | ✅ | ❌ | v2 is polling-only (STOMP on main) |
 | Game websocket consumption | ✅ | ✅ | v2 adds persistence |
-| Metrics coverage | ✅ | 🟡 | v2 has API errors only |
-| Grafana dashboards | ✅ | ✅ | main's is richer |
+| Metrics coverage | ✅ | ✅ | |
+| Grafana dashboards | ✅ | ✅ | v2 provisions an overview dashboard |
 | Optional API-token security | ✅ | ❌ | |
 
 ### Ops & engineering
@@ -416,7 +420,9 @@ better and should not lose.
    retries), though it still uses a fixed skew margin where main aligns to the
    server clock.
 8. **Persistent work/bank state.** Main's gathering pool and bank cache survive
-   restarts; v2's chunk queue and reservations are in-memory and vanish on reboot.
+   restarts; v2 now persists the bank cache too (`bank_state`, roadmap #17) and
+   resyncs it from the game on a failed bank call, while its chunk queue and
+   reservations remain in-memory.
 
 ### 4.2 Medium impact
 
@@ -428,17 +434,15 @@ better and should not lose.
     mirrors maps only, so every read goes to the live API).
 13. **Front-end push channel** (STOMP/WebSocket) instead of polling.
 14. **Command and simulation REST endpoints** for operability and debugging.
-15. **Metrics coverage:** API latency, missions, thread gauges, combat and event
-    counters (v2 has an API-error counter only).
-16. **Bank-slot purchasing.**
-17. **Character step/objective context** for the UI.
+15. **Bank-slot purchasing.**
+16. **Character step/objective context** for the UI.
 
 ### 4.3 Low impact / polish
 
-18. Optional API-token security on the endpoints.
-19. Real-Mongo integration tests (main uses Testcontainers; v2 has none).
-20. Roaming combat behaviours (auto-loot, train, fight-for-item).
-21. Server-clock alignment instead of a fixed skew margin.
+17. Optional API-token security on the endpoints.
+18. Real-Mongo integration tests (main uses Testcontainers; v2 has none).
+19. Roaming combat behaviours (auto-loot, train, fight-for-item).
+20. Server-clock alignment instead of a fixed skew margin.
 
 ### 4.4 Already on v2's own backlog
 

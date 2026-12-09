@@ -54,13 +54,23 @@ from `ARTIFACTS_API_TOKEN`, and the game API base URL is baked into
   `management.endpoints.web.exposure.include: health,prometheus` in
   `application.yaml`). Prometheus scrapes it every 15s as job `artifa`
   (`monitoring/prometheus.yml`).
-- `artifa_api_errors_total` counts failed game API calls, tagged `method`
-  and `status` (`network` when no response arrived) — the metric twin of the
-  Mongo API error log (`GET /report/errors`).
-- Grafana auto-loads the Prometheus datasource and the starter dashboard
-  `monitoring/grafana/dashboards/artifa-overview.json` (up, CPU, heap,
-  HTTP rate, GC, Mongo command rate) — refine it in the UI; provisioning
-  reloads the file every 30s but UI edits are allowed (`allowUiUpdates`).
+- Application metrics (roadmap #20), all under the `artifa_` prefix:
+  `artifa_api_calls_seconds_*` (outgoing game API latency/rate by method and
+  outcome), `artifa_api_errors_total` (failed calls by method and status,
+  `network` when no response arrived — the metric twin of the Mongo API error
+  log, `GET /report/errors`), `artifa_pass_duration_seconds_*` (engine passes
+  by character, kind and outcome), `artifa_manual_order_duration_seconds_*`
+  (manual orders by kind and outcome), `artifa_combat_fights_total` (win/loss
+  by mode), `artifa_world_events_total` and `artifa_world_reconnects_total`,
+  plus the gauges `artifa_loops_running`, `artifa_loop_running`,
+  `artifa_manual_queue_depth`, `artifa_world_events_active`,
+  `artifa_world_listener_running` and `artifa_workqueue_chunks`.
+- Grafana auto-loads the Prometheus datasource and the overview dashboard
+  `monitoring/grafana/dashboards/artifa-overview.json` (up, CPU, heap, HTTP
+  rate, GC, Mongo command rate, game API rate/latency/errors, passes, loops,
+  combat, world events, manual orders and the work queue) — refine it in the
+  UI; provisioning reloads the file every 30s but UI edits are allowed
+  (`allowUiUpdates`).
 
 ## Operations
 

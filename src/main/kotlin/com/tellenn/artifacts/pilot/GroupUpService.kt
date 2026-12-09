@@ -10,6 +10,7 @@ import com.tellenn.artifacts.engine.GroupUpCall
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.observability.ArtifaMetrics
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.simulation.BattleEngine
@@ -41,6 +42,7 @@ class GroupUpService(
 	private val gear: TaskGearService,
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
+	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
 ) {
 
 	private val log = LoggerFactory.getLogger(GroupUpService::class.java)
@@ -97,6 +99,7 @@ class GroupUpService(
 		bus.startGroupUpFight()
 		val participants = call.participants - character.name
 		val result = gameApi.actions.characters.fight(character.name, participants)
+		metrics.combatFight(result.fight.result.name.lowercase(), "group")
 		bus.finishGroupUp()
 		val after = result.characters.firstOrNull { it.name == character.name }
 		log.info(

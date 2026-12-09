@@ -32,10 +32,10 @@ val TaskType.wireName: String
  *     coin) and re-drawn, at most [MAX_DRAWS] per pass; if none is fightable
  *     the pass ends, keeping the last task for the next pass;
  *  3. **fight** — after the gear is on, food is provisioned from the bank
- *     ([ConsumableStockService] — taken, not eaten yet: #22 consumes it),
- *     then walk to the monster's tile and fight until the task is done.
- *     Before every fight: below [REST_HP_RATIO] of max HP the character rests
- *     first (one rest heals to full);
+ *     ([ConsumableStockService]), then walk to the monster's tile and fight
+ *     until the task is done. Before every fight: below [REST_HP_RATIO] of
+ *     max HP the character recovers first ([CombatService.recover] eats
+ *     carried food, rests for the remainder);
  *  4. **collect + bank** — walk back to a tasks master, complete the task,
  *     then bank everything (loot, rewards) except the teleport potions,
  *     which are restocked to [ConsumableStockService.TELEPORTS_PER_KIND] of
@@ -147,12 +147,12 @@ class TaskManagementService(
 		return stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
 	}
 
-	/** Rest until the character is back above [REST_HP_RATIO] of max HP. */
+	/** Recover (food, then rest) until the character is back above [REST_HP_RATIO] of max HP. */
 	private suspend fun restIfWounded(character: Character): Character {
 		var current = character
 		while (current.hp < REST_HP_RATIO * current.maxHp) {
-			log.info("{} is at {}/{} HP — resting before the next fight.", current.name, current.hp, current.maxHp)
-			current = combat.rest(current)
+			log.info("{} is at {}/{} HP — recovering before the next fight.", current.name, current.hp, current.maxHp)
+			current = combat.recover(current)
 		}
 		return current
 	}

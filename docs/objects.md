@@ -84,7 +84,13 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 - **Represents:** account-wide item + gold storage (expandable slots).
 - **Upstream:** https://docs.artifactsmmo.com/concepts/inventory_and_bank/
-- **Status:** pinned — pinned (models `Bank`, `Gold`, `DataPage<SimpleItem>` bank items)
+- **Notes:** cached locally in the `bank_state` collection (roadmap #17): one
+  document per account (`items` code → quantity, `gold`, `syncedAt`), served
+  by `bank/MongoBankState` behind `BankService.contents()`/`gold()`. The cache
+  is kept exact by each bank action's server-confirmed delta, and any failed
+  bank call resyncs it from `/my/bank/items` + `/my/bank`. The game stays the
+  source of truth.
+- **Status:** pinned — pinned (models `Bank`, `Gold`, `DataPage<SimpleItem>` bank items; local `BankStateRecord` cache landed)
 
 ## NPC / merchant
 
@@ -317,6 +323,24 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   batch totals.
 - **Status:** pinned — produced by the batch runner.
 
+## SimulationRequest / SimulationView
+
+- **Represents:** one HTTP simulation order from the front-end and the
+  flattened report it gets back (roadmap #19). Local-only objects, no upstream
+  counterpart; they wrap [SimulationReport] for the wire.
+- **Shape:** the request names `character` and `monster` (upstream catalog
+  keys), `runs` (1–10 000), optional `seed`, `includeLogs`, a `gear` overlay
+  (equipment slot wire name → item code, applied on top of the live snapshot)
+  and an optional `potions` utility loadout (code + equipped quantity, at most
+  two stacks of at most 100). The view carries the aggregate fields plus
+  `losses` and `executionMillis`; its `sampleBattle.log` is empty unless logs
+  were asked for.
+- **Notes:** the front-end chooses the loadout (best bank gear for the
+  monster, or hand-picked) and this backend only simulates it. The endpoint
+  makes free game reads only (character, monster, item catalog) and never a
+  game action.
+- **Status:** pinned for the local endpoint (`POST /simulation/local`).
+
 ## EquippedPotion / PotionEffect / BattleData
 
 - **Represents:** the character's equipped utility potions — item effects
@@ -352,12 +376,13 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   `walk(current → target)`; the cheapest wins, and any reachable potion beats
   an unreachable walk.
 - **Notes:** `ConsumableCatalog` supplies the stock. The production
-  `GameConsumableCatalog` scans the consumable catalog once and caches
-  code → destination; `Empty` is the inert source (movement just walks).
+  `GameConsumableCatalog` scans the item catalog once (consumable and utility
+  types) and caches code → destination; `Empty` is the inert source (movement
+  just walks).
   Only the inventory is travel stock (equipped utility potions are a combat
   loadout). `ConsumableStockService` keeps it stocked: banking keeps the
-  carried potions and tops each kind back to 2 from the bank. Crafting the
-  potions themselves is #21.
+  carried potions and tops each kind back to 2 from the bank; the bank reserve
+  itself is the [PotionStock](#potion--potionstock-bank-reserve) (#21).
 - **Status:** pinned for movement v1 (roadmap #14).
 
 ## Food (fight stock)
@@ -369,9 +394,34 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   fighting task provisions after equipping its gear: when it carries no food,
   it takes one stack of the bank's highest-heal food, up to
   `ConsumableStockService.FOOD_TARGET` (10) units, walking to a bank only
-  when the bank actually has food.
-- **Notes:** consuming food instead of resting is #22; cooking it is #21.
-- **Status:** pinned for provisioning v1.
+  when the bank actually has food. `CombatService.recover` consumes it when
+  wounded: the least-wasteful units covering the missing HP are eaten first,
+  rest heals only the remainder.
+- **Notes:** cooking it is #21.
+- **Status:** pinned for provisioning v1 and recovery consumption (#22).
+
+## Potion / PotionStock (bank reserve)
+
+- **Represents:** one potion of the item catalog and the bank reserve kept for
+  it. A potion is any item of subtype `potion`, whatever its item type:
+  teleport potions are `consumable`, combat potions `utility`.
+- **Upstream:** the item catalog (`GET /items?type=consumable|utility`),
+  scanned once by `GameConsumableCatalog` and cached.
+- **Shape:** `Potion(item, kind)` with `kind` = `HEALING` (`restore` /
+  `splash_restore`), `TELEPORT` (`teleport`) or `OTHER` (boosts, antidotes, …),
+  first match in that order. `PotionStockPlanner` gives each kind a target:
+  400 healing, 200 teleport, 100 other; a kind enters restock when its bank
+  stock is strictly under half the target, then runs to the target
+  (hysteresis held in memory by `ConsumableStockService`), most depleted
+  first.
+- **Notes:** one kind is brewed per alchemist pass, at most 20 units
+  (`ConsumableStockService.MAX_CRAFTS_PER_PASS`) and no more than the bank can
+  pay right now; materials go through the crafter's ladder
+  (`MaterialCrafter`), so a delegated material waits for the bank while the
+  starter gathering serves the chunk. Recipe-less or over-level potions are
+  skipped.
+- **Status:** pinned for stock v1 (roadmap #21) — `PotionStockPlanner` and
+  `ConsumableStockService.restockPotions`, unit-tested.
 
 ## MonsterEffect
 

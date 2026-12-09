@@ -12,6 +12,7 @@ import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.status.ServerStatus
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
@@ -20,6 +21,7 @@ import com.tellenn.artifacts.realtime.WorldListener
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import com.tellenn.artifacts.world.WorldGraph
@@ -70,6 +72,22 @@ class BootRoutineTest {
 			val path = request.url.encodedPath.trimStart('/')
 			requests += path
 			when {
+				path == "" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ServerStatus.serializer()),
+						GameEnvelope(
+							ServerStatus(
+								version = "9.0.0",
+								serverTime = "2026-12-09T00:00:00.000Z",
+								maxLevel = 50,
+								maxSkillLevel = 50,
+								charactersOnline = 1,
+								rateLimits = emptyList(),
+							),
+						),
+					),
+				)
+
 				path == "my/rates" -> {
 					ratesCalls++
 					if (rejectFirstRates && ratesCalls == 1) {
@@ -146,7 +164,7 @@ class BootRoutineTest {
 		gameApi,
 		world,
 		CharacterInitializer(gameApi),
-		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi), EquipmentService(gameApi)),
+		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 		// No jobs: every roster character logs idle, so the boot script stays
 		// deterministic (loop behavior has its own JobEngineTest).
 		JobEngine(CharacterManager(), emptyList()),
@@ -166,8 +184,9 @@ class BootRoutineTest {
 		verify(listener).start()
 		verify(raids).start()
 		assertEquals(1, world.refreshes, "the world graph must be synced exactly once")
-		assertEquals("my/rates", requests.first(), "token validation must be the first call")
-		assertEquals("my/characters", requests[1], "the roster check must precede any character work")
+		assertEquals("", requests.first(), "the clock alignment read must be the first call")
+		assertEquals("my/rates", requests[1], "token validation must follow it")
+		assertEquals("my/characters", requests[2], "the roster check must precede any character work")
 		assertEquals(1, requests.count { it == "my/rates" })
 		rosterNames.forEach { name ->
 			assertEquals(

@@ -196,7 +196,7 @@ class MerchantService(
 	/** Everything the character can pay with right now: carried plus banked (items and gold). */
 	private suspend fun stock(character: Character): Map<String, Int> {
 		val stock = mutableMapOf<String, Int>()
-		stock[GOLD] = gameApi.docs.account.bank().gold + character.gold
+		stock[GOLD] = bank.gold() + character.gold
 		bank.contents().forEach { (code, quantity) -> stock.merge(code, quantity, Int::plus) }
 		character.inventory.filter { it.isOccupied }.forEach { stock.merge(it.code, it.quantity, Int::plus) }
 		return stock

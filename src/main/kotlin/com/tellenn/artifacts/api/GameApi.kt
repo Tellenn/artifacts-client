@@ -41,25 +41,34 @@ class GameApi internal constructor(
 	private val ownsHttp: Boolean,
 ) : AutoCloseable {
 
-	constructor(config: GameApiConfig) : this(
-		GameApiHttp(config),
-		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin),
+	/**
+	 * One [ServerClock] shared by the HTTP pacer and the per-character
+	 * timegates: a single alignment to the game server's clock (roadmap #13).
+	 */
+	private constructor(
+		clock: ServerClock,
+		config: GameApiConfig,
+		errorRecorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
+		interrupts: InterruptFlag = InterruptFlag(),
+		metrics: ApiCallMetrics = ApiCallMetrics.NONE,
+	) : this(
+		GameApiHttp(config, errorRecorder = errorRecorder, metrics = metrics, clock = clock),
+		CharacterTimegates(clock = clock, safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
 		ownsHttp = true,
 	)
+
+	constructor(config: GameApiConfig) : this(ServerClock(), config)
 
 	/** Production wiring: failed calls are persisted through [errorRecorder]. */
-	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder) : this(
-		GameApiHttp(config, errorRecorder = errorRecorder),
-		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin),
-		ownsHttp = true,
-	)
+	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder) : this(ServerClock(), config, errorRecorder)
 
-	/** Production wiring with the shared interrupt flag the group-up coordinator sets. */
-	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder, interrupts: InterruptFlag) : this(
-		GameApiHttp(config, errorRecorder = errorRecorder),
-		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
-		ownsHttp = true,
-	)
+	/** Production wiring with the shared interrupt flag the group-up coordinator sets, and call metrics. */
+	constructor(
+		config: GameApiConfig,
+		errorRecorder: ApiErrorRecorder,
+		interrupts: InterruptFlag,
+		metrics: ApiCallMetrics,
+	) : this(ServerClock(), config, errorRecorder, interrupts, metrics)
 
 	/** Alternate wiring (e.g. tests with a mock transport): the HTTP base is owned by the caller. */
 	constructor(config: GameApiConfig, http: GameApiHttp) : this(

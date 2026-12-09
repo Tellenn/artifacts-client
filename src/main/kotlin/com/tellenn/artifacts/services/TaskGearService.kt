@@ -9,6 +9,7 @@ import com.tellenn.artifacts.api.model.shared.ItemSlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.BattleSimulator
+import com.tellenn.artifacts.simulation.GearEffects
 import com.tellenn.artifacts.simulation.SimulationReport
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -114,7 +115,7 @@ class TaskGearService(
 				val catalog = catalogFor(data.character, wisdomSet.values + combatSet.values)
 				val worn = wornCodes(data.character).map { catalog.getValue(it) }
 				val wisdom = BattleEngine.runSimulation(
-					character = adjusted(
+					character = GearEffects.withGear(
 						data.character,
 						removed = worn,
 						added = wisdomSet.values.distinct().map { catalog.getValue(it) },
@@ -124,7 +125,7 @@ class TaskGearService(
 					iterations = SIM_BATTLES,
 				)
 				val combat = BattleEngine.runSimulation(
-					character = adjusted(
+					character = GearEffects.withGear(
 						data.character,
 						removed = worn,
 						added = combatSet.values.distinct().map { catalog.getValue(it) },
@@ -203,39 +204,6 @@ class TaskGearService(
 	private suspend fun catalogFor(character: Character, codes: Collection<String>): Map<String, Item> =
 		(wornCodes(character) + codes).filter { it.isNotBlank() }.distinct()
 			.associateWith { equipment.item(it) }
-
-	/**
-	 * The character's stats with [removed] gear effects taken off and
-	 * [added] applied — how the game aggregates equipping. Stat effects
-	 * (attacks, damage bonuses, resistances, HP pool, haste, crit, wisdom)
-	 * are modeled; unknown effect codes are ignored.
-	 */
-	private fun adjusted(base: Character, removed: List<Item>, added: List<Item>): Character {
-		val deltas = mutableMapOf<String, Int>()
-		removed.forEach { it.effects.forEach { deltas.merge(it.code, -it.value, Int::plus) } }
-		added.forEach { it.effects.forEach { deltas.merge(it.code, it.value, Int::plus) } }
-
-		fun delta(code: String): Int = deltas[code] ?: 0
-		return base.copy(
-			attackFire = base.attackFire + delta("attack_fire"),
-			attackEarth = base.attackEarth + delta("attack_earth"),
-			attackWater = base.attackWater + delta("attack_water"),
-			attackAir = base.attackAir + delta("attack_air"),
-			dmg = base.dmg + delta("dmg"),
-			dmgFire = base.dmgFire + delta("dmg_fire"),
-			dmgEarth = base.dmgEarth + delta("dmg_earth"),
-			dmgWater = base.dmgWater + delta("dmg_water"),
-			dmgAir = base.dmgAir + delta("dmg_air"),
-			resFire = base.resFire + delta("res_fire"),
-			resEarth = base.resEarth + delta("res_earth"),
-			resWater = base.resWater + delta("res_water"),
-			resAir = base.resAir + delta("res_air"),
-			maxHp = base.maxHp + delta("hp"),
-			haste = base.haste + delta("haste"),
-			criticalStrike = base.criticalStrike + delta("critical_strike"),
-			wisdom = base.wisdom + delta("wisdom"),
-		)
-	}
 
 	private fun sameCodes(a: Map<ItemSlot, String>, b: Map<ItemSlot, String>): Boolean = a == b
 
