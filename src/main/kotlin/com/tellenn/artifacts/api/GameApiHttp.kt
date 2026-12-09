@@ -20,6 +20,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.serializer
 import org.slf4j.LoggerFactory
+import java.time.Duration
 import java.time.Instant
 import java.util.Base64
 import kotlin.coroutines.cancellation.CancellationException
@@ -45,6 +46,7 @@ class GameApiHttp(
 	@PublishedApi internal val json: Json = DEFAULT_JSON,
 	@PublishedApi internal val client: HttpClient = defaultClient(config),
 	@PublishedApi internal val errorRecorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
+	private val pacer: RateLimitPacer = RateLimitPacer(),
 ) : AutoCloseable {
 
 	suspend inline fun <reified T> get(path: String, params: Map<String, String?> = emptyMap()): T =
@@ -119,9 +121,15 @@ class GameApiHttp(
 		}
 
 	/**
-	 * [execute], recording transport failures first: a thrown network error is
-	 * an API error too (no response, hence no status). Coroutine cancellation is
-	 * not an API failure and is never recorded.
+	 * [execute], behind the shared rate-limit gate and recording transport
+	 * failures first: a thrown network error is an API error too (no response,
+	 * hence no status). Coroutine cancellation is not an API failure and is
+	 * never recorded.
+	 *
+	 * A 429 is not spammed back: the first one of the call is recorded (the
+	 * `api_errors` alert), every caller is parked until the window resets
+	 * (header-driven, see [RateLimitPacer]), then the call retries up to
+	 * [GameApiConfig.rateLimitRetries] times before failing.
 	 */
 	@PublishedApi
 	internal suspend fun executeOrRecord(
@@ -130,14 +138,44 @@ class GameApiHttp(
 		params: Map<String, String?>,
 		body: String?,
 		authorization: String? = null,
-	): HttpResponse = try {
-		execute(method, path, params, body, authorization)
-	} catch (cancelled: CancellationException) {
-		throw cancelled
-	} catch (failure: Exception) {
-		recordFailure(method, path, params, body, statusCode = null, responseText = null, error = null, failure = failure)
-		throw failure
+	): HttpResponse {
+		var attempt = 0
+		while (true) {
+			pacer.await()
+			val response = try {
+				execute(method, path, params, body, authorization)
+			} catch (cancelled: CancellationException) {
+				throw cancelled
+			} catch (failure: Exception) {
+				recordFailure(method, path, params, body, statusCode = null, responseText = null, error = null, failure = failure)
+				throw failure
+			}
+			if (response.status.value != RATE_LIMIT_STATUS) {
+				// Proactive pacing: an exhausted window header parks everyone until reset.
+				pacer.paceFrom(response.headers, config.rateLimitMaxWait)
+				return response
+			}
+			val text = response.bodyAsText()
+			val error = decodeError(text)
+			val wait = pacer.waitFor(response.headers, backoff(attempt), config.rateLimitMaxWait)
+			// Alert once per rate-limited call: the first 429 is the episode.
+			if (attempt == 0) recordFailure(method, path, params, body, RATE_LIMIT_STATUS, text, error, null)
+			pacer.pause(wait)
+			if (attempt >= config.rateLimitRetries) {
+				log.warn("Rate limited on {} {}: retries exhausted, failing after the shared wait.", method.value, path)
+				throw GameApiException(RATE_LIMIT_STATUS, error)
+			}
+			attempt += 1
+			log.warn(
+				"Rate limited on {} {}: waiting {} before retry {}/{}.",
+				method.value, path, wait, attempt, config.rateLimitRetries,
+			)
+		}
 	}
+
+	/** Exponential fallback when the server sends no rate-limit information: 1s, 2s, 4s… capped. */
+	private fun backoff(attempt: Int): Duration =
+		Duration.ofSeconds(1L shl attempt.coerceAtMost(5)).coerceAtMost(MAX_BACKOFF)
 
 	/**
 	 * Stores everything about a failed call through [errorRecorder] (no-op by
@@ -202,6 +240,12 @@ class GameApiHttp(
 
 		private const val MAX_STORED_CHARS = 8192
 		private const val MAX_STORED_STACK = 8192
+
+		/** The game's "too many requests" status (rate limit exceeded). */
+		const val RATE_LIMIT_STATUS = 429
+
+		/** Ceiling for the header-less exponential backoff. */
+		val MAX_BACKOFF: Duration = Duration.ofSeconds(30)
 		private val CHARACTER_PATH = Regex("^my/([^/]+)/action/")
 		val DEFAULT_JSON: Json = Json {
 			ignoreUnknownKeys = true

@@ -64,8 +64,8 @@ Decisions:
   [game-api.md](game-api.md)).
 
 Open question left: none blocking; `GET /my/rates` is wired for monitoring, and
-global rate-limit pacing is tracked in #13 (the parallel-boot 429 is an open bug
-in [bugs.md](bugs.md)).
+global rate-limit pacing landed in #13 (the parallel-boot 429 is fixed, see
+[bugs.md](bugs.md)).
 
 ## 3. Character engine (control loops)
 
@@ -882,17 +882,31 @@ ergonomics all landed; persistence stays #17's question).
 
 ## 13. Rate-limit resilience
 
-**Status:** planned (stub)
+**Status:** done (v1)
 
-Global pacing and retry beyond the per-character timegate: proactive
-rate-limit-header pacing, 429 retry with backoff, and the open 429 bug on
-parallel boot bank reads (a fix needs its `docs/bugs.md` entry and a
-regression test). `main` paces from headers and retries 429s; `v2` retries
-499 only and uses a fixed clock-skew margin. This chapter owns the rate-limit
-work: the OPEN 429 entry in [bugs.md](bugs.md) is its first tracked instance.
+Global pacing and retry beyond the per-character timegate. The API's buckets
+(account, data, action, simulation) are per-IP limits, so the five character
+loops and the boot's parallel reads share one process-wide `RateLimitPacer`.
 
-Open questions: per-process token bucket vs header-driven pacing? Server
-clock alignment instead of the fixed margin?
+Decisions:
+- **Header-driven pacing, not a token bucket** (the old open question): every
+  response carries `X-RateLimit-{Limit,Remaining,Reset}-{second,minute,hour}`
+  with epoch-second resets (verified live). A window reporting zero remaining
+  parks every caller until it resets.
+- **429 = alert once, wait, retry.** The first 429 of a call is recorded in
+  `api_errors` (and increments `artifa.api.errors{status=429}`), every caller
+  is parked for `Retry-After` (when sent) or the furthest exhausted window
+  reset or exponential backoff (1s, 2s, 4s…), and the call retries up to
+  `rate-limit-retries` (3). Past that it fails and the job loop's 10-minute
+  policy takes over.
+- **A wait is a shared deadline, never a queue:** parallel callers with the
+  same reset wait in parallel; a longer reset arriving mid-wait extends it.
+  One wait is capped at `rate-limit-max-wait` (5 min), so an hour-window reset
+  is re-checked in chunks instead of parking a loop for an hour.
+- **Clock skew:** a fixed 250 ms margin pads every computed wait (same as the
+  timegate); the server-clock alignment question stays open.
+
+Open question: server clock alignment instead of the fixed margin?
 
 ## 14. Teleportation
 

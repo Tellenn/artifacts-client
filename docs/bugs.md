@@ -42,7 +42,7 @@ yet.
 - **Regression test:** `JobInitializerTest` "a full inventory is banked
   before the starter stick is unequipped".
 
-## 2026-12-07 — OPEN: 429 rate limit on the parallel bank read during boot
+## 2026-12-07 — 429 rate limit on the parallel bank read during boot
 
 - **Symptom:** captured by the new API error log: `GET my/bank/items` →
   `429 Rate limit exceeded: 10 per 1 second` while the boot routine ran the
@@ -50,8 +50,14 @@ yet.
 - **Root cause:** no global rate-limit pacing (roadmap #2 deliberately
   skipped it for 5 characters); the account-wide bank read paginates while
   five characters act at once.
-- **Fix:** none yet — needs global pacing or a 429 retry policy.
-- **Regression test:** none yet (pending the fix).
+- **Fix:** `RateLimitPacer` (roadmap #13): every call waits on one shared
+  gate. A 429 is recorded once in `api_errors` (the alert), all callers are
+  parked until the window resets (`Retry-After`, else `X-RateLimit-Reset-*`,
+  else exponential backoff) and the call retries up to 3 times; exhausted
+  window headers also pace proactively before the next request.
+- **Regression test:** `RateLimitRetryTest` "a 429 parks the parallel calls
+  too instead of letting them spam" (plus the pacer unit tests in
+  `RateLimitPacerTest`).
 
 ## 2026-12-07 — Restart during a cooldown hit 499 (no memory across processes)
 

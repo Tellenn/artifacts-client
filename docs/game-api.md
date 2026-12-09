@@ -43,6 +43,12 @@ quote the upstream page rather than paraphrasing it loosely.
 - **Every action's data payload embeds the cooldown** (`total_seconds`, `remaining_seconds`,
   `started_at`, `expiration`, `reason`) — the per-character timegate consumes it.
 - Our current rate limits are visible via `GET /my/rates`.
+- **Rate limits** are per IP, in shared buckets (`account`, `data`, `action`,
+  `simulation`; `assistant` daily for members). A `429 Too Many Requests` means
+  one bucket is exceeded. Every response carries
+  `X-RateLimit-{Limit,Remaining,Reset}-{second,minute,hour}` (epoch-second
+  resets, verified live 2026-12) so a client can pace instead of retrying
+  blindly; `Retry-After` is not sent today.
 
 ## Websocket (realtime) — verified 2026-12
 
@@ -69,6 +75,10 @@ quote the upstream page rather than paraphrasing it loosely.
   artifacts need the `-jvm` suffix (the plain ones are empty KMP umbrellas).
 - Layers under `com.tellenn.artifacts.api`:
   - `GameApiHttp` — common base: transport, auth, envelope/error unwrapping, `getDirect` for paged bodies.
+  - `RateLimitPacer` + `GameApiHttp` rate-limit gate (roadmap #13): one shared
+    pacer per client; exhausted-window headers and 429s park every caller until
+    reset, a 429 is recorded once in the API error log, then the call retries
+    (`artifa.game-api.rate-limit-retries|max-wait`).
   - `ActionApiBase` → `actions/` — every call goes through the per-character
     `CharacterTimegate` (one action at a time per character, waits out the cooldown,
     pads `cooldown-safety-margin` for clock skew).
@@ -77,8 +87,8 @@ quote the upstream page rather than paraphrasing it loosely.
     `GameApi.docs.*` (items, monsters, resources, maps, npcs, events, raids, tasks,
     achievements, effects, badges, skins, seasonRewards, characters, account,
     grandExchange, leaderboard, accounts, meta).
-- Config: `artifa.game-api.base-url|token|cooldown-safety-margin` in `application.yaml`
-  (token from `ARTIFACTS_API_TOKEN`).
+- Config: `artifa.game-api.base-url|token|cooldown-safety-margin|rate-limit-retries|rate-limit-max-wait`
+  in `application.yaml` (token from `ARTIFACTS_API_TOKEN`).
 
 ### Deliberately not wired
 

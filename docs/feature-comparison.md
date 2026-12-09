@@ -261,11 +261,12 @@ report API, and a local battle simulator shared by gates and gear decisions.
 
 - **In progress / deferred:** raids (deferred), world-event reactions and priority
   logic (delayed), team-fight potions, 5 unsimulated monster effects, splash potions,
-  global rate-limit pacing, loop resume across boots, report streaming (SSE/WS),
+  loop resume across boots, report streaming (SSE/WS),
   effect-quality gear choice, `gather N × item`, alchemist product,
   Grafana alerting.
-- **Known bug:** parallel bank reads during boot can hit 429; no fix and no regression
-  test yet.
+- **Fixed:** parallel bank reads during boot could hit 429; the shared
+  `RateLimitPacer` + 429 retry (roadmap #13) now paces the whole crew and is
+  pinned by `RateLimitRetryTest`.
 - **Doc drift:** the roadmap still calls the group-up trigger "remaining" (it is wired),
   the deployment doc calls the report routes "planned" (they exist), and the
   architecture doc calls the world-store boot hook "pending" (the boot routine calls
@@ -284,7 +285,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Typed game API client (auth, envelopes, errors) | ✅ | ✅ | |
 | Full gameplay action surface | ✅ | ✅ | v2 uses a subset in autonomy |
 | Per-character cooldown timegate | ✅ | ✅ | |
-| Reactive rate-limit handling (429, header pacing, global) | ✅ | 🟡 | v2 has 499 retry only; 429 bug open |
+| Reactive rate-limit handling (429, header pacing, global) | ✅ | ✅ | v2: shared pacer, header-driven 429 retry |
 | Server-clock alignment | ✅ | ❌ | v2 uses a fixed 250 ms margin |
 | Typed error taxonomy + persisted error log | ✅ | ✅ | |
 | Server-availability gate at boot | ✅ | ✅ | different shape: blocking loop vs boot retry |
@@ -410,9 +411,10 @@ better and should not lose.
 6. **Boss/group combat depth.** Main orchestrates role preparation, potions and
    repeated boss fights. V2's group-up (now triggered) is a single fight with a fixed
    trio and no potions in the team simulation.
-7. **Rate-limit resilience.** Main paces from rate-limit headers and retries 429s; V2
-   has an open 429 bug with no global pacing. Under multi-character load this can
-   stall the crew.
+7. **Rate-limit resilience.** Main paces from rate-limit headers and retries 429s;
+   V2 now does too through one shared `RateLimitPacer` (header-driven wait, bounded
+   retries), though it still uses a fixed skew margin where main aligns to the
+   server clock.
 8. **Persistent work/bank state.** Main's gathering pool and bank cache survive
    restarts; v2's chunk queue and reservations are in-memory and vanish on reboot.
 
@@ -445,7 +447,6 @@ These are v2-internal (not main features), tracked in `docs/roadmap.md` or the c
 
 - Raids deferred; world-event priority logic delayed; team-fight potions; 5 unsimulated
   monster effects; splash potions.
-- Open 429 bug on parallel boot bank reads; global rate-limit pacing skipped.
 - Loop resume across boots; report streaming if polling gets heavy; effect-quality
   gear choice; `gather N × item`; alchemist product (roadmap #21); Grafana alerting.
 

@@ -30,7 +30,7 @@
 | Component | Responsibility | Status |
 |---|---|---|
 | **Start-up routine** | Boot sequence: validate token, sync world data, ensure the roster, normalize at the bank, launch the character loops | done — see [roadmap.md](roadmap.md) |
-| **Game API client** | Typed HTTP client for https://api.artifactsmmo.com, token auth, cooldown/serialization handling | done (v1) — see [roadmap.md](roadmap.md) |
+| **Game API client** | Typed HTTP client for https://api.artifactsmmo.com, token auth, cooldown/serialization handling, shared rate-limit pacing + 429 retry | done (v1) — see [roadmap.md](roadmap.md) |
 | **High-level services** | Intent-level operations on top of the API client ("move to A", "produce and bank"); high-level services orchestrate and never call the game API themselves, low-level services (movement, bank, gathering, craft, tasks, combat, equipment) own the API calls | in progress — movement, routing, production, task cycle, crafter progression, equip-for-task, merchant trading landed — see [roadmap.md](roadmap.md) |
 | **World store (Mongo)** | Pre-rendered world graph: every tile persisted with its walkable grid, synced once from `/maps` | in progress — sync, grids, routing done; boot-time sync hook pending |
 | **Character engine** | One coroutine-driven control loop per character (5 max), executing its current plan | done — `JobEngine` + starter jobs for **all five roles**, action-granular interrupt story, world-event reactions and gear-for-task landed — see [roadmap.md](roadmap.md) |
