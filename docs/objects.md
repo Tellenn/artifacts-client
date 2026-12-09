@@ -136,7 +136,14 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 - **Represents:** account-level progression / season badges.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/achievements/
-- **Status:** pinned — pinned (models `Achievement`, account achievements reads)
+- **Notes:** progress is shared by every character of the account; an
+  achievement completes when all its objectives do; rewards arrive in pending
+  items. Local planning objects (roadmap #15): `AchievementObjectiveProgress`
+  (one open objective, flattened), `AchievementStep` (the activity resolved
+  against the catalogs) and `AchievementWork` (an objective plus its step,
+  claimed for one pass).
+- **Status:** pinned — models `Achievement`, `AccountAchievement`; the tracker,
+  planner and worker read progress and execute objectives.
 
 ## GrandExchangeOrder
 
@@ -329,6 +336,42 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   turn a losing group fight into one that clears the 90%-over-30-battles gate.
 - **Status:** pinned — `EquippedPotion.fromItem` decoding, unit-tested against
   catalog payloads; team consumption and the resolver are unit-tested.
+
+## TeleportPotion / travel cost (movement decision)
+
+- **Represents:** a teleport consumable of the item catalog and the travel
+  decision it feeds — drink it or walk.
+- **Upstream:** the item's `effects` (`teleport`, value = destination map id)
+  from `GET /items`; the destination map ids resolve against the persisted
+  world graph. The live catalog has five (recall, forest bank, enchanted,
+  sandwhisper, lava underground potions).
+- **Shape:** `TeleportPotion(item, destinationMapId)`. A route is priced in
+  seconds: 5 s per walked cell and per transition (the game's movement
+  cooldown), 3 s per item use (the default action cooldown). A potion is kept
+  only when `3 s + walk(destination → target)` strictly beats
+  `walk(current → target)`; the cheapest wins, and any reachable potion beats
+  an unreachable walk.
+- **Notes:** `ConsumableCatalog` supplies the stock. The production
+  `GameConsumableCatalog` scans the consumable catalog once and caches
+  code → destination; `Empty` is the inert source (movement just walks).
+  Only the inventory is travel stock (equipped utility potions are a combat
+  loadout). `ConsumableStockService` keeps it stocked: banking keeps the
+  carried potions and tops each kind back to 2 from the bank. Crafting the
+  potions themselves is #21.
+- **Status:** pinned for movement v1 (roadmap #14).
+
+## Food (fight stock)
+
+- **Represents:** a food consumable of the item catalog, carried for fights.
+- **Upstream:** consumable items whose effect is `heal`, value = HP restored
+  (`GET /items`; the live catalog has 24 foods, 50–800 HP).
+- **Shape:** `Food(item, heal)` in the `ConsumableCatalog`. A fighter on a
+  fighting task provisions after equipping its gear: when it carries no food,
+  it takes one stack of the bank's highest-heal food, up to
+  `ConsumableStockService.FOOD_TARGET` (10) units, walking to a bank only
+  when the bank actually has food.
+- **Notes:** consuming food instead of resting is #22; cooking it is #21.
+- **Status:** pinned for provisioning v1.
 
 ## MonsterEffect
 

@@ -335,7 +335,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | GE order missions + REST | ✅ | ❌ | |
 | NPC merchant trading | ✅ | 🟡 | v2 buys craft-only materials and sells unused items at temporary merchants; no one-time purchase registry |
 | Merchant missions + REST | ✅ | 🟡 | v2 has listings + a manual buy command (no general mission queue) |
-| Teleport-potion travel | ✅ | ❌ | |
+| Teleport-potion travel | ✅ | 🟡 | v2 drinks a carried teleport potion when it strictly beats walking (5 s per map, 3 s per use) and restocks 2 of each kind from the bank; brewing them is #21 |
 | Gather → craft → bank production cycle | ✅ | ✅ | |
 
 ### Progression
@@ -345,7 +345,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Task accept / complete / cancel | ✅ | ✅ | |
 | Task reward exchange (gacha) | ✅ | ❌ | |
 | Persistent gathering pool + REST + cleanup | ✅ | 🟡 | v2 queue is in-memory (lost on restart) |
-| Achievement tracking / execution | ✅ | ❌ | |
+| Achievement tracking / execution | ✅ | 🟡 | v2 tracks the account list, plans role-weighted objectives at endgame and executes every objective type with its existing services; currency-grinding for NPC purchases is still minimal |
 | Unique-artifact stockpiling | ✅ | ❌ | |
 | Gear selection and equipping | ✅ | ✅ | v2 arbitrates wisdom vs combat by simulation |
 | Craft leveling with rare-material floors | ✅ | ❌ | |

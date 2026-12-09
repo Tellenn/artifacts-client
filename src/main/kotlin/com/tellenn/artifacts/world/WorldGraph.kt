@@ -2,6 +2,7 @@ package com.tellenn.artifacts.world
 
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.shared.MapLayer
 
 /**
  * The local world graph: every tile by map id, the pre-rendered walkable grid
@@ -19,6 +20,10 @@ class WorldGraph(
 	val gridByMapId: Map<Int, Int>,
 ) {
 	val tilesById: Map<Int, GameMap> = tiles.associateBy { it.mapId }
+
+	/** Tiles indexed by layer and position, for walking distances. */
+	private val tilesByLayerAndPosition: Map<MapLayer, Map<Pair<Int, Int>, GameMap>> =
+		tilesById.values.groupBy { it.layer }.mapValues { (_, layerTiles) -> layerTiles.associateBy { it.x to it.y } }
 
 	/** Tiles hosting a transition — the links between grids. */
 	val transitions: List<GameMap> = tiles.filter { it.interactions.transition != null }
@@ -51,6 +56,34 @@ class WorldGraph(
 
 	/** The walkable grid of a tile, null when the tile is not in the graph. */
 	fun grid(mapId: Int): Int? = gridByMapId[mapId]
+
+	/**
+	 * Shortest walk between two tiles of the same walkable grid, in travelled
+	 * maps (cells): a BFS over 4-neighbours, the same walk the game's A* sees.
+	 * Null when either tile is unknown or blocked, they sit in different grids
+	 * (walking cannot cross grids — a transition is needed), or no path
+	 * connects them.
+	 */
+	fun walkDistance(fromMapId: Int, toMapId: Int): Int? {
+		if (fromMapId == toMapId) return 0
+		val from = tilesById[fromMapId] ?: return null
+		val grid = grid(fromMapId)?.takeIf { it >= 0 } ?: return null
+		if (grid(toMapId) != grid) return null
+		val seen = mutableSetOf(fromMapId)
+		val queue = ArrayDeque<Pair<GameMap, Int>>()
+		queue += from to 0
+		while (queue.isNotEmpty()) {
+			val (current, distance) = queue.removeFirst()
+			for ((dx, dy) in WALK_STEPS) {
+				val neighbour = tilesByLayerAndPosition[current.layer]?.get(current.x + dx to current.y + dy) ?: continue
+				if (neighbour.mapId in seen || grid(neighbour.mapId) != grid) continue
+				if (neighbour.mapId == toMapId) return distance + 1
+				seen += neighbour.mapId
+				queue += neighbour to distance + 1
+			}
+		}
+		return null
+	}
 
 	/**
 	 * The chain of grids from [fromGrid] to [toGrid], both included — e.g.
@@ -113,7 +146,7 @@ fun computeGrids(tiles: List<GameMap>): Map<Int, Int> {
 		grids[tile.mapId] = nextGrid
 		while (queue.isNotEmpty()) {
 			val current = queue.removeFirst()
-			for ((dx, dy) in listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)) {
+			for ((dx, dy) in WALK_STEPS) {
 				val neighbour = byLayerAndPosition[current.layer]?.get((current.x + dx) to (current.y + dy)) ?: continue
 				if (neighbour.mapId in grids) continue
 				if (restricted(neighbour) != restricted(current)) continue
@@ -127,3 +160,6 @@ fun computeGrids(tiles: List<GameMap>): Map<Int, Int> {
 }
 
 private fun restricted(tile: GameMap) = tile.access.type == MapAccessType.RESTRICTED
+
+/** The four 4-neighbour steps of a walk on one layer. */
+private val WALK_STEPS = listOf(1 to 0, -1 to 0, 0 to 1, 0 to -1)

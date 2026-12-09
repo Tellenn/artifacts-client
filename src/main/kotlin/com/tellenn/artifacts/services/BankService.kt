@@ -39,13 +39,14 @@ class BankService(
 	 * Deposit the whole inventory, then all the gold; each step is skipped
 	 * when there is nothing to deposit. [depositGold] false keeps the gold on
 	 * the character (a gather trip only needs the bag emptied, and carried
-	 * gold may be what a bank's access condition asks for). Returns the
-	 * post-deposit character — the snapshot as given when nothing was
-	 * deposited.
+	 * gold may be what a bank's access condition asks for). [keep] is a set of
+	 * item codes left in the bag (travel potions the character should not lose
+	 * at every bank trip). Returns the post-deposit character — the snapshot
+	 * as given when nothing was deposited.
 	 */
-	suspend fun depositAll(character: Character, depositGold: Boolean = true): Character {
+	suspend fun depositAll(character: Character, depositGold: Boolean = true, keep: Set<String> = emptySet()): Character {
 		var current = character
-		val carried = character.inventory.filter { it.isOccupied }
+		val carried = character.inventory.filter { it.isOccupied && it.code !in keep }
 		if (carried.isNotEmpty()) {
 			current = gameApi.actions.bank.depositItem(
 				character.name,

@@ -910,21 +910,115 @@ Open question: server clock alignment instead of the fixed margin?
 
 ## 14. Teleportation
 
-**Status:** planned (stub)
+**Status:** done (v1) — movement integration; potion restock stays with #21
 
 Use teleport potions inside movement: pick the destination that saves the
 most cells (with a per-transition penalty), use it, and keep recall potions
 in stock. `main` integrates it directly into its movement service; `v2`
 plans over the world graph on foot only.
 
+**Movement integration (landed).** Every `MovementService.moveTo`/`travelTo`
+weighs a carried teleport potion against walking, priced in seconds:
+
+- a walked cell and a transition each cost 5 s (`SECONDS_PER_MAP`) — the
+  game's movement cooldown is 5 s per tile, and a transition is 5 s too, so
+  a transition is priced as one map travelled, no extra penalty;
+- drinking the potion costs the game's default 3 s action cooldown
+  (`USE_ITEM_SECONDS`);
+- a potion's destination is its item's `teleport` effect value (a map id),
+  resolved against the persisted world graph; the walk from the landing tile
+  to the target is planned like any route (transitions included), so a potion
+  landing on another grid is costed exactly;
+- the cheapest carried potion is drunk only when its total strictly beats
+  walking; when the target is unreachable on foot, any potion that reaches it
+  wins;
+- after the potion, the rest of the way is walked on foot (no chaining).
+
+Only the inventory is travel stock: an equipped utility potion is a combat
+loadout, not travel supply. Item conditions are checked against the snapshot
+when they can be answered locally; the game enforces the rest. The teleport
+stock is the `ConsumableCatalog` object (see [objects.md](objects.md)): the
+production `GameConsumableCatalog` scans the consumable catalog once and
+caches code → destination, and the inert `Empty` source keeps movement
+working (it just walks) where travel isn't the subject.
+
+**Travel stock (landed).** The fighter's task cycle keeps potions on the
+character instead of banking them: when a task completes, `ConsumableStockService`
+banks the bag with the teleport potions kept, then tops every teleport kind
+back up to 2 from the bank (bank stock and free bag slots allowing). A
+surplus is never deposited. Gathering and crafting roles still bank their
+whole bag on their normal trips.
+
+Decisions:
+- **Seconds, not cells** — time is the currency of the trade-off, and 5 s per
+  map is the game's own pricing; a potion must strictly save time.
+- **Once per travel** — chaining potions could only re-plan an already short
+  walk and risks loops.
+- **Restock is not movement's job** — keeping recall (and the other teleport)
+  potions in stock is alchemist production (#21).
+
+Open questions: none blocking.
+
 ## 15. Achievements management
 
-**Status:** planned (stub)
+**Status:** done (v1) — endgame policy landed
 
-Track achievements and execute their objectives once a character reaches
-max level, selected by role. `main` keeps a TTL-cached achievement list and
-runs objectives from the job loop; `v2` can read the achievement catalog
-but has no autonomy around it.
+Achievements are account-wide objectives: progress from every character counts
+for the same account. Each achievement holds one or more objectives of a type
+(`combat_kill`, `combat_drop`, `combat_level`, `gathering`, `crafting`,
+`recycling`, `task`, `use`, `npc_buy`, `npc_sell`, `favor`) with an optional
+target and a total; the achievement completes when every objective does, and
+its rewards arrive in pending items. Reads: `GET /achievements` (catalog) and
+`GET /accounts/{account}/achievements` (live progress).
+
+**Endgame policy (landed).** Once the crafter reaches the server's max
+character level (`GET /` `max_level`, 50 today), the crew switches to clearing
+the achievements:
+
+- the **crafter keeps his own job**: crafting the crew's high-end gear for the
+  final bosses stays his priority;
+- **material work for the crafter pre-empts achievements**: a character with a
+  queued or locked chunk runs its normal job pass and serves it, then goes back
+  to grinding;
+- everyone else works one claimed objective per pass;
+- when every achievement is complete, the crew is **notified** (one log line)
+  and **stopped** (`CharacterManager.stopAll`). The application stays up; the
+  character loops do not.
+
+**How one objective is worked.**
+
+- `AchievementTracker` reads the account list once per TTL (60 s) and is
+  invalidated after every worked step; it flattens the open objectives.
+- `AchievementPlanner` resolves each objective against the catalogs and the
+  character's own levels (gathering level vs the resource's, craft level vs the
+  recipe's, soloable vs boss vs raid boss), ranks the role's own objective
+  types first and then the smallest remaining count, and claims the chosen
+  objective for the pass (released when the pass ends).
+- `AchievementWorker` routes the step to the service that already owns the
+  activity: gather → nearest resource tile + one harvest; kill/drop →
+  `RoamingCombatService` for solo monsters, `GroupUpService` for bosses; craft
+  → `CraftProgressionService.craft` (the same material ladder as gear); use →
+  withdraw (or craft) one, use it, bank; buy/sell → the NPC merchant errand;
+  task / combat level → the task cycle; recycling → recycle one banked
+  equipment; favor → the seasonal altar (accept or complete an offering the
+  bank can pay).
+
+Decisions:
+- **Endgame is a priority step, not a job** (like the raid and group-up
+  passes): it runs before the character's job in `JobEngine` and says whether
+  it owned the pass, so the loop, retry and interrupt semantics are untouched.
+- **The crafter is never diverted**: achievements are the *others'* default;
+  his progression is the endgame's main line.
+- **Help wins over grinding**: pending material work for the crafter always
+  falls through to the normal job.
+- **No more stock by default**: a character with no plannable objective idles
+  15 s and retries, instead of falling back to its production job.
+- **Only the server's own cap**: the trigger is the crafter's character level
+  against `max_level` from the server status (cached; 50 when the read fails).
+- **An empty achievement read is not completion**: the live catalog is never
+  empty, so an empty answer is a bad read and never stops the crew.
+
+Open questions: none blocking.
 
 ## 16. Recycle for leveling
 
@@ -1023,6 +1117,13 @@ cadence between fights, #9) could instead consume a healing item from the
 bag: `v2` only rests (`CombatService.rest`), while `main` folds healing
 items into its rest path. The supply side is #21: what the alchemist cooks
 is what the crew eats.
+
+**Provisioning v1 (landed).** The fighter takes food for a fighting task:
+after equipping its gear, when it carries none, `ConsumableStockService`
+withdraws one stack of the bank's highest-heal food (up to 10 units), walking
+to a bank only when the bank actually has food. Leftover food is banked at
+task end like the rest of the loot. Actually consuming it (instead of
+resting) is what remains below.
 
 Open questions: which food (best heal per cooldown, or cheapest in bank
 stock)? Does using food share the action cooldown with rest, or is it free

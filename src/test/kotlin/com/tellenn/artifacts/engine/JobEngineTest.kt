@@ -3,6 +3,7 @@ package com.tellenn.artifacts.engine
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.achievements.EndgameService
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -10,6 +11,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.times
+import org.mockito.Mockito.verify
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -66,6 +72,20 @@ class JobEngineTest {
 
 		assertEquals(3, job.passes.get(), "pass 1 fails, pass 2 succeeds, pass 3 stops the loop")
 		assertEquals(600_000L, currentTime, "the retry must wait exactly the 10-minute delay (virtual time)")
+	}
+
+	@Test
+	fun `the endgame step pre-empts the job pass when it owns the pass`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { awaitCancellation() }
+		val endgame = mock(EndgameService::class.java)
+		doReturn(true).doThrow(CancellationException("stop")).`when`(endgame).step("Tellenn")
+		val engine = JobEngine(CharacterManager(), listOf(job), endgame = endgame)
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals(0, job.passes.get(), "the job never ran while the endgame owned the pass")
+		verify(endgame, times(2)).step("Tellenn")
 	}
 
 	@Test

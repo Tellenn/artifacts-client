@@ -134,4 +134,30 @@ class WorldGraphTest {
 
 		assertEquals(listOf(7), graph.gridPath(7, 7))
 	}
+
+	@Test
+	fun `walk distance follows the walkable cells, not the straight line`() {
+		// A U-shaped room: the wall at (1,0) forces a detour between A and B.
+		val a = tile(0, 0, 1)
+		val wall = tile(1, 0, 9, access = MapAccessType.BLOCKED)
+		val b = tile(2, 0, 2)
+		val lowLeft = tile(0, 1, 3)
+		val lowMiddle = tile(1, 1, 4)
+		val lowRight = tile(2, 1, 5)
+		val tiles = listOf(a, wall, b, lowLeft, lowMiddle, lowRight)
+		val graph = WorldGraph(tiles, computeGrids(tiles))
+
+		assertEquals(4, graph.walkDistance(1, 2), "A to B goes around the wall: four cells, not Manhattan's two")
+		assertEquals(0, graph.walkDistance(1, 1), "a tile reaches itself in no travel")
+	}
+
+	@Test
+	fun `walk distance refuses other grids and unknown tiles`() {
+		val west = tile(0, 0, 1)
+		val east = tile(5, 0, 2)
+		val graph = WorldGraph(listOf(west, east), mapOf(1 to 0, 2 to 1))
+
+		assertTrue(graph.walkDistance(1, 2) == null, "walking cannot cross grids")
+		assertTrue(graph.walkDistance(1, 999) == null, "an unknown tile has no walk distance")
+	}
 }

@@ -35,6 +35,7 @@ class JobEngine(
 	private val raid: RaidService? = null,
 	private val groupUp: GroupUpService? = null,
 	private val worldEvents: WorldEventPriority? = null,
+	private val endgame: com.tellenn.artifacts.pilot.achievements.EndgameService? = null,
 ) {
 
 	/**
@@ -79,6 +80,13 @@ class JobEngine(
 				}
 				// A live group-up makes this pass a group-up step, not the job's.
 				if (groupUp?.step(definition.name) == true) {
+					attempt = 1
+					continue
+				}
+				// At max level the endgame owns the pass: achievements for everyone
+				// but the crafter (whose own job keeps crafting). Material work for
+				// the crafter was checked there and falls through to the job.
+				if (endgame?.step(definition.name) == true) {
 					attempt = 1
 					continue
 				}

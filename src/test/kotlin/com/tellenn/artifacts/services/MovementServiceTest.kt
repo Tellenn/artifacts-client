@@ -6,7 +6,9 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.action.TransitionActionData
+import com.tellenn.artifacts.api.model.action.UseItemActionData
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
@@ -15,7 +17,9 @@ import com.tellenn.artifacts.api.model.map.MapInteraction
 import com.tellenn.artifacts.api.model.map.MapTransition
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.support.FakeWorldGraph
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
@@ -85,6 +89,37 @@ class MovementServiceTest {
 		@SerialName("map_id") val mapId: Int? = null,
 	)
 
+	/** Minimal mirror of the use request body, for asserting which potion was drunk. */
+	@Serializable
+	private data class UseRequestProbe(val code: String, val quantity: Int)
+
+	/** A carried teleport consumable landing on [destinationMapId]. */
+	private fun teleportPotion(code: String, destinationMapId: Int): TeleportPotion = TeleportPotion(
+		item = Item(
+			name = code,
+			code = code,
+			level = 1,
+			type = "consumable",
+			subtype = "potion",
+			description = "Teleports to map $destinationMapId.",
+			effects = listOf(
+				SimpleEffect("teleport", destinationMapId, "Teleports to map ID $destinationMapId when the item is used."),
+			),
+			tradeable = true,
+		),
+		destinationMapId = destinationMapId,
+	)
+
+	/** A consumable catalog over [potions] (and no food). */
+	private fun teleports(vararg potions: TeleportPotion): ConsumableCatalog = object : ConsumableCatalog {
+		override suspend fun teleportPotions(): Map<String, TeleportPotion> = potions.associateBy { it.item.code }
+		override suspend fun food(): Map<String, Food> = emptyMap()
+	}
+
+	/** A straight walkable corridor at y=0: map ids [firstMapId]..[firstMapId] + [length], one per x. */
+	private fun corridor(length: Int, firstMapId: Int = 1): List<GameMap> =
+		(0..length).map { x -> tile(x = x, y = 0, mapId = firstMapId + x) }
+
 	/**
 	 * A [GameApi] whose transport serves paginated /maps lookups, tile-by-id
 	 * reads, and the move/transition actions. The character's position tracks
@@ -95,6 +130,7 @@ class MovementServiceTest {
 		character: Character,
 		pages: Map<Int, List<GameMap>> = emptyMap(),
 		tilesById: Map<Int, GameMap> = emptyMap(),
+		teleports: Map<String, TeleportPotion> = emptyMap(),
 	): Pair<GameApi, MutableList<Triple<String, String, String?>>> {
 		val requests = mutableListOf<Triple<String, String, String?>>()
 		var state = character
@@ -149,6 +185,23 @@ class MovementServiceTest {
 						json.encodeToString(
 							GameEnvelope.serializer(TransitionActionData.serializer()),
 							GameEnvelope(TransitionActionData(cooldown(), destination, hop, state)),
+						),
+					)
+				}
+
+				"my/${character.name}/action/use" -> {
+					val body = checkNotNull(requests.last().third, { "a use must carry a body" })
+					val probe = json.decodeFromString(UseRequestProbe.serializer(), body)
+					val potion = checkNotNull(teleports[probe.code], { "the mock has no teleport potion ${probe.code}" })
+					val destination = checkNotNull(
+						(pages.values.flatten() + tilesById.values).firstOrNull { it.mapId == potion.destinationMapId },
+						{ "the mock needs tile ${potion.destinationMapId}" },
+					)
+					state = state.copy(x = destination.x, y = destination.y, mapId = destination.mapId, layer = destination.layer)
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(UseItemActionData.serializer()),
+							GameEnvelope(UseItemActionData(cooldown(), potion.item, state)),
 						),
 					)
 				}
@@ -506,6 +559,130 @@ class MovementServiceTest {
 			requests.map { it.first },
 			"every grid hop is walked to its entrance, then transitioned",
 		)
+	}
+
+	@Test
+	fun `a long walk drinks the teleport potion that lands closer to the target`() = runTest {
+		val potion = teleportPotion("recall_potion", destinationMapId = 29)
+		val character = sampleCharacter(
+			name = "Kepo", x = 0, y = 0, mapId = 1,
+			inventory = listOf(InventorySlot(slot = 0, code = "recall_potion", quantity = 1)),
+		)
+		val corridor = corridor(30)
+		val target = corridor[30]
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(29 to corridor[28], 31 to target),
+			teleports = mapOf("recall_potion" to potion),
+		)
+
+		val after = MovementService(gameApi, world(corridor, corridor.associate { it.mapId to 0 }), teleports(potion))
+			.moveTo(character, target)
+
+		assertEquals(31, after.mapId)
+		assertEquals(30, after.x)
+		assertEquals(
+			listOf("my/Kepo/action/use", "my/Kepo/action/move"),
+			requests.map { it.first },
+			"the potion is drunk first, then the short remaining walk",
+		)
+		assertEquals("""{"code":"recall_potion","quantity":1}""", requests[0].third)
+	}
+
+	@Test
+	fun `a short walk does not drink a potion`() = runTest {
+		val potion = teleportPotion("recall_potion", destinationMapId = 1)
+		val character = sampleCharacter(
+			name = "Kepo", x = 28, y = 0, mapId = 29,
+			inventory = listOf(InventorySlot(slot = 0, code = "recall_potion", quantity = 1)),
+		)
+		val corridor = corridor(30)
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(31 to corridor[30]),
+			teleports = mapOf("recall_potion" to potion),
+		)
+
+		MovementService(gameApi, world(corridor, corridor.associate { it.mapId to 0 }), teleports(potion))
+			.moveTo(character, corridor[30])
+
+		assertEquals(listOf("my/Kepo/action/move"), requests.map { it.first }, "two cells are worth more than a potion")
+	}
+
+	@Test
+	fun `the cheapest teleport potion wins`() = runTest {
+		val far = teleportPotion("far_potion", destinationMapId = 11)
+		val near = teleportPotion("near_potion", destinationMapId = 29)
+		val character = sampleCharacter(
+			name = "Kepo", x = 0, y = 0, mapId = 1,
+			inventory = listOf(
+				InventorySlot(slot = 0, code = "far_potion", quantity = 1),
+				InventorySlot(slot = 1, code = "near_potion", quantity = 1),
+			),
+		)
+		val corridor = corridor(30)
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(11 to corridor[10], 29 to corridor[28], 31 to corridor[30]),
+			teleports = mapOf("far_potion" to far, "near_potion" to near),
+		)
+
+		MovementService(gameApi, world(corridor, corridor.associate { it.mapId to 0 }), teleports(far, near))
+			.moveTo(character, corridor[30])
+
+		assertEquals(
+			"""{"code":"near_potion","quantity":1}""",
+			requests.single { it.first == "my/Kepo/action/use" }.third,
+			"the potion landing closest to the target wins",
+		)
+	}
+
+	@Test
+	fun `a teleport is taken when the target is unreachable on foot`() = runTest {
+		val potion = teleportPotion("recall_potion", destinationMapId = 100)
+		val character = sampleCharacter(
+			name = "Kepo", x = 0, y = 0, mapId = 1,
+			inventory = listOf(InventorySlot(slot = 0, code = "recall_potion", quantity = 1)),
+		)
+		val home = corridor(5)
+		val island = listOf(tile(x = 20, y = 0, mapId = 100), tile(x = 21, y = 0, mapId = 101))
+		val target = island[1]
+		val tiles = home + island
+		val grids = home.associate { it.mapId to 0 } + island.associate { it.mapId to 1 }
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(100 to island[0], 101 to target),
+			teleports = mapOf("recall_potion" to potion),
+		)
+
+		val after = MovementService(gameApi, world(tiles, grids), teleports(potion)).travelTo(character, target)
+
+		assertEquals(101, after.mapId)
+		assertEquals(
+			listOf("my/Kepo/action/use", "my/Kepo/action/move"),
+			requests.map { it.first },
+			"an unreachable target is reached through the potion",
+		)
+	}
+
+	@Test
+	fun `an equipped utility potion is not travel stock`() = runTest {
+		val potion = teleportPotion("recall_potion", destinationMapId = 29)
+		val character = sampleCharacter(name = "Kepo", x = 0, y = 0, mapId = 1).copy(
+			utility1Slot = "recall_potion",
+			utility1SlotQuantity = 5,
+		)
+		val corridor = corridor(30)
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(29 to corridor[28], 31 to corridor[30]),
+			teleports = mapOf("recall_potion" to potion),
+		)
+
+		MovementService(gameApi, world(corridor, corridor.associate { it.mapId to 0 }), teleports(potion))
+			.moveTo(character, corridor[30])
+
+		assertEquals(listOf("my/Kepo/action/move"), requests.map { it.first }, "only the inventory is travel stock")
 	}
 
 	/** The character's own position as a tile, for world-graph fixtures. */

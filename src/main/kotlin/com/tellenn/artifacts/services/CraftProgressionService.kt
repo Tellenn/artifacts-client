@@ -87,6 +87,16 @@ class CraftProgressionService(
 		val bossOnlyNeeds: List<String> = emptyList(),
 	)
 
+	/**
+	 * Craft [quantity] of [itemCode] with the same material strategy as a gear
+	 * need (bank first, delegate what the crew produces, gather or merchant-buy
+	 * the rest). Null when the materials cannot be acquired this pass. The
+	 * achievement worker (#15) reuses it so an objective never re-implements
+	 * the acquisition ladder.
+	 */
+	suspend fun craft(character: Character, itemCode: String, quantity: Int = 1): Character? =
+		craftWithMaterials(character, itemCode, quantity, allowGather = true)
+
 	/** Part 1: craft every needed gear item, highest level first; unacquirable ones are skipped loudly. */
 	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Step {
 		var current = crafter

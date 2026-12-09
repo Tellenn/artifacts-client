@@ -49,6 +49,12 @@ sealed interface RouteLeg {
 class MovementService(
 	private val gameApi: GameApi,
 	private val world: WorldGraphProvider,
+	/**
+	 * Teleport stock for travel decisions. The inert [ConsumableCatalog.Empty]
+	 * keeps movement working (it just walks) where travel isn't the subject;
+	 * the catalog-backed source is the production bean.
+	 */
+	private val consumables: ConsumableCatalog = ConsumableCatalog.Empty,
 ) {
 
 	/**
@@ -104,8 +110,25 @@ class MovementService(
 	/**
 	 * Move to [tile]. A no-op returning the snapshot when the character is
 	 * already parked on it; a cross-layer destination goes by map id.
+	 *
+	 * A carried teleport potion that strictly saves time is drunk first (see
+	 * [bestTeleport]) and the rest of the way is walked on foot; otherwise
+	 * this is one move action, as before.
 	 */
 	suspend fun moveTo(character: Character, tile: GameMap): Character {
+		if (character.mapId == tile.mapId && character.x == tile.x && character.y == tile.y) {
+			return character
+		}
+		val teleport = bestTeleport(character, tile)
+		if (teleport != null) {
+			val landed = gameApi.actions.characters.use(character.name, teleport.code, quantity = 1).character
+			return travelOnFoot(landed, tile)
+		}
+		return walk(character, tile)
+	}
+
+	/** One move action to [tile] — the raw step, without any teleport consideration. */
+	private suspend fun walk(character: Character, tile: GameMap): Character {
 		if (character.mapId == tile.mapId && character.x == tile.x && character.y == tile.y) {
 			return character
 		}
@@ -137,12 +160,25 @@ class MovementService(
 	 * nothing when already there, one walk when the game can path it, or a
 	 * chain of walks and transitions across disconnected grids. Returns the
 	 * character's post-travel data.
+	 *
+	 * A carried teleport potion that strictly saves time is drunk first (see
+	 * [bestTeleport]); the rest of the way is walked on foot.
 	 */
 	suspend fun travelTo(character: Character, target: GameMap): Character {
+		val teleport = bestTeleport(character, target)
+		if (teleport != null) {
+			val landed = gameApi.actions.characters.use(character.name, teleport.code, quantity = 1).character
+			return travelOnFoot(landed, target)
+		}
+		return travelOnFoot(character, target)
+	}
+
+	/** Execute the on-foot route from [character] to [target] (no teleport consideration). */
+	private suspend fun travelOnFoot(character: Character, target: GameMap): Character {
 		var current = character
 		for (leg in planRoute(character, target)) {
 			current = when (leg) {
-				is RouteLeg.Walk -> moveTo(current, leg.destination)
+				is RouteLeg.Walk -> walk(current, leg.destination)
 				is RouteLeg.Through -> transition(current)
 			}
 		}
@@ -243,6 +279,80 @@ class MovementService(
 	/** A place to stand: tile identity plus position and grid, enough to plan moves. */
 	private data class Standing(val mapId: Int, val x: Int, val y: Int, val grid: Int)
 
+	/** A carried teleport potion worth drinking: the item [code] and the seconds the whole detour costs. */
+	private data class TeleportOption(val code: String, val seconds: Int)
+
+	/**
+	 * The cheapest carried teleport potion whose detour strictly beats
+	 * walking to [target], or null when walking is as fast (or no potion
+	 * helps).
+	 *
+	 * Cost model, from the game's cooldowns: a walked cell and a transition
+	 * each cost [SECONDS_PER_MAP], using the potion costs [USE_ITEM_SECONDS].
+	 * A teleport's destination is its item's `teleport` effect value (a map
+	 * id, resolved against the world graph), and the walk from there to the
+	 * target is planned like any route. When the target is unreachable on
+	 * foot, any potion that reaches it wins.
+	 *
+	 * Only the inventory is considered: an equipped utility potion is a
+	 * combat loadout, not travel stock.
+	 */
+	private suspend fun bestTeleport(character: Character, target: GameMap): TeleportOption? {
+		if (character.mapId == target.mapId) return null
+		if (character.inventory.none { it.isOccupied }) return null
+		val catalog = consumables.teleportPotions()
+		val carried = character.inventory.filter { it.isOccupied }.mapNotNull { catalog[it.code] }
+		if (carried.isEmpty()) return null
+		val graph = world.world()
+		val walking = routeSecondsOrNull(character, target) ?: Int.MAX_VALUE
+		return carried.mapNotNull { potion ->
+			if (conditionsMet(character, potion.item.conditions) == false) return@mapNotNull null
+			val destination = graph.tilesById[potion.destinationMapId] ?: return@mapNotNull null
+			val landing = character.copy(
+				mapId = destination.mapId,
+				x = destination.x,
+				y = destination.y,
+				layer = destination.layer,
+			)
+			val rest = routeSecondsOrNull(landing, target) ?: return@mapNotNull null
+			TeleportOption(potion.item.code, USE_ITEM_SECONDS + rest)
+		}.minByOrNull { it.seconds }?.takeIf { it.seconds < walking }
+	}
+
+	/**
+	 * The on-foot cost of reaching [target] from [character], in seconds, or
+	 * null when no route exists: [SECONDS_PER_MAP] per walked cell and per
+	 * transition, over the exact walk distances of the world graph.
+	 */
+	private suspend fun routeSecondsOrNull(character: Character, target: GameMap): Int? {
+		val graph = world.world()
+		val legs = try {
+			planRoute(character, target)
+		} catch (unreachable: IllegalStateException) {
+			return null
+		}
+		var standing = character
+		var maps = 0
+		for (leg in legs) {
+			when (leg) {
+				is RouteLeg.Walk -> {
+					maps += graph.walkDistance(standing.mapId, leg.destination.mapId) ?: return null
+					standing = standing.copy(
+						mapId = leg.destination.mapId,
+						x = leg.destination.x,
+						y = leg.destination.y,
+						layer = leg.destination.layer,
+					)
+				}
+				is RouteLeg.Through -> {
+					maps += 1
+					standing = standing.copy(mapId = leg.to.mapId, x = leg.to.x, y = leg.to.y, layer = leg.to.layer)
+				}
+			}
+		}
+		return maps * SECONDS_PER_MAP
+	}
+
 	/**
 	 * Nearest tile hosting [contentType] and/or [contentCode] (at least one
 	 * given), preferring the character's current layer.
@@ -328,3 +438,9 @@ private const val CONDITIONS_NOT_MET = 496
 
 /** Condition code for carried gold. */
 private const val GOLD = "gold"
+
+/** The game's movement cooldown: 5 seconds per map travelled (one cell or one transition). */
+private const val SECONDS_PER_MAP = 5
+
+/** The game's default action cooldown, paid by one item use (drinking a teleport potion). */
+private const val USE_ITEM_SECONDS = 3

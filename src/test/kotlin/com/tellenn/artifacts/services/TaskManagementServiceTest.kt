@@ -64,7 +64,9 @@ class TaskManagementServiceTest {
 		fightHp: List<Int>,
 		monsters: Map<String, Monster>,
 	): Pair<TaskManagementService, MutableList<String>> {
-		val requests = mutableListOf<String>()
+		// The sim gate fetches concurrently, so the request log is written from several
+		// coroutines: a plain mutable list loses entries (flaky exact-chain assertions).
+		val requests = java.util.concurrent.CopyOnWriteArrayList<String>()
 		var moves = 0
 		var draws = 0
 		var fights = 0
@@ -231,8 +233,8 @@ class TaskManagementServiceTest {
 			movement,
 			TaskService(gameApi),
 			CombatService(gameApi),
-			bankService,
 			taskGear,
+			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty),
 		)
 		return service to requests
 	}

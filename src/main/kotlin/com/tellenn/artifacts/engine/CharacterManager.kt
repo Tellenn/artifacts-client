@@ -69,6 +69,17 @@ class CharacterManager(
 		return launchLoop(name)
 	}
 
+	/**
+	 * Requests cancellation of every running loop (endgame completion, app
+	 * shutdown) and returns the names it stopped. Registered loops stay
+	 * registered, so [relaunch] can bring a character back.
+	 */
+	fun stopAll(): Set<String> {
+		val names = jobs.keys.toSet()
+		names.forEach { stop(it) }
+		return names
+	}
+
 	/** True if the character's loop is currently running (or finishing: cancellation is pending). */
 	fun isRunning(name: String): Boolean = jobs[name]?.isActive == true
 

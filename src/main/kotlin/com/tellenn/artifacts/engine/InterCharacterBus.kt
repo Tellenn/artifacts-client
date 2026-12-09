@@ -155,6 +155,18 @@ class InterCharacterBus(
 		log.info("{} -> {}: {} units of \"{}\" queued ({} already in flight).", requester, recipient, quantity, itemCode, inFlight)
 	}
 
+	/**
+	 * Whether [recipient] has work to serve: an OPEN chunk waiting for it, or a
+	 * chunk it already locked. A read only — nothing is claimed.
+	 */
+	fun hasWorkFor(recipient: String): Boolean {
+		val mailbox = mailboxes[recipient] ?: return false
+		return synchronized(mailbox) {
+			pruneExpired(mailbox)
+			mailbox.any { it.state == ChunkState.OPEN || it.claimedBy == recipient }
+		}
+	}
+
 	/** The chunk [gatherer] is already working, if any — a lock persists across passes. */
 	fun lockedBy(gatherer: String): WorkChunk? {
 		val mailbox = mailboxes[gatherer] ?: return null

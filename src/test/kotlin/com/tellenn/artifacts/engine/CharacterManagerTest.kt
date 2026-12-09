@@ -46,6 +46,25 @@ class CharacterManagerTest {
 	}
 
 	@Test
+	fun `stopAll cancels every running loop and reports their names`() = runTest {
+		val manager = newManager(testScheduler)
+		try {
+			manager.start("hero") { awaitCancellation() }
+			manager.start("sidekick") { awaitCancellation() }
+			advanceUntilIdle()
+
+			assertEquals(setOf("hero", "sidekick"), manager.stopAll())
+			advanceUntilIdle()
+
+			assertFalse(manager.isRunning("hero"))
+			assertFalse(manager.isRunning("sidekick"))
+			assertEquals(emptySet(), manager.stopAll(), "nothing left to stop")
+		} finally {
+			manager.close()
+		}
+	}
+
+	@Test
 	fun `relaunch restarts a stopped character from its registered loop`() = runTest {
 		val manager = newManager(testScheduler)
 		try {

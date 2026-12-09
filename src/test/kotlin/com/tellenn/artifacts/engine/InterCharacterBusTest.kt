@@ -7,6 +7,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -45,6 +46,22 @@ class InterCharacterBusTest {
 		assertEquals("Gustave", observable.claimedBy)
 		assertNull(bus.claim("Gustave"), "nothing else is open to claim")
 		assertEquals(claimed.id, bus.lockedBy("Gustave")?.id, "the lock persists across passes")
+	}
+
+	@Test
+	fun `hasWorkFor sees open and own locked chunks without claiming anything`() {
+		val bus = InterCharacterBus()
+		assertFalse(bus.hasWorkFor("Gustave"), "no mail, no work")
+
+		bus.queueWork("Gustave", "Renoir", "copper", 10)
+		assertTrue(bus.hasWorkFor("Gustave"), "an open chunk is work waiting")
+
+		val chunk = bus.claim("Gustave")!!
+		assertTrue(bus.hasWorkFor("Gustave"), "the character's own lock is work in progress")
+		assertEquals(ChunkState.LOCKED, bus.queue().single().state, "the check must not have claimed or changed it")
+
+		bus.banked(chunk.id, 10)
+		assertFalse(bus.hasWorkFor("Gustave"), "a completed chunk leaves no work")
 	}
 
 	@Test

@@ -31,15 +31,20 @@ val TaskType.wireName: String
  *     which is not the fighter's business. Bad draws are canceled (1 tasks
  *     coin) and re-drawn, at most [MAX_DRAWS] per pass; if none is fightable
  *     the pass ends, keeping the last task for the next pass;
- *  3. **fight** — walk to the monster's tile and fight until the task is
- *     done. Before every fight: below [REST_HP_RATIO] of max HP the character
- *     rests first (one rest heals to full);
+ *  3. **fight** — after the gear is on, food is provisioned from the bank
+ *     ([ConsumableStockService] — taken, not eaten yet: #22 consumes it),
+ *     then walk to the monster's tile and fight until the task is done.
+ *     Before every fight: below [REST_HP_RATIO] of max HP the character rests
+ *     first (one rest heals to full);
  *  4. **collect + bank** — walk back to a tasks master, complete the task,
- *     then store everything (loot, rewards) at the nearest bank.
+ *     then bank everything (loot, rewards) except the teleport potions,
+ *     which are restocked to [ConsumableStockService.TELEPORTS_PER_KIND] of
+ *     each kind for the next travel.
  *
  * **High-level: it never calls the game action API itself**, only the
- * low-level services ([MovementService], [TaskService], [CombatService],
- * [BankService]) plus the battle simulator stack for the gate.
+ * low-level services ([MovementService], [TaskService], [CombatService]),
+ * [ConsumableStockService] for bank stock, plus the battle simulator stack
+ * for the gate.
  */
 @Service
 class TaskManagementService(
@@ -47,8 +52,8 @@ class TaskManagementService(
 	private val movement: MovementService,
 	private val tasks: TaskService,
 	private val combat: CombatService,
-	private val bank: BankService,
 	private val taskGear: TaskGearService,
+	private val stock: ConsumableStockService,
 ) : HuntFallback {
 
 	private val log = LoggerFactory.getLogger(TaskManagementService::class.java)
@@ -64,6 +69,7 @@ class TaskManagementService(
 				// a redrawn task gets dressed too, and a re-check after an equip
 				// is a cheap no-op.
 				current = taskGear.equipFightGear(current, current.task)
+				current = stock.provisionFood(current)
 			}
 			if (isFightable(current)) return finishTask(fightTask(current))
 			if (draw == MAX_DRAWS - 1) {
@@ -131,10 +137,14 @@ class TaskManagementService(
 		return current
 	}
 
-	/** Complete the finished task at a tasks master, then bank everything. */
+	/**
+	 * Complete the finished task at a tasks master, then bank everything while
+	 * keeping the travel stock: the teleport potions stay in the bag and are
+	 * topped back up to [ConsumableStockService.TELEPORTS_PER_KIND] from the bank.
+	 */
 	private suspend fun finishTask(character: Character): Character {
 		val rewarded = tasks.complete(movement.moveToNearest(character, MapContentType.TASKS_MASTER))
-		return bank.depositAll(movement.moveToNearest(rewarded, MapContentType.BANK))
+		return stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
 	}
 
 	/** Rest until the character is back above [REST_HP_RATIO] of max HP. */
