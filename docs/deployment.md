@@ -2,9 +2,10 @@
 
 How the v2 stack ships and how the website reaches every piece of it.
 Everything here is driven by `docker-compose.yml` at the repo root; CI
-(`.github/workflows/docker-publish.yml`) builds the image on push to `main`,
-pushes it to Docker Hub, then runs `docker compose up -d` on the self-hosted
-runner.
+(`.github/workflows/docker-publish.yml`) runs `./mvnw test` on every push to
+`main` first, then builds the image, pushes it to Docker Hub and runs
+`docker compose up -d` on the self-hosted runner. A red test suite never
+reaches the server.
 
 ## Stack
 
@@ -85,8 +86,17 @@ The app waits for a healthy Mongo (`mongosh ping` healthcheck,
 honoured by the Dockerfile entrypoint (`exec java $JAVA_OPTS -jar app.jar`),
 which v1 silently ignored.
 
-## Known gaps (deliberate, tracked in roadmap.md)
+Every service (app, mongo, prometheus, grafana) runs with
+`restart: always`, so the stack comes back on its own after a crash, an OOM
+kill or a host reboot.
 
-- The report API endpoints themselves are still planned (feature 6) — the
-  web server is in place, the routes come with that feature.
-- Grafana alerting / long-term dashboards are not provisioned yet.
+## Deliberately not done
+
+- **Single instance.** The engine keeps its work queue, manual orders and
+  restock hysteresis in memory and owns one bank cache: one app process is the
+  design, not a scaling limit to fix. A restart loses only loop intent (the
+  game server is the persistence layer, roadmap #1).
+- **No app-level auth.** The report and command APIs trust the deployment's
+  reverse proxy (see above).
+- **Alerting** is tracked in [Todo.md](../Todo.md) (the dashboard itself is
+  provisioned).
