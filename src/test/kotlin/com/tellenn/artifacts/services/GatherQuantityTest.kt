@@ -71,6 +71,7 @@ class GatherQuantityTest {
 		GatheringService(gameApi),
 		BankService(gameApi),
 		CraftService(gameApi),
+		RecyclingService(gameApi),
 	)
 
 	/**

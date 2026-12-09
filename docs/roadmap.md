@@ -121,9 +121,9 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      copper bar, and the ranking knows it).
   Materials are bank-first (`ProductionService.craftFromBank`); a shortfall
   is gathered by Renoir himself when his skill suffices, otherwise the
-  demand is skipped loudly. The pass grinds the chosen recipe until the
-  bank runs dry, tops up once by gathering, then ends — the next pass
-  re-plans (gear done → pure grind).
+  demand is skipped loudly. The pass grinds the chosen recipe with
+  craft-and-recycle (#16) for up to ten cycles, tops up once by gathering,
+  then ends — the next pass re-plans (gear done → pure grind).
 
 The shared gatherer shape is `pilot/jobs/ResourceProduction`: find the
 nearest tile hosting the resource (by content code), then one
@@ -1022,15 +1022,35 @@ Open questions: none blocking.
 
 ## 16. Recycle for leveling
 
-**Status:** planned (stub)
+**Status:** done (v1) — craft-and-recycle in the crafter's grind
 
-Craft-and-recycle leveling: craft for XP, recycle the results for
-materials, back off when the bag fills; optionally "enhanced" recycling
-above level 20 with a gold threshold. `main` has the full loop; `v2` has
-the recycle action in the client and a production-oriented craft planner.
+Leveling crafts are recycled straight away: the grind crafts the
+cheapest-in-time recipe from the bank, then recycles each product at the same
+workshop so its materials come back and pay for the next craft
+(`ProductionService.craftFromBank(..., recycle = true)`, `RecyclingService`).
+Gear crafts are never recycled — the crew keeps what it wears.
 
-Open questions: does recycling belong in the cheapest-in-time planner or in
-a separate leveling mode?
+- **What a recycle returns** (official recycling page): `floor((recipe units
+  − 1) / 5) + 1` materials, minimum 1, chosen randomly from the recipe.
+- **Enhanced mode** recovers 30% more (rounded, capped at the recipe's units)
+  for `recipe units × quantity × gold per ingredient`, priced by the item's
+  level bracket (5/10/15/20/25 gold at levels 1-20/21-30/31-40/41-45/46+). The
+  gold is withdrawn from the bank before the recycle; leftovers are
+  deposited after.
+- **Pay when it buys materials**: enhanced is used whenever it recovers more
+  than the free mode and the bank (plus carried gold) can pay. The 30% rounds
+  away for small recipes (1.3 → 1), so those recycle plain instead of burning
+  gold for nothing.
+- **The pass is capped**: recycling can feed a recipe forever (a one-material
+  recipe exactly does), so a grind pass runs `GRIND_CYCLES` (10)
+  craft-and-recycle cycles and ends; the next pass re-plans and continues.
+  When the bank cannot pay, the one-shot self-gathered top-up still ends the
+  grind (also recycled).
+
+Decided: recycling stays in the grind (a leveling mode), not the
+cheapest-in-time planner. Open questions: none blocking; the planner still
+prices a craft without the recycle action's cooldown, which would only
+reorder the ranking.
 
 ## 17. Persistent bank state
 

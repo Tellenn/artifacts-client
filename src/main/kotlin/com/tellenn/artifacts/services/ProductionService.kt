@@ -19,7 +19,7 @@ import org.springframework.stereotype.Service
  *
  * **High-level: it never calls the game API itself**, only the low-level
  * services ([MovementService], [GatheringService], [BankService],
- * [CraftService]). It takes the character's current data as given (the caller
+ * [CraftService], [RecyclingService]). It takes the character's current data as given (the caller
  * owns freshness) and returns the post-bank character data.
  *
  * Fetching materials from the bank (gather-vs-withdraw) is deliberately NOT in
@@ -33,6 +33,7 @@ class ProductionService(
 	private val gathering: GatheringService,
 	private val bank: BankService,
 	private val craft: CraftService,
+	private val recycling: RecyclingService,
 ) {
 
 	/** What to craft after gathering, if anything. */
@@ -135,13 +136,29 @@ class ProductionService(
 	 * the matching workshop, then bank the products and the leftovers. The
 	 * caller owns the material check — the bank must actually hold the
 	 * materials, or the withdraw fails as a game error.
+	 *
+	 * With [recycle] the products are broken down at the same workshop
+	 * before banking (roadmap #16): the reclaimed materials go back to the
+	 * bank and feed the next craft. Enhanced recycling is planned by
+	 * [RecyclingService] and its gold is withdrawn up front, so the item is
+	 * recycled with the better recovery whenever paying actually buys more.
 	 */
-	suspend fun craftFromBank(character: Character, itemCode: String, quantity: Int): Character {
+	suspend fun craftFromBank(
+		character: Character,
+		itemCode: String,
+		quantity: Int,
+		recycle: Boolean = false,
+	): Character {
 		val recipe = craft.recipe(itemCode)
 		var current = movement.moveToNearest(character, MapContentType.BANK)
 		current = bank.withdraw(current, craft.materials(recipe, quantity))
+		val recyclePlan = if (recycle) recycling.plan(current, itemCode, quantity) else null
+		recyclePlan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
 		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
 		current = craft.craft(current, itemCode, quantity)
+		if (recyclePlan != null) {
+			current = recycling.recycle(current, itemCode, quantity, enhanced = recyclePlan.enhanced)
+		}
 		current = movement.moveToNearest(current, MapContentType.BANK)
 		return bank.depositAll(current)
 	}

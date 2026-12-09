@@ -215,6 +215,7 @@ class ProductionServiceTest {
 			GatheringService(gameApi),
 			BankService(gameApi),
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 
 		val after = production.work(
@@ -270,6 +271,7 @@ class ProductionServiceTest {
 			GatheringService(gameApi),
 			BankService(gameApi),
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 
 		// The recipe costs copper×3 per craft; quantity 2 needs copper×6,
@@ -305,6 +307,7 @@ class ProductionServiceTest {
 			GatheringService(gameApi),
 			BankService(gameApi),
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 
 		val after = production.work(
@@ -330,6 +333,7 @@ class ProductionServiceTest {
 			GatheringService(gameApi),
 			BankService(gameApi),
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 
 		production.craftFromBank(character, "copper_dagger", quantity = 2)
@@ -367,6 +371,7 @@ class ProductionServiceTest {
 			GatheringService(gameApi),
 			BankService(gameApi),
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 
 		val after = production.work(character, position = resource)

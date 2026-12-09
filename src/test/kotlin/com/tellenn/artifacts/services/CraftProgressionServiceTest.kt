@@ -6,6 +6,9 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.CraftingRequest
 import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.RecyclingActionData
+import com.tellenn.artifacts.api.model.action.RecyclingItems
+import com.tellenn.artifacts.api.model.action.RecyclingRequest
 import com.tellenn.artifacts.api.model.action.SkillActionData
 import com.tellenn.artifacts.api.model.bank.Bank
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
@@ -279,6 +282,42 @@ class CraftProgressionServiceTest {
 					)
 				}
 
+				path == "my/Renoir/action/recycling" -> {
+					val recycled = json.decodeFromString(RecyclingRequest.serializer(), body!!)
+					bag.merge(recycled.code, -recycled.quantity, Int::plus)
+					val materials = recipes.getValue(recycled.code)
+					val units = materials.sumOf { it.quantity }
+					val returned = if (recycled.enhanced) {
+						RecyclingService.enhancedRecovery(units)
+					} else {
+						RecyclingService.normalRecovery(units)
+					}
+					// Deterministic stand-in for the game's random pick: cycle the recipe.
+					val drops = (0 until returned).map { materials[it % materials.size].code }
+					drops.forEach { bag.merge(it, 1, Int::plus) }
+					val level = catalog.first { it.code == recycled.code }.level
+					val gold = if (recycled.enhanced) {
+						recycled.quantity * units * RecyclingService.goldPerIngredient(level)
+					} else {
+						0
+					}
+					carriedGold -= gold
+					respond(
+						envelope(
+							RecyclingActionData.serializer(),
+							RecyclingActionData(
+								cooldown = cooldown(),
+								details = RecyclingItems(
+									items = drops.groupingBy { it }.eachCount().map { Drop(it.key, it.value) },
+									enhanced = recycled.enhanced,
+									gold = gold,
+								),
+								character = renoirAt(bag, carriedGold),
+							),
+						),
+					)
+				}
+
 				path == "my/Renoir/action/bank/deposit/item" -> {
 					json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
 						.forEach { deposited ->
@@ -305,6 +344,7 @@ class CraftProgressionServiceTest {
 			GatheringService(gameApi),
 			bankService,
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 		val bus = InterCharacterBus()
 		val flow = CraftProgressionService(
@@ -323,7 +363,7 @@ class CraftProgressionServiceTest {
 	}
 
 	@Test
-	fun `the pass crafts the crew gear first, then grinds the bank dry, delegating the top-up`() = runTest {
+	fun `the pass crafts the crew gear first, then grinds and recycles the leveling crafts`() = runTest {
 		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 11))
 		val crew = listOf(
 			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
@@ -334,36 +374,60 @@ class CraftProgressionServiceTest {
 		assertTrue(outcome.worked, "crafts happened this pass")
 
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
-		assertEquals(9, crafts.size, "1 gear sword (3 copper) + 8 rings from stock — the top-up is delegated, not crafted")
+		assertEquals(11, crafts.size, "1 gear sword + 10 craft-and-recycle cycles (the per-pass cap)")
 
-		// Gear first: the very first craft is the sword.
+		// Gear first: the very first craft is the sword, and gear is kept.
 		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "the gear craft precedes all grinding")
-		assertEquals(
-			9,
-			requests.count { it.first == "my/Renoir/action/bank/withdraw/item" },
-			"one withdrawal per craft — each craft consumes its materials",
-		)
+		val recycles = requests.filter { it.first == "my/Renoir/action/recycling" }
+		assertEquals(10, recycles.size, "every leveling craft is recycled")
+		assertTrue(recycles.none { it.second!!.contains("copper_sword") }, "the crew's gear is kept, never recycled")
 
-		// The grind drains the bank (stock after the sword: 8 copper, one per ring),
-		// and the last bit is the crew's work now: no self-gathering at all.
-		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "over-gathering stops — Renoir never gathers what he delegates")
-		assertEquals(
-			8,
-			requests.count { it.first == "my/Renoir/action/bank/withdraw/item" && it.second == """[{"code":"copper","quantity":1}]""" },
-			"8 one-copper ring crafts from banked stock",
-		)
-		assertTrue(
-			requests.last().first == "resources",
-			"the pass ends with the top-up candidates' producer resolution — the delegation routing, nothing more to craft",
-		)
+		// The recycled rings return their copper: the bank never dries, so the
+		// pass ends at the cap instead of delegating a top-up.
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: recycling keeps the recipe fed")
+		assertEquals(emptyList(), bus.queue(), "nothing delegated: the materials never ran out")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: enhanced buys nothing on a 1-unit recipe")
+	}
 
-		// The delegated shortfall is on the queue, open for the miner to claim.
-		val queued = bus.queue().single()
-		assertEquals("Tellenn", queued.recipient)
-		assertEquals("Renoir", queued.requester)
-		assertEquals("copper", queued.itemCode)
-		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short")
-		assertEquals(ChunkState.OPEN, queued.state)
+	@Test
+	fun `enhanced recycling is paid for when it recovers more and the bank can afford it`() = runTest {
+		val bigRing = catalogItem("big_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 6))))
+		val (flow, bus, requests) = script(
+			initialBank = mapOf("copper" to 6),
+			initialGold = 100,
+			catalog = listOf(bigRing),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud").copy(ring1Slot = "big_ring", ring2Slot = "big_ring"))
+
+		flow.work(renoir, crew)
+
+		val recycle = requests.single { it.first == "my/Renoir/action/recycling" }
+		assertEquals("""{"code":"big_ring","enhanced":true}""", recycle.second, "6 units: enhanced returns 3, plain only 2")
+		val goldWithdrawn = requests.single { it.first == "my/Renoir/action/bank/withdraw/gold" }
+		assertEquals(
+			30,
+			json.decodeFromString(DepositWithdrawGoldRequest.serializer(), goldWithdrawn.second!!).quantity,
+			"6 ingredients × 5 gold (item level 1)",
+		)
+		assertEquals(3, bus.queue().single().quantity, "3 copper came back, so only 3 are missing")
+	}
+
+	@Test
+	fun `enhanced recycling stays unpaid when the bank is short on gold`() = runTest {
+		val bigRing = catalogItem("big_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 6))))
+		val (flow, bus, requests) = script(
+			initialBank = mapOf("copper" to 6),
+			initialGold = 10,
+			catalog = listOf(bigRing),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud").copy(ring1Slot = "big_ring", ring2Slot = "big_ring"))
+
+		flow.work(renoir, crew)
+
+		val recycle = requests.single { it.first == "my/Renoir/action/recycling" }
+		assertEquals("""{"code":"big_ring"}""", recycle.second, "30 gold for enhanced, the bank has 10: recycle plain")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" })
+		assertEquals(4, bus.queue().single().quantity, "2 copper came back, so 4 are missing")
 	}
 
 	@Test
@@ -521,6 +585,7 @@ class CraftProgressionServiceTest {
 		description = "A scripted item.",
 		tradeable = true,
 		craft = craft,
+		recyclable = true,
 	)
 
 	private fun tile(x: Int, y: Int, mapId: Int, name: String, skin: String) = GameMap(

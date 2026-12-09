@@ -30,6 +30,7 @@ import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.support.emptyWorld
@@ -218,6 +219,7 @@ class StarterJobsTest {
 		GatheringService(gameApi),
 		BankService(gameApi),
 		CraftService(gameApi),
+		RecyclingService(gameApi),
 	)
 
 	/** A wired gatherer stack over the scripted [gameApi], including the equip-for-task re-check. */

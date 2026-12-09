@@ -330,7 +330,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Bank cache + reservations | ✅ | ❌ | |
 | Bank-first crafting | ✅ | ✅ | |
 | Autonomous craft progression | ✅ | ✅ | v2 adds the cost-ranked planner |
-| Recycle-for-leveling | ✅ | ❌ | v2 has the recycle API only |
+| Recycle-for-leveling | ✅ | ✅ | v2 recycles the leveling grind, enhanced when it recovers more and the bank can pay |
 | Grand Exchange autonomy | ✅ | ❌ | v2 has the API only |
 | GE order missions + REST | ✅ | ❌ | |
 | NPC merchant trading | ✅ | 🟡 | v2 buys craft-only materials and sells unused items at temporary merchants; no one-time purchase registry |
@@ -423,8 +423,7 @@ better and should not lose.
 9. **Teleportation** in movement (main picks the destination that saves the most cells
    and restocks recall potions).
 10. **Achievements and unique artifacts** as long-term goals.
-11. **Crafting/task depth:** recycle-for-leveling, rare-material reserve floors, task
-    reward exchange.
+11. **Crafting/task depth:** rare-material reserve floors, task reward exchange.
 12. **Offline referential mirror** for items, monsters, effects and resources (v2
     mirrors maps only, so every read goes to the live API).
 13. **Front-end push channel** (STOMP/WebSocket) instead of polling.

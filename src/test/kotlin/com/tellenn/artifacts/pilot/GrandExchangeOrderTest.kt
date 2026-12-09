@@ -37,6 +37,7 @@ import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.emptyWorld
@@ -207,7 +208,9 @@ class GrandExchangeOrderTest {
 			gameApi = gameApi,
 			movement = movement,
 			bank = bank,
-			production = ProductionService(movement, GatheringService(gameApi), bank, CraftService(gameApi)),
+			production = ProductionService(
+				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
+			),
 			taskGear = taskGear,
 			roaming = RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
 			merchant = MerchantService(gameApi, movement, bank),

@@ -48,6 +48,7 @@ import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MerchantTradingService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.FakeWorldGraph
 import com.tellenn.artifacts.support.emptyWorld
@@ -264,7 +265,9 @@ class WorldEventPriorityTest {
 		return WorldEventPriority(
 			gameApi = api,
 			movement = movement,
-			production = ProductionService(movement, GatheringService(api), bank, CraftService(api)),
+			production = ProductionService(
+				movement, GatheringService(api), bank, CraftService(api), RecyclingService(api),
+			),
 			combat = CombatService(api),
 			gear = TaskGearService(api, movement, bank, EquipmentService(api)),
 			bus = bus,

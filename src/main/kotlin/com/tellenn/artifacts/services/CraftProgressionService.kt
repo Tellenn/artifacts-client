@@ -22,10 +22,11 @@ import java.util.concurrent.ConcurrentHashMap
  *     from the bank, craft at the workshop, bank the product — the crew
  *     equipping from the bank is a later feature;
  *  2. **Grind (part 2)** — the cheapest-in-time recipe
- *     ([CraftPlanner.grindChoices]): craft from banked stock while it lasts,
- *     then top up once by self-gathering, then the pass ends. At most
- *     [GRIND_ATTEMPTS] recipes are tried (next-cheapest) when materials
- *     cannot be acquired at all.
+ *     ([CraftPlanner.grindChoices]): craft from banked stock and recycle
+ *     each crafted item so its materials come back (#16), up to
+ *     [GRIND_CYCLES] crafts, then top up once by self-gathering (also
+ *     recycled), then the pass ends. At most [GRIND_ATTEMPTS] recipes are
+ *     tried (next-cheapest) when materials cannot be acquired at all.
  *
  * Material shortfalls are **delegated to the crew in chunks** (#4, the
  * bus): a delegatable shortfall is queued — the open chunks always mirror
@@ -139,10 +140,13 @@ class CraftProgressionService(
 	}
 
 	/**
-	 * Part 2: grind the cheapest-in-time recipe — craft from banked stock
-	 * while it lasts, then one self-gathered top-up ends the grind for this
-	 * pass (the next pass re-plans and continues). Falls back to the
-	 * next-cheapest recipe when even gathering cannot supply one.
+	 * Part 2: grind the cheapest-in-time recipe. Leveling crafts are recycled
+	 * straight away (roadmap #16): the reclaimed materials go back to the
+	 * bank and pay for the next craft, so a pass runs [GRIND_CYCLES] crafts
+	 * (the recycle can keep a recipe fed forever) before ending; the next
+	 * pass re-plans and continues. When the bank cannot pay, one self-gathered
+	 * top-up ends the grind for this pass. Falls back to the next-cheapest
+	 * recipe when even gathering cannot supply one.
 	 */
 	private suspend fun grind(crafter: Character): Step {
 		var current = crafter
@@ -153,12 +157,21 @@ class CraftProgressionService(
 			return Step(current, false)
 		}
 		for (choice in choices.take(GRIND_ATTEMPTS)) {
-			while (true) {
-				val crafted = craftWithMaterials(current, choice.code, 1, allowGather = false) ?: break
+			var cycles = 0
+			while (cycles < GRIND_CYCLES) {
+				val crafted = craftWithMaterials(current, choice.code, 1, allowGather = false, recycle = true) ?: break
 				current = crafted
 				worked = true
+				cycles++
 			}
-			val toppedUp = craftWithMaterials(current, choice.code, 1, allowGather = true)
+			if (cycles == GRIND_CYCLES) {
+				log.info(
+					"{} ground {} ×{} (craft-and-recycle) this pass — {} XP/s; the next pass continues.",
+					current.name, choice.code, cycles, "%.2f".format(choice.xpPerSecond),
+				)
+				return Step(current, true)
+			}
+			val toppedUp = craftWithMaterials(current, choice.code, 1, allowGather = true, recycle = true)
 			if (toppedUp != null) {
 				log.info(
 					"{} ground {} — {} XP per ~{}s craft ({} XP/s) this pass.",
@@ -174,17 +187,19 @@ class CraftProgressionService(
 
 	/**
 	 * Craft [quantity] of [itemCode]: withdraw the recipe's materials from
-	 * the bank, craft at the workshop, bank the products. When the bank is
-	 * short and [allowGather]: delegate what the crew produces, then gather
-	 * or merchant-buy the rest ([acquireOwn]) — otherwise give up (null).
-	 * The material check is local, so the bank withdraw cannot fail as a
-	 * game error.
+	 * the bank, craft at the workshop, bank the products. With [recycle] the
+	 * products are recycled at the workshop first (leveling crafts, #16).
+	 * When the bank is short and [allowGather]: delegate what the crew
+	 * produces, then gather or merchant-buy the rest ([acquireOwn]) —
+	 * otherwise give up (null). The material check is local, so the bank
+	 * withdraw cannot fail as a game error.
 	 */
 	private suspend fun craftWithMaterials(
 		character: Character,
 		itemCode: String,
 		quantity: Int,
 		allowGather: Boolean,
+		recycle: Boolean = false,
 	): Character? {
 		val recipe = craft.recipe(itemCode)
 		val needed = craft.materials(recipe, quantity)
@@ -215,7 +230,7 @@ class CraftProgressionService(
 
 			current = acquireOwn(current, mine) ?: return null
 		}
-		return production.craftFromBank(current, itemCode, quantity)
+		return production.craftFromBank(current, itemCode, quantity, recycle = recycle)
 	}
 
 	/**
@@ -335,5 +350,12 @@ class CraftProgressionService(
 	companion object {
 		/** How many grind recipes (best-first) are attempted when materials run out entirely. */
 		private const val GRIND_ATTEMPTS = 3
+
+		/**
+		 * Craft-and-recycle cycles per grind pass: recycling returns materials,
+		 * so a recipe can feed itself forever (a one-material recipe exactly
+		 * does) — the pass is bounded here and the next pass continues.
+		 */
+		private const val GRIND_CYCLES = 10
 	}
 }

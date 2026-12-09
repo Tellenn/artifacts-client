@@ -35,6 +35,7 @@ import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
@@ -215,6 +216,7 @@ class ResourceProductionTest {
 			GatheringService(gameApi),
 			bankService,
 			CraftService(gameApi),
+			RecyclingService(gameApi),
 		)
 		val resourceProduction = ResourceProduction(
 			gameApi,
