@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.engine.GroupUpCall
 import com.tellenn.artifacts.engine.GroupUpState
@@ -117,33 +118,55 @@ class GroupUpService(
 			.filter { it.type == MonsterType.BOSS }
 		if (bosses.isEmpty()) return false
 
-		val team = participants()
-		val leader = CharacterRoster.byRole(CharacterRole.FIGHTER) ?: return false
 		val candidates = bosses.mapNotNull { boss ->
-			val tile = runCatching { movement.nearestTile(requester, contentCode = boss.code) }.getOrNull()
-				?: return@mapNotNull null
+			val tile = tileOf(requester, boss.code) ?: return@mapNotNull null
 			boss to tile
 		}.sortedBy { (_, tile) -> distance(requester, tile) }
 
 		for ((boss, tile) in candidates) {
-			val report = BattleEngine.runTeamSimulation(team, boss, iterations = SIM_BATTLES)
-			log.info(
-				"Boss gate: {} vs \"{}\": {}% wins over {} battles (needs >= {}%).",
-				team.map { it.name }, boss.code, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
-			)
-			if (report.winRate < MIN_WIN_RATE) continue
-			bus.requestGroupUp(
-				bossCode = boss.code,
-				target = GroupUpTarget(tile.mapId, tile.x, tile.y),
-				leader = leader.name,
-				participants = team.map { it.name },
-				requester = requester.name,
-			)
-			team.forEach { interrupts.request(it.name, "group-up") }
-			return true
+			if (postCall(boss, tile, requester)) return true
 		}
 		return false
 	}
+
+	/**
+	 * A manual boss order (roadmap #12): post a group-up call for [bossCode]
+	 * when the team gate passes. Returns true when the call was posted; false
+	 * when a call is already live, no tile hosts the boss, or the team is not
+	 * safe enough. The order's report says so; the logs say which.
+	 */
+	suspend fun requestBoss(bossCode: String, requester: Character): Boolean {
+		if (bus.groupUpCall() != null) return false
+		val boss = gameApi.docs.monsters.get(bossCode)
+		check(boss.type == MonsterType.BOSS) { "\"$bossCode\" is not a boss (type ${boss.type.name.lowercase()})." }
+		val tile = tileOf(requester, boss.code) ?: return false
+		return postCall(boss, tile, requester)
+	}
+
+	/** Post the call when the 3-member team simulation passes the gate; flags every participant. */
+	private suspend fun postCall(boss: Monster, tile: GameMap, requester: Character): Boolean {
+		val team = participants()
+		val leader = CharacterRoster.byRole(CharacterRole.FIGHTER) ?: return false
+		val report = BattleEngine.runTeamSimulation(team, boss, iterations = SIM_BATTLES)
+		log.info(
+			"Boss gate: {} vs \"{}\": {}% wins over {} battles (needs >= {}%).",
+			team.map { it.name }, boss.code, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
+		)
+		if (report.winRate < MIN_WIN_RATE) return false
+		bus.requestGroupUp(
+			bossCode = boss.code,
+			target = GroupUpTarget(tile.mapId, tile.x, tile.y),
+			leader = leader.name,
+			participants = team.map { it.name },
+			requester = requester.name,
+		)
+		team.forEach { interrupts.request(it.name, "group-up") }
+		return true
+	}
+
+	/** The nearest tile hosting [code], null when the world has none. */
+	private suspend fun tileOf(character: Character, code: String): GameMap? =
+		runCatching { movement.nearestTile(character, contentCode = code) }.getOrNull()
 
 	/** v1 helpers are always the fighter, the crafter and the woodworker. */
 	private suspend fun participants(): List<Character> = listOf(

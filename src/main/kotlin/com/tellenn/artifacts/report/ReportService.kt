@@ -98,8 +98,8 @@ class ReportService(
 		.sortedByDescending { it.quantity }
 
 	/**
-	 * One page of NPC item listings (#11) — what the manual buy front-end
-	 * browses before submitting a [com.tellenn.artifacts.command.MerchantCommand].
+	 * One page of NPC item listings (#11) — what the manual merchant
+	 * front-end browses before submitting a buy or sell order.
 	 */
 	suspend fun merchantItems(
 		code: String? = null,

@@ -120,6 +120,16 @@ class RoamingCombatServiceTest {
 			val path = request.url.encodedPath.trimStart('/')
 			requests += path
 			when {
+				path.startsWith("monsters/") -> {
+					val code = path.removePrefix("monsters/")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Monster.serializer()),
+							GameEnvelope(monsters.first { it.code == code }),
+						),
+					)
+				}
+
 				path == "monsters" -> {
 					val drop = request.url.parameters["drop"]
 					val matching = monsters.filter { monster -> drop == null || monster.drops.any { it.code == drop } }
@@ -277,5 +287,59 @@ class RoamingCombatServiceTest {
 		}
 		assertTrue(failure.message!!.startsWith("No winnable monster dropping \"chicken_wing\""))
 		assertTrue(requests.none { it.contains("/action/") }, "the gate fires before any travel: $requests")
+	}
+
+	@Test
+	fun `grinds one specific monster for a named drop and banks the loot`() = runTest {
+		val (service, requests) = script(fighter(), listOf(monster("chicken")), listOf(start, nearChicken, farChicken))
+
+		val after = service.grindMonster(fighter(), "chicken", "chicken_wing", quantity = 5)
+
+		assertEquals(
+			listOf(
+				"monsters/chicken",          // the ordered monster
+				"my/bank/items",             // equip-combat-gear's cheap bank re-check (empty)
+				"my/Cloud/action/move",       // walk to its nearest tile
+				"my/Cloud/action/fight",      // 3 wings
+				"my/Cloud/action/fight",      // 6 wings: quota met
+				"maps",                      // nearest bank
+				"my/Cloud/action/move",       // bank the loot
+				"my/Cloud/action/bank/deposit/item",
+			),
+			requests,
+		)
+		assertTrue(after.inventory.isEmpty(), "the pass ends emptied at the bank")
+	}
+
+	@Test
+	fun `grinding a monster that does not drop the item fails before any move`() = runTest {
+		val (service, requests) = script(fighter(), listOf(monster("chicken")), listOf(start, nearChicken))
+
+		val failure = assertFailsWith<IllegalStateException> {
+			service.grindMonster(fighter(), "chicken", "wolf_fang", quantity = 1)
+		}
+		assertTrue(failure.message!!.contains("does not drop"))
+		assertTrue(requests.none { it.contains("/action/") }, "no action fires: $requests")
+	}
+
+	@Test
+	fun `fights one specific monster once and banks the loot`() = runTest {
+		val (service, requests) = script(fighter(), listOf(monster("chicken")), listOf(start, nearChicken, farChicken))
+
+		val after = service.fightOnce(fighter(), "chicken")
+
+		assertEquals(
+			listOf(
+				"monsters/chicken",
+				"my/bank/items",
+				"my/Cloud/action/move",
+				"my/Cloud/action/fight",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/item",
+			),
+			requests,
+		)
+		assertTrue(after.inventory.isEmpty())
 	}
 }

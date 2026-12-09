@@ -59,19 +59,87 @@ class RoamingCombatService(
 		val monsters = monstersDropping(itemCode)
 		check(monsters.isNotEmpty()) { "No monster drops \"$itemCode\" — there is nothing to grind." }
 
-		var current = taskGear.equipCombatGear(character)
-		val target = nearestWinnable(current, monsters)
+		val dressed = taskGear.equipCombatGear(character)
+		val target = nearestWinnable(dressed, monsters)
 		checkNotNull(target) {
-			"No winnable monster dropping \"$itemCode\" near \"${current.name}\" " +
+			"No winnable monster dropping \"$itemCode\" near \"${dressed.name}\" " +
 				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
 		}
 		val monsterCode = checkNotNull(target.interactions.content).code
 		log.info(
 			"{} grinds {} ×\"{}\": fighting \"{}\" at map {} ({},{}).",
-			current.name, quantity, itemCode, monsterCode, target.mapId, target.x, target.y,
+			dressed.name, quantity, itemCode, monsterCode, target.mapId, target.x, target.y,
 		)
+		return grindAt(dressed, target, monsterCode, itemCode, quantity)
+	}
 
+	/**
+	 * Grind [quantity] units of [itemCode] from one specific [monsterCode] (the
+	 * manual order, #12): the monster must drop the item, its nearest tile is
+	 * the target, and the same simulation gate decides whether it is fought at
+	 * all. Returns the post-bank character.
+	 */
+	suspend fun grindMonster(character: Character, monsterCode: String, itemCode: String, quantity: Int): Character {
+		require(quantity > 0) { "Cannot grind $quantity × \"$itemCode\": the quantity must be positive." }
+		val monster = gameApi.docs.monsters.get(monsterCode)
+		check(monster.type == MonsterType.NORMAL || monster.type == MonsterType.ELITE) {
+			"\"$monsterCode\" is ${monster.type.name.lowercase()} content, not a solo grind target."
+		}
+		check(monster.drops.any { it.code == itemCode }) { "\"$monsterCode\" does not drop \"$itemCode\"." }
+
+		val dressed = taskGear.equipCombatGear(character)
+		val target = checkNotNull(nearestMonsterTile(dressed, monsterCode)) {
+			"The world hosts no tile with \"$monsterCode\"; cannot grind it."
+		}
+		check(winnable(dressed, monster)) {
+			"\"${dressed.name}\" cannot beat \"$monsterCode\" safely " +
+				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
+		}
+		log.info(
+			"{} grinds {} ×\"{}\": fighting \"{}\" at map {} ({},{}).",
+			dressed.name, quantity, itemCode, monsterCode, target.mapId, target.x, target.y,
+		)
+		return grindAt(dressed, target, monsterCode, itemCode, quantity)
+	}
+
+	/**
+	 * One fight against a specific monster (the manual order, #12): dress,
+	 * gate, travel, rest when wounded, fight once, bank the loot. Returns the
+	 * post-bank character.
+	 */
+	suspend fun fightOnce(character: Character, monsterCode: String): Character {
+		val monster = gameApi.docs.monsters.get(monsterCode)
+		check(monster.type == MonsterType.NORMAL || monster.type == MonsterType.ELITE) {
+			"\"$monsterCode\" is ${monster.type.name.lowercase()} content, not a solo fight target."
+		}
+		var current = taskGear.equipCombatGear(character)
+		val target = checkNotNull(nearestMonsterTile(current, monsterCode)) {
+			"The world hosts no tile with \"$monsterCode\"; cannot fight it."
+		}
+		check(winnable(current, monster)) {
+			"\"${current.name}\" cannot beat \"$monsterCode\" safely " +
+				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
+		}
 		current = movement.travelTo(current, target)
+		current = restIfWounded(current)
+		current = combat.fight(current)
+		current = movement.moveToNearestAvailableBank(current)
+		return bank.depositAll(current)
+	}
+
+	/**
+	 * The shared grind loop at [target] (hosting [monsterCode]): fight while the
+	 * bag has room, bank a full bag, walk back, until [quantity] of [itemCode]
+	 * is banked or carried. Ends banked.
+	 */
+	private suspend fun grindAt(
+		character: Character,
+		target: GameMap,
+		monsterCode: String,
+		itemCode: String,
+		quantity: Int,
+	): Character {
+		var current = movement.travelTo(character, target)
 		var banked = 0
 		var dryBags = 0
 		while (banked + carried(current, itemCode) < quantity) {
@@ -110,14 +178,7 @@ class RoamingCombatService(
 			.associateBy { it.code }
 		if (roamTargets.isEmpty()) return null
 
-		val tiles = world.world().tilesById.values
-			.filter { tile ->
-				val content = tile.interactions.content
-				content != null && content.type == MapContentType.MONSTER && content.code in roamTargets
-			}
-			.sortedWith(
-				compareBy({ it.layer != character.layer }, { abs(it.x - character.x) + abs(it.y - character.y) }),
-			)
+		val tiles = monsterTiles(character).filter { it.interactions.content?.code in roamTargets }
 
 		for (tile in tiles.take(MAX_CANDIDATES)) {
 			val monster = roamTargets.getValue(checkNotNull(tile.interactions.content).code)
@@ -129,6 +190,18 @@ class RoamingCombatService(
 		}
 		return null
 	}
+
+	/** Every monster tile, nearest first (same layer first, then Manhattan distance). */
+	private suspend fun monsterTiles(character: Character): List<GameMap> =
+		world.world().tilesById.values
+			.filter { it.interactions.content?.type == MapContentType.MONSTER }
+			.sortedWith(
+				compareBy({ it.layer != character.layer }, { abs(it.x - character.x) + abs(it.y - character.y) }),
+			)
+
+	/** The nearest tile hosting [monsterCode], or null when the world has none. */
+	private suspend fun nearestMonsterTile(character: Character, monsterCode: String): GameMap? =
+		monsterTiles(character).firstOrNull { it.interactions.content?.code == monsterCode }
 
 	/** The simulator's verdict on one monster: the [MIN_WIN_RATE] gate, no extra API calls. */
 	private suspend fun winnable(character: Character, monster: Monster): Boolean {

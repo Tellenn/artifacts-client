@@ -22,8 +22,8 @@
    - **Report server**: exposes REST endpoints for the front-end to read state,
      progress, and results. The front-end never talks to the game API directly.
 3. **Report front-end** — consumer of `artifa`'s endpoints: reads the report API
-   and submits manual commands (GE, merchant purchases). Displays what the
-   backend chooses to expose.
+   and submits manual commands (GE, merchant purchases and sales, gather /
+   fight / grind orders). Displays what the backend chooses to expose.
 
 ## Components (planned)
 

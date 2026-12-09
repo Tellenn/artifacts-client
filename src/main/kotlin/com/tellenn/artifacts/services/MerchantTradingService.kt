@@ -71,7 +71,7 @@ class MerchantTradingService(
 		val quantity = minOf(banked, current.inventoryMaxItems)
 		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
 		current = movement.travelTo(current, tile)
-		current = merchant.sell(current, code, quantity)
+		current = merchant.sell(current, code, quantity).character
 		log.info("{} sold {} ×\"{}\" to the \"{}\" merchant.", current.name, quantity, code, npc)
 		current = movement.moveToNearestAvailableBank(current)
 		return bank.depositAll(current)

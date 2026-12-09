@@ -105,12 +105,14 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   proceeds. The temp-merchant reaction is the crafter's, via
   `WorldEventPriority` (roadmap #5).
 - **Manual flow (#11/#12):** `GET /report/merchant-items` serves the listings
-  (filters by code, merchant, currency; paginated). A `MerchantCommand`
-  (`npc`, `code`, `quantity`) is submitted at `POST /commands/merchant-buy`;
-  `MerchantTaskService` queues it for the alchemist and reports a
-  `MerchantTaskReport` (`id`, `command`, `state` `QUEUED`/`RUNNING`/`DONE`/
-  `FAILED`, `submittedAt`, `finishedAt`, `detail`), served newest-first at
-  `GET /commands/merchant-buy`, the last 50 kept.
+  (filters by code, merchant, currency; paginated). Buy and sell orders
+  (`{npc, code, quantity}`) are submitted at `POST /commands/merchant-buy` /
+  `POST /commands/merchant-sell` and run in the manual lane
+  ([ManualCommand](#manualcommand--manualtaskreport));
+  `GET /commands/merchant-buy` filters its reports. Both errands bank first,
+  withdraw what they need (the purchase's currency, the sold items), travel
+  to the merchant and bank the outcome; the sell side reports the
+  transaction's total and currency.
 - **Status:** pinned models; buy and sell errands, manual flow and the
   temporary-merchant reaction wired. No one-time purchase registry: the
   upstream exposes no stock signal (roadmap #11).
@@ -142,20 +144,48 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Upstream:** https://docs.artifactsmmo.com/concepts/grand_exchange/
 - **Status:** pinned — pinned (models `GrandExchangeOrder`, `GrandExchangeOrderHistory`, actions wired)
 
-## GeCommand
+## GeAction (Grand Exchange order)
 
-- **Represents:** a manual Grand Exchange task (roadmap #10), queued from the
-  front-end for the alchemist and run at the Manual priority (#12).
+- **Represents:** one manual Grand Exchange action (roadmap #10), submitted
+  from the front-end and run at the Manual priority (#12).
 - **Shape (v2, local):** `action` (`BUY`, `FILL`, `CREATE_BUY`, `CREATE_SELL`,
   `CANCEL`) plus `orderId`, `code`, `quantity`, `price` as each action needs;
-  validated at submission. Held in memory by `GeTaskService`, submitted at
-  `POST /commands/grand-exchange`.
-- **Report:** `GeTaskReport` (`id`, `command`, `state`
-  `QUEUED`/`RUNNING`/`DONE`/`FAILED`, `submittedAt`, `finishedAt`, `detail` —
-  the transaction summary or the API's cause), served newest-first at
-  `GET /commands/grand-exchange`, the last 50 kept.
+  carried as the `GRAND_EXCHANGE` kind of
+  [ManualCommand](#manualcommand--manualtaskreport), validated at submission.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/grand_exchange/
 - **Status:** local object, wired (manual v1, no retry).
+
+## ManualCommand / ManualTaskReport
+
+- **Represents:** one manual order from the front-end (roadmap #10-#12),
+  queued for a crew member and run at the Manual priority. Local-only
+  object, no upstream of its own.
+- **Shape (v1, local):** `code`, `monster`, `npc`, `quantity`, `action`,
+  `orderId`, `price` (each order reads only the fields it needs, validated at
+  submission) and an optional `character` overriding the routing. Orders:
+  `GATHER` (code, optional quantity), `FIGHT` (monster), `GROUP_UP`
+  (monster), `GRIND` (monster, code, quantity), `MERCHANT_SELL` /
+  `MERCHANT_BUY` (npc, code, quantity), `GRAND_EXCHANGE` (action +
+  orderId/quantity or code/quantity/price, see
+  [GeAction](#geaction-grand-exchange-order)). Held in one in-memory FIFO by
+  `ManualTaskService`; submitted at `POST /commands/...` (`grand-exchange`,
+  `merchant-buy`, `merchant-sell`, `gather`, `fight`, `group-up`, `grind`).
+- **Routing:** gather → the gatherer of the resource's skill (mining → miner,
+  woodcutting → woodworker, alchemy → alchemist; fishing falls back to the
+  alchemist, the manual lane's odd-job runner); fight/grind → the fighter;
+  merchant errands and GE → the alchemist. An explicit `character` (a roster
+  name) wins over the role.
+- **Report:** `ManualTaskReport` (`id`, `order`, `command`, `runner`, `state`
+  `QUEUED`/`RUNNING`/`DONE`/`FAILED`/`CANCELLED`, `submittedAt`, `finishedAt`,
+  `detail`), served newest-first at `GET /commands/manual`, the last 50 kept;
+  the family GETs (`/grand-exchange`, `/merchant-buy`) filter it,
+  `GET /commands/manual/{id}?wait=true` awaits one order's outcome and
+  `DELETE /commands/manual/{id}` cancels a queued one. A POST's
+  `Idempotency-Key` header replays the original report on a retry.
+- **Upstream:** none of its own beyond the actions it drives (gathering,
+  fight, `npc/buy`/`npc/sell`, the Grand Exchange actions, the group-up call
+  for bosses).
+- **Status:** local object, wired (manual v1, no retry, in-memory).
 
 ## Raid / BossEncounter
 
@@ -223,7 +253,8 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   wisdom; boss rewards are granted per character.
 - **Status:** pinned for the call and the pass — `GroupUpCall`'s state machine
   lives on `InterCharacterBus` and `pilot/GroupUpService` runs it; the
-  crafter's trigger and boss gate remain.
+  crafter's trigger and the manual boss order (`GroupUpService.requestBoss`,
+  roadmap #12) both post calls through the same team gate.
 
 ## ApiErrorRecord (API error log)
 

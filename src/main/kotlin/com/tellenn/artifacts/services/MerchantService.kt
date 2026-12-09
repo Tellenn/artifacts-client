@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.npc.NpcTransactionActionData
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import org.slf4j.LoggerFactory
@@ -72,9 +73,49 @@ class MerchantService(
 		return first.data + rest
 	}
 
-	/** Sell [quantity] of [code] to the merchant on the character's tile; the post-action character. */
-	suspend fun sell(character: Character, code: String, quantity: Int): Character =
-		gameApi.actions.npc.sell(character.name, code, quantity).character
+	/** Sell [quantity] of [code] to the merchant on the character's tile; the transaction and the post-action character. */
+	suspend fun sell(character: Character, code: String, quantity: Int): NpcTransactionActionData =
+		gameApi.actions.npc.sell(character.name, code, quantity)
+
+	/**
+	 * One sell errand (the manual order, #12): bank everything, withdraw
+	 * [quantity] of [code], travel to the merchant [npc], sell it and bank the
+	 * proceeds. Returns the transaction summary; null when the merchant has no
+	 * reachable tile right now. Fails loudly when the merchant does not buy
+	 * [code] or the bank cannot cover the quantity.
+	 */
+	suspend fun sellErrand(character: Character, npc: String, code: String, quantity: Int): String? {
+		require(quantity > 0) { "Cannot sell $quantity × \"$code\": the quantity must be positive." }
+		check(itemsOf(npc).any { it.code == code && it.sellPrice != null }) {
+			"The merchant \"$npc\" does not buy \"$code\"."
+		}
+		var current = character
+		// No tile is an expected world state (a temporary merchant outside its
+		// event), not a failure; game/HTTP errors still propagate.
+		val tile = try {
+			movement.nearestTile(current, MapContentType.NPC, npc)
+		} catch (missing: IllegalStateException) {
+			null
+		}
+		if (tile == null) {
+			log.info("{}: no merchant tile for \"{}\" right now — cannot sell \"{}\".", current.name, npc, code)
+			return null
+		}
+		current = movement.moveToNearestAvailableBank(current)
+		current = bank.depositAll(current)
+		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
+		current = movement.moveTo(current, tile)
+		val sold = sell(current, code, quantity)
+		log.info(
+			"{} sold {} ×\"{}\" to \"{}\" for {} {}.",
+			current.name, sold.transaction.quantity, sold.transaction.code, npc,
+			sold.transaction.totalPrice, sold.transaction.currency,
+		)
+		current = movement.moveToNearestAvailableBank(sold.character)
+		bank.depositAll(current)
+		return "${sold.transaction.quantity} ×\"${sold.transaction.code}\" sold to \"$npc\" " +
+			"for ${sold.transaction.totalPrice} ${sold.transaction.currency}"
+	}
 
 	/** Every NPC listing selling [code], cheapest first, following pagination. */
 	suspend fun offers(code: String): List<MerchantOffer> {

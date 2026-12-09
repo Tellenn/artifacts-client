@@ -37,6 +37,7 @@ import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -82,6 +83,12 @@ class GroupUpServiceTest {
 						DataPage(data = listOf(bossTile), total = 1, page = 1, size = 100, pages = 1),
 					),
 				)
+
+				path.startsWith("monsters/") -> {
+					val code = path.removePrefix("monsters/")
+					val target = boss().let { if (code == it.code) it else it.copy(code = code, type = MonsterType.NORMAL) }
+					respond(envelope(Monster.serializer(), target))
+				}
 
 				path == "monsters" -> {
 					val drop = request.url.parameters["drop"]
@@ -231,6 +238,30 @@ class GroupUpServiceTest {
 		val (groupUp, bus, _) = script()
 
 		assertFalse(groupUp.requestBossFor("unknown_item", onTile("Renoir")))
+
+		assertNull(bus.groupUpCall())
+	}
+
+	@Test
+	fun `a manual boss order posts the call for that boss and flags the crew`() = runTest {
+		val (groupUp, bus, _) = script()
+
+		assertTrue(groupUp.requestBoss("boss_x", onTile("Cloud")))
+
+		val call = bus.groupUpCall()!!
+		assertEquals("boss_x", call.bossCode)
+		assertEquals("Cloud", call.leader)
+		assertEquals("Cloud", call.requestedBy, "the ordering character requests it")
+		listOf("Cloud", "Renoir", "Kepo").forEach { name ->
+			assertEquals("group-up", interrupts.reasonOf(name), "$name must be interrupted")
+		}
+	}
+
+	@Test
+	fun `a manual boss order for a non-boss is refused`() = runTest {
+		val (groupUp, bus, _) = script()
+
+		assertFailsWith<IllegalStateException> { groupUp.requestBoss("chicken", onTile("Cloud")) }
 
 		assertNull(bus.groupUpCall())
 	}

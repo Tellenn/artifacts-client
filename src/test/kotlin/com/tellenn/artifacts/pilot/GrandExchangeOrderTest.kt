@@ -24,11 +24,21 @@ import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.command.GeAction
-import com.tellenn.artifacts.command.GeCommand
-import com.tellenn.artifacts.command.GeTaskState
+import com.tellenn.artifacts.command.ManualCommand
+import com.tellenn.artifacts.command.ManualOrder
+import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.CombatService
+import com.tellenn.artifacts.services.CraftService
+import com.tellenn.artifacts.services.EquipmentService
+import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.MaterialCostEstimator
+import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RoamingCombatService
+import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -45,7 +55,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class GeTaskServiceTest {
+class GrandExchangeOrderTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
@@ -70,7 +80,7 @@ class GeTaskServiceTest {
 	 * gold/unit). Every action updates [state], so the next read sees its result.
 	 * [cancelFails] makes the cancel action answer a game error instead.
 	 */
-	private fun script(cancelFails: Boolean = false): Triple<GeTaskService, MutableList<Pair<String, String?>>, InterruptFlag> {
+	private fun script(cancelFails: Boolean = false): Triple<ManualTaskService, MutableList<Pair<String, String?>>, InterruptFlag> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var state = sampleCharacter(name = "Aerith", x = 0, y = 0, mapId = 1)
 		val engine = MockEngine { request ->
@@ -187,40 +197,61 @@ class GeTaskServiceTest {
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
+		val world = emptyWorld()
+		val movement = MovementService(gameApi, world)
+		val bank = BankService(gameApi)
 		interrupts = InterruptFlag()
-		val service = GeTaskService(
-			gameApi,
-			MovementService(gameApi, emptyWorld()),
-			BankService(gameApi),
-			InterCharacterBus(),
-			interrupts,
+		val bus = InterCharacterBus()
+		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
+		val service = ManualTaskService(
+			gameApi = gameApi,
+			movement = movement,
+			bank = bank,
+			production = ProductionService(movement, GatheringService(gameApi), bank, CraftService(gameApi)),
+			taskGear = taskGear,
+			roaming = RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
+			merchant = MerchantService(gameApi, movement, bank),
+			groupUp = GroupUpService(gameApi, movement, taskGear, bus, interrupts),
+			costs = MaterialCostEstimator(gameApi),
+			bus = bus,
+			interrupts = interrupts,
 		)
 		return Triple(service, requests, interrupts)
 	}
 
 	@Test
-	fun `a command is validated against its action's fields`() {
-		assertFailsWith<IllegalArgumentException> { GeCommand(GeAction.BUY, quantity = 2).validated() }
-		assertFailsWith<IllegalArgumentException> { GeCommand(GeAction.BUY, orderId = "o1").validated() }
-		assertFailsWith<IllegalArgumentException> { GeCommand(GeAction.CREATE_SELL, code = "x", quantity = 1).validated() }
+	fun `a GE command is validated against its action's fields`() {
+		fun ge(
+			action: GeAction,
+			orderId: String? = null,
+			code: String? = null,
+			quantity: Int? = null,
+			price: Int? = null,
+		) = ManualCommand(action = action, orderId = orderId, code = code, quantity = quantity, price = price)
+
+		assertFailsWith<IllegalArgumentException> { ge(GeAction.BUY, quantity = 2).validated(ManualOrder.GRAND_EXCHANGE) }
+		assertFailsWith<IllegalArgumentException> { ge(GeAction.BUY, orderId = "o1").validated(ManualOrder.GRAND_EXCHANGE) }
 		assertFailsWith<IllegalArgumentException> {
-			GeCommand(GeAction.CREATE_BUY, code = "x", quantity = 0, price = 1).validated()
+			ge(GeAction.CREATE_SELL, code = "x", quantity = 1).validated(ManualOrder.GRAND_EXCHANGE)
 		}
-		GeCommand(GeAction.CANCEL, orderId = "o1").validated()
-		GeCommand(GeAction.FILL, orderId = "o1", quantity = 3).validated()
-		GeCommand(GeAction.CREATE_SELL, code = "x", quantity = 1, price = 7).validated()
+		assertFailsWith<IllegalArgumentException> {
+			ge(GeAction.CREATE_BUY, code = "x", quantity = 0, price = 1).validated(ManualOrder.GRAND_EXCHANGE)
+		}
+		ge(GeAction.CANCEL, orderId = "o1").validated(ManualOrder.GRAND_EXCHANGE)
+		ge(GeAction.FILL, orderId = "o1", quantity = 3).validated(ManualOrder.GRAND_EXCHANGE)
+		ge(GeAction.CREATE_SELL, code = "x", quantity = 1, price = 7).validated(ManualOrder.GRAND_EXCHANGE)
 	}
 
 	@Test
-	fun `submit queues for the alchemist, reports it and flags her interrupt`() {
+	fun `submit queues for the alchemist, reports it and flags her interrupt`() = runTest {
 		val (geTasks, requests, _) = script()
 
-		val report = geTasks.submit(GeCommand(GeAction.CANCEL, orderId = "o1"))
+		val report = geTasks.ge(GeAction.CANCEL, orderId = "o1")
 
 		assertEquals(1L, report.id)
-		assertEquals(GeTaskState.QUEUED, report.state)
-		assertEquals(listOf(GeTaskState.QUEUED), geTasks.reports().map { it.state })
-		assertEquals(GeTaskService.INTERRUPT_REASON, interrupts.reasonOf("Aerith"))
+		assertEquals(ManualTaskState.QUEUED, report.state)
+		assertEquals(listOf(ManualTaskState.QUEUED), geTasks.reports().map { it.state })
+		assertEquals(ManualTaskService.INTERRUPT_REASON, interrupts.reasonOf("Aerith"))
 		assertNull(interrupts.reasonOf("Kepo"), "only the alchemist is flagged")
 		assertTrue(requests.isEmpty(), "queuing touches no API")
 	}
@@ -228,23 +259,23 @@ class GeTaskServiceTest {
 	@Test
 	fun `only the alchemist takes the queued task`() = runTest {
 		val (geTasks, _, _) = script()
-		geTasks.submit(GeCommand(GeAction.CANCEL, orderId = "o1"))
+		geTasks.ge(GeAction.CANCEL, orderId = "o1")
 
 		assertFalse(geTasks.step("Kepo"))
 		assertEquals(
-			GeTaskState.QUEUED,
+			ManualTaskState.QUEUED,
 			geTasks.reports().single().state,
 			"another character must not drain the alchemist's task",
 		)
 
 		assertTrue(geTasks.step("Aerith"))
-		assertEquals(GeTaskState.DONE, geTasks.reports().single().state)
+		assertEquals(ManualTaskState.DONE, geTasks.reports().single().state)
 	}
 
 	@Test
 	fun `a cancel task banks first, runs at the exchange and banks the proceeds`() = runTest {
 		val (geTasks, requests, _) = script()
-		geTasks.submit(GeCommand(GeAction.CANCEL, orderId = "o1"))
+		geTasks.ge(GeAction.CANCEL, orderId = "o1")
 
 		assertTrue(geTasks.step("Aerith"))
 
@@ -265,7 +296,7 @@ class GeTaskServiceTest {
 		assertNull(interrupts.reasonOf("Aerith"), "the step consumes the interrupt")
 
 		val report = geTasks.reports().single()
-		assertEquals(GeTaskState.DONE, report.state)
+		assertEquals(ManualTaskState.DONE, report.state)
 		assertEquals("cancelled order o1", report.detail)
 		assertNotNull(report.finishedAt)
 	}
@@ -273,12 +304,12 @@ class GeTaskServiceTest {
 	@Test
 	fun `a failed task is reported with the API's cause and dropped, never retried`() = runTest {
 		val (geTasks, _, _) = script(cancelFails = true)
-		geTasks.submit(GeCommand(GeAction.CANCEL, orderId = "o1"))
+		geTasks.ge(GeAction.CANCEL, orderId = "o1")
 
 		assertTrue(geTasks.step("Aerith"), "the failing pass still runs (and ends) the task")
 
 		val report = geTasks.reports().single()
-		assertEquals(GeTaskState.FAILED, report.state)
+		assertEquals(ManualTaskState.FAILED, report.state)
 		assertTrue(report.detail!!.contains("Order not found."), "the API's message is the cause: ${report.detail}")
 		assertNotNull(report.finishedAt)
 
@@ -288,7 +319,7 @@ class GeTaskServiceTest {
 	@Test
 	fun `a buy task withdraws the order's gold before going to the exchange`() = runTest {
 		val (geTasks, requests, _) = script()
-		geTasks.submit(GeCommand(GeAction.BUY, orderId = "o1", quantity = 2))
+		geTasks.ge(GeAction.BUY, orderId = "o1", quantity = 2)
 
 		assertTrue(geTasks.step("Aerith"))
 
@@ -308,6 +339,18 @@ class GeTaskServiceTest {
 		)
 		assertTrue(paths.contains("my/Aerith/action/bank/deposit/item"), "the bought items are banked")
 	}
+
+	/** Submit a GE order through the unified manual lane. */
+	private suspend fun ManualTaskService.ge(
+		action: GeAction,
+		orderId: String? = null,
+		code: String? = null,
+		quantity: Int? = null,
+		price: Int? = null,
+	) = submit(
+		ManualOrder.GRAND_EXCHANGE,
+		ManualCommand(action = action, orderId = orderId, code = code, quantity = quantity, price = price),
+	)
 
 	private fun cooldown() = Cooldown(
 		totalSeconds = 1,

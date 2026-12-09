@@ -709,18 +709,19 @@ the Manual priority level (#12) ahead of her job pass.
 - **Interrupt** — submitting flags the alchemist ([InterruptFlag]); the
   running action completes, the pass unwinds, and the next pass runs the GE
   task before anything else (action-granular, like group-up).
-- **Outcome report** — every task is reported (`GeTaskReport`): QUEUED on
-  submission, RUNNING while it executes, then DONE with the transaction
-  summary or FAILED with the API's cause. `GET /commands/grand-exchange`
-  serves the recent tasks, newest first.
+- **Outcome report** — every task is reported (`ManualTaskReport`, the manual
+  lane's one report): QUEUED on submission, RUNNING while it executes, then
+  DONE with the transaction summary or FAILED with the API's cause.
+  `GET /commands/grand-exchange` serves the recent GE tasks, newest first.
 - **Fire-and-forget** (#12) — the queue is in memory: a restart drops it.
   A failed task is reported and dropped, never retried (a retry after a
   completed GE action could double it).
 
-Landed: `command/GeCommand` (the five actions + validation),
-`command/GeTaskReport` (state + outcome), `command/CommandController`
-(`POST/GET /commands/grand-exchange`), `pilot/GeTaskService` (the alchemist
-queue, interrupt and pass) and the JobEngine's Manual-first priority step.
+Landed: `command/GeAction` (the five actions), `command/ManualCommand` (the GE
+fields + validation), `command/CommandController`
+(`POST/GET /commands/grand-exchange`), `pilot/ManualTaskService` (the general
+manual lane since #12: GE, merchant, gather, fight, grind) and the JobEngine's
+Manual-first priority step.
 
 Decided: no retry policy (a failed task is reported and dropped), no
 submission-time pre-checks (a bad command is the caller's mistake, PEBKAC),
@@ -791,39 +792,93 @@ Landed:
   sell pass (#5's event lane).
 - Manual flow: `GET /report/merchant-items` exposes the NPC listings
   (filters by code, merchant, currency; paginated), and
-  `POST /commands/merchant-buy` takes a typed `MerchantCommand` (`npc`,
-  `code`, `quantity`) queued for the alchemist at the Manual priority, with
-  `GET /commands/merchant-buy` serving the task reports (`MerchantTaskService`,
-  the GE lane's shape: one purchase per pass, fire-and-forget, no retry). The
-  front-end has its first write path.
+  `POST /commands/merchant-buy` / `POST /commands/merchant-sell` take
+  `{npc, code, quantity}` queued for the alchemist at the Manual priority,
+  with `GET /commands/merchant-buy` serving the buy reports filtered from the
+  manual lane's feed (`ManualTaskService`: one errand per pass,
+  fire-and-forget, no retry). The front-end has its first write path.
 
 Open questions: none.
 
 ## 12. Human command & priority
 
-**Status:** planned (stub)
+**Status:** done (v1) — the general manual lane (GE, merchant, gather, fight, grind, group-up) with waits, cancel and idempotent submits
 
 A way to steer the bot at runtime instead of only reading it. `main` has a
 mission system with `DEFAULT < AUTOMATIC < HUMAN_ORDER` priorities: a human
 mission preempts a running job, runs sync or async, and the default
 behaviour restarts afterwards. `v2` has the action-granular interrupt seam
-(`InterruptFlag`) but no command source; the report API is read-only. This
-chapter also owns the manual group-up command #4 mentions, the **Manual**
-priority level above the world-event ladder (#5), and decides whether a human
-order survives a restart (see #17).
+(`InterruptFlag`), the **Manual** priority level above the world-event ladder
+(#5), and a typed REST command shape; the general mission queue and sync/async
+results are still open. This chapter also owns the manual group-up command #4
+mentions and decides whether a human order survives a restart (see #17).
 
-Decided: a typed REST endpoint is the command shape, and a human order does
-not survive a restart (fire-and-forget like a group-up call) — only the
-server-side task does (see #17).
+Decided:
+- A typed REST endpoint is the command shape, and a human order does not
+  survive a restart (fire-and-forget like a group-up call) — only the
+  server-side task does (see #17).
+- **Orders route by role by default**: the front-end says what to do and the
+  backend picks the crew member that owns it (gather → the resource skill's
+  gatherer; fight/grind → the fighter; merchant → the alchemist). An optional
+  `character` field overrides the routing when the human wants one specific
+  crew member.
+- **One order per pass, fire-and-forget, no retry.** Every order is reported
+  (`QUEUED`/`RUNNING`/`DONE`/`FAILED`, the outcome or cause in `detail`) and
+  the last 50 are served; a failed order is dropped and the job resumes.
 
 First concrete command landed: the manual GE task (#10) —
 `POST /commands/grand-exchange` queues it for the alchemist and interrupts
 her pass; the JobEngine's Manual priority level is that step. The manual
-merchant purchase (#11) follows the same shape:
-`POST /commands/merchant-buy` queues a `MerchantCommand` for the alchemist,
-`GET /commands/merchant-buy` serves its reports. The rest of the chapter (a
-general mission queue, sync/async results, the manual group-up command) is
-still open.
+merchant purchase (#11) followed the same shape, and both are now order kinds
+of the one manual lane below.
+
+**The general manual lane (landed).** `ManualTaskService` holds one in-memory
+FIFO of `ManualCommand`s (`code`, `monster`, `npc`, `quantity`, `action`,
+`orderId`, `price`, `character`; each order validates only its fields) and runs
+at the Manual priority ahead of raids and world events, oldest order first
+across every kind. Routes:
+
+- `POST /commands/grand-exchange` `{action, orderId?, code?, quantity?, price?}`
+  — one GE action (#10);
+- `POST /commands/merchant-buy` / `POST /commands/merchant-sell`
+  `{npc, code, quantity}` — one merchant errand (#11);
+- `POST /commands/gather` `{code, quantity?}` — gather the item at the
+  resource that drops it; no quantity = one full bag;
+- `POST /commands/fight` `{monster}` — one fight against that monster;
+- `POST /commands/group-up` `{monster}` — assemble the crew on that boss
+  (the explicit group-up, no fight order);
+- `POST /commands/grind` `{monster, code, quantity}` — fight that monster
+  until `quantity` of that drop are banked;
+- every order accepts an optional `character` overriding the routing;
+- `GET /commands/manual` serves every recent order; `GET /commands/grand-exchange`
+  and `GET /commands/merchant-buy` filter it by kind;
+- `GET /commands/manual/{id}` serves one order; `?wait=true` (bounded by
+  `timeoutSeconds`, default 60, max 300) waits for it to end, so the
+  front-end can await an outcome instead of polling;
+- `DELETE /commands/manual/{id}` cancels a still-queued order (200 with its
+  `CANCELLED` report, 404 unknown, 409 already started or over);
+- every POST accepts an `Idempotency-Key` header: a retried submission
+  replays the original order's report instead of queuing a second one, and
+  reusing a key for a different order is a 400.
+
+Execution decisions:
+- **A boss fight is a group-up.** Both `fight` on a `boss` and the explicit
+  `group-up` order post a `GroupUpCall` for the fighter + crafter + woodworker
+  through `GroupUpService.requestBoss`, gated by the same 3-member simulation
+  (≥90% over 30 battles). Raid bosses are refused: raids belong to #9.
+- **Combat is simulation-gated.** A solo fight or grind only fires when the
+  local engine predicts ≥90% wins over 30 battles; an unwinnable order fails
+  with the reason instead of dying. The grind's quota counts the named drop
+  (the monster must drop it), banking full bags on the way.
+- **Gather dresses for XP.** The order equips the bank's best wisdom gear
+  first (gathering XP scales with wisdom), then works the nearest tile of the
+  item's resource and banks the haul; a full bag is deposited and the trip
+  resumes until the quota is met.
+- **Merchant errands are bank-first.** Buy and sell both bank everything, withdraw what the errand needs (the purchase's currency, the sold items), travel to the merchant and bank the outcome; the listing is re-checked at execution.
+- **GE tasks keep their own pass** (#10): bank everything, withdraw what the action needs, travel to an exchange, act, bank the proceeds.
+
+Open questions: none (sync results, the explicit group-up order and queue
+ergonomics all landed; persistence stays #17's question).
 
 ## 13. Rate-limit resilience
 
@@ -943,5 +998,21 @@ Open questions: which potions (and how many) are worth stocking per gate
 crafter's material queue like the gatherers, or from its own stock
 thresholds? Who owns cooking vs alchemy leveling? Teleport potions only
 become usable in movement once #14 lands.
+
+## 22. Consuming food instead of resting
+
+**Status:** planned (stub)
+
+Replace the crew's rest stops with food. Every place that rests today (the
+fighter's task cycle below 55% HP, #3; fight-at-nearest, #8; the raid
+cadence between fights, #9) could instead consume a healing item from the
+bag: `v2` only rests (`CombatService.rest`), while `main` folds healing
+items into its rest path. The supply side is #21: what the alchemist cooks
+is what the crew eats.
+
+Open questions: which food (best heal per cooldown, or cheapest in bank
+stock)? Does using food share the action cooldown with rest, or is it free
+between actions? Carried stock vs a bank trip when the bag runs out? Does
+the simulator (#7) need a food model for the gates to price it?
 
 
