@@ -56,6 +56,54 @@ docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.mapData.aggr
 docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.itemDetails.getIndexes())'
 ```
 
+## clientErrors (the error log)
+
+Every failed API call is persisted in `artifacts.clientErrors`. Document shape:
+
+```
+{ clientType, endpoint, requestMethod, requestParams, responseBody,
+  errorCode, errorMessage, character, stackTrace, timestamp, _class }
+```
+
+- **`timestamp` is a BSON `Date`, not a string.** Filter with `ISODate(...)`.
+  Comparing it to a string (e.g. `{$gte:"2026-12-10"}`) silently matches
+  nothing, because BSON sorts Date below String. If a date filter returns
+  `[]` while documents visibly exist, this is the first thing to check.
+- Error codes seen in practice: `429` rate limit, `494` name already in use,
+  `497` inventory full, `404` not found, `478` missing items, `496`
+  conditions not met, `499` cooldown, `500`/`502` server errors.
+
+```bash
+# volume per day (most recent first)
+docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.clientErrors.aggregate([{$group:{_id:{$substr:["$timestamp",0,10]}, n:{$sum:1}}},{$sort:{_id:-1}},{$limit:10}]).toArray())'
+
+# breakdown by code + endpoint for a period
+docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.clientErrors.aggregate([{$match:{timestamp:{$gte:ISODate("2026-12-10T00:00:00Z")}}},{$group:{_id:{code:"$errorCode",endpoint:"$endpoint"}, n:{$sum:1}}},{$sort:{n:-1}},{$limit:10}]).toArray())'
+
+# most recent error of one code, without the huge character payload
+docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.clientErrors.find({errorCode:494},{_id:0,endpoint:1,errorMessage:1,responseBody:1,timestamp:1}).sort({timestamp:-1}).limit(3).toArray())'
+```
+
+## Cleanup / retention
+
+`clientErrors` is an append-only log and grows forever. Before deleting:
+
+1. Agree on the exact filter with the user (retention window or error codes).
+2. Archive into the same DB first (reversible, no host disk needed):
+
+```bash
+docker exec <c> mongosh --quiet artifacts --eval 'db.clientErrors.aggregate([{$match:{timestamp:{$lt:ISODate("2026-11-10T00:00:00Z")}}},{$out:"clientErrors_archive_20261110"}]).toArray().length'
+```
+
+3. Delete only the same filter, and report `deletedCount`:
+
+```bash
+docker exec <c> mongosh --quiet artifacts --eval 'JSON.stringify(db.clientErrors.deleteMany({timestamp:{$lt:ISODate("2026-11-10T00:00:00Z")}}))'
+```
+
+Cleaning the log does not fix the underlying errors: check the breakdown first
+(an active retry loop shows up as one endpoint+code repeating every minute).
+
 ## Safety rules
 
 - **Read-only by default.** Never run `insert*`, `update*`, `delete*`, `drop*`, `$out`/`$merge`, or index

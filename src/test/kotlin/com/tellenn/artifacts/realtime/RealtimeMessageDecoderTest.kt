@@ -33,12 +33,12 @@ class RealtimeMessageDecoderTest {
 
 	@Test
 	fun `account log decodes the GameLog schema`() {
-		val payload = """{"character":"Gustave","account":"tellenn","type":"gathering","description":"Mined copper","content":{"code":"copper","quantity":3},"cooldown":2,"cooldown_expiration":"2026-12-01T00:00:02Z","created_at":"2026-12-01T00:00:00Z"}"""
+		val payload = """{"character":"Tellenn","account":"tellenn","type":"gathering","description":"Mined copper","content":{"code":"copper","quantity":3},"cooldown":2,"cooldown_expiration":"2026-12-01T00:00:02Z","created_at":"2026-12-01T00:00:00Z"}"""
 
 		val message = assertIs<AccountLogMessage>(decoder.decode("""{"type":"account_log","data":$payload}"""))
 
 		assertEquals(LogType.GATHERING, message.log.type)
-		assertEquals("Gustave", message.log.character)
+		assertEquals("Tellenn", message.log.character)
 		assertEquals(payload, message.payload)
 	}
 

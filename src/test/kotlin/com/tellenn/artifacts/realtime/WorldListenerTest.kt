@@ -164,7 +164,7 @@ class WorldListenerTest {
 			assertEquals(listOf(initial), activeEvents.snapshot(), "reconciliation replaces stale state")
 
 			session.messages.send(eventEnvelope("event_spawn", spawned))
-			session.messages.send("""{"type":"account_log","data":{"character":"Gustave","account":"tellenn","type":"gathering","description":"Mined copper","content":{},"cooldown":2,"created_at":"2026-12-01T00:00:00Z"}}""")
+			session.messages.send("""{"type":"account_log","data":{"character":"Tellenn","account":"tellenn","type":"gathering","description":"Mined copper","content":{},"cooldown":2,"created_at":"2026-12-01T00:00:00Z"}}""")
 			session.messages.send("""{"type":"announcement","data":{"message":"maintenance"}}""")
 			session.messages.send("""{"type":"raid_started","data":{"unknown":true}}""")
 			session.messages.send(eventEnvelope("event_removed", spawned))

@@ -331,7 +331,7 @@ class MovementServiceTest {
 
 	@Test
 	fun `transition goes through the tile's transition and returns the new position`() = runTest {
-		val character = sampleCharacter(name = "Gustave", x = 3, y = 4, mapId = 1)
+		val character = sampleCharacter(name = "Tellenn", x = 3, y = 4, mapId = 1)
 		val underground = tile(x = 10, y = 10, mapId = 555, layer = MapLayer.UNDERGROUND)
 		val entrance = tileWithTransition(x = 3, y = 4, mapId = 1, layer = MapLayer.OVERWORLD, to = underground)
 		val (gameApi, requests) = gameApi(
@@ -346,7 +346,7 @@ class MovementServiceTest {
 		assertEquals(10, after.x)
 		assertEquals(10, after.y)
 		assertEquals(
-			listOf("maps/id/1", "my/Gustave/action/transition"),
+			listOf("maps/id/1", "my/Tellenn/action/transition"),
 			requests.map { it.first },
 			"the tile is inspected first, then the transition action fires",
 		)
@@ -354,7 +354,7 @@ class MovementServiceTest {
 
 	@Test
 	fun `transition on a tile without a transition fails before any action`() = runTest {
-		val character = sampleCharacter(name = "Gustave", x = 3, y = 4, mapId = 1)
+		val character = sampleCharacter(name = "Tellenn", x = 3, y = 4, mapId = 1)
 		val plainTile = tile(x = 3, y = 4, mapId = 1)
 		val (gameApi, requests) = gameApi(character, tilesById = mapOf(1 to plainTile))
 
@@ -408,7 +408,7 @@ class MovementServiceTest {
 
 	@Test
 	fun `travelTo crosses grids through steps, transitions and steps again`() = runTest {
-		val character = sampleCharacter(name = "Gustave", x = 0, y = 0, mapId = 1)
+		val character = sampleCharacter(name = "Tellenn", x = 0, y = 0, mapId = 1)
 		val d1 = tile(x = 11, y = 10, mapId = 100, layer = MapLayer.INTERIOR)
 		val entrance = tileWithTransition(x = 1, y = 0, mapId = 2, layer = MapLayer.OVERWORLD, to = d1)
 		val d2 = tile(x = 4, y = 5, mapId = 601, layer = MapLayer.UNDERGROUND)
@@ -433,11 +433,11 @@ class MovementServiceTest {
 		assertEquals(5, after.y)
 		assertEquals(
 			listOf(
-				"my/Gustave/action/move",        // walk to the entrance (nearest overworld door, not the decoy)
-				"my/Gustave/action/transition",  // into the interior
-				"my/Gustave/action/move",        // walk to the stairs
-				"my/Gustave/action/transition",  // into the underground
-				"my/Gustave/action/move",        // walk to the target
+				"my/Tellenn/action/move",        // walk to the entrance (nearest overworld door, not the decoy)
+				"my/Tellenn/action/transition",  // into the interior
+				"my/Tellenn/action/move",        // walk to the stairs
+				"my/Tellenn/action/transition",  // into the underground
+				"my/Tellenn/action/move",        // walk to the target
 			),
 			requests.map { it.first },
 			"the route must be: walk, transition, walk, transition, walk",
@@ -482,7 +482,7 @@ class MovementServiceTest {
 
 	@Test
 	fun `travelTo to an unreachable grid fails loudly before any action`() = runTest {
-		val character = sampleCharacter(name = "Gustave", x = 0, y = 0, mapId = 1)
+		val character = sampleCharacter(name = "Tellenn", x = 0, y = 0, mapId = 1)
 		val d3 = tile(x = 30, y = 30, mapId = 200, layer = MapLayer.INTERIOR)
 		val door = tileWithTransition(x = 1, y = 0, mapId = 2, layer = MapLayer.OVERWORLD, to = d3)
 		val target = tile(x = 5, y = 5, mapId = 600, layer = MapLayer.UNDERGROUND)

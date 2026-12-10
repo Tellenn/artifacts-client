@@ -185,14 +185,14 @@ class ReportServiceTest {
 	@Test
 	fun `the queue view carries the locks and the live progress`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 300)
-		val claimed = bus.claim("Gustave")!!
+		bus.queueWork("Tellenn", "Renoir", "copper", 300)
+		val claimed = bus.claim("Tellenn")!!
 
 		val views = service(gameApi(emptyMap(), emptyMap()), bus, CharacterManager()).queue()
 
 		assertEquals(4, views.size, "300 units split into 80/80/80/60")
 		assertEquals(ChunkState.LOCKED.name, views.first { it.id == claimed.id }.state)
-		assertEquals("Gustave", views.first { it.id == claimed.id }.claimedBy, "the lock is visible")
+		assertEquals("Tellenn", views.first { it.id == claimed.id }.claimedBy, "the lock is visible")
 		assertEquals(0, views.first { it.id == claimed.id }.banked)
 		val open = views.filter { it.id != claimed.id }
 		assertEquals(3, open.size)
@@ -238,7 +238,7 @@ class ReportServiceTest {
 	fun `the events view returns the latest feed and the separate active view`() = runTest {
 		val store = FakeWorldEventStore()
 		store.append("announcement", """{"message":"maintenance"}""")
-		store.append("account_log", """{"character":"Gustave"}""")
+		store.append("account_log", """{"character":"Tellenn"}""")
 		val active = sampleActiveEvent(code = "goblin", mapId = 7, x = 4, y = 5)
 		val activeEvents = ActiveEventState().apply { spawn(active) }
 
@@ -252,7 +252,7 @@ class ReportServiceTest {
 
 		assertEquals(1, report.events.size)
 		assertEquals("account_log", report.events.single().type)
-		assertEquals("""{"character":"Gustave"}""", report.events.single().payload)
+		assertEquals("""{"character":"Tellenn"}""", report.events.single().payload)
 		assertEquals(1, report.activeEvents.size)
 		assertEquals("goblin", report.activeEvents.single().code)
 		assertEquals(7, report.activeEvents.single().map.mapId)
@@ -325,7 +325,7 @@ class ReportServiceTest {
 			boss = raidBoss(),
 			target = raidTile(),
 			leader = "Tellenn",
-			participants = listOf("Tellenn", "Renoir", "Gustave"),
+			participants = listOf("Tellenn", "Renoir", "Tellenn"),
 			armedAt = Instant.parse("2026-12-09T20:55:00Z"),
 			potions = mapOf(
 				"Tellenn" to listOf(
@@ -355,7 +355,7 @@ class ReportServiceTest {
 		assertEquals(10, run.bossLevel)
 		assertEquals("FIGHTING", run.phase)
 		assertEquals("Tellenn", run.leader)
-		assertEquals(listOf("Tellenn", "Renoir", "Gustave"), run.participants)
+		assertEquals(listOf("Tellenn", "Renoir", "Tellenn"), run.participants)
 		assertEquals(listOf("Renoir", "Tellenn"), run.ready, "sorted for a stable payload")
 		assertEquals(listOf("Tellenn"), run.rested)
 		assertEquals(3, run.fights)

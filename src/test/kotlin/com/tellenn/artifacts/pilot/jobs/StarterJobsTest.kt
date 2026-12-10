@@ -244,7 +244,7 @@ class StarterJobsTest {
 	@Test
 	fun `the miner starter works the nearest copper rocks into auto-sized copper bars`() = runTest {
 		val (gameApi, requests) = script(
-			name = "Gustave",
+			name = "Tellenn",
 			resource = "copper_rocks",
 			product = "copper_bar",
 			drop = "copper",
@@ -261,24 +261,24 @@ class StarterJobsTest {
 		assertEquals("copper_rocks", MinerJob.SPEC.resource)
 		assertEquals("copper_bar", MinerJob.SPEC.product)
 
-		job.pass("Gustave")
+		job.pass("Tellenn")
 
 		assertEquals(
 			listOf(
-				"characters/Gustave",
+				"characters/Tellenn",
 				// the equip-for-task re-check: an empty bank dresses nobody
 				"my/bank/items",
 				"maps",
-				"my/Gustave/action/move",
-				"my/Gustave/action/gathering",
-				"my/Gustave/action/gathering",
+				"my/Tellenn/action/move",
+				"my/Tellenn/action/gathering",
+				"my/Tellenn/action/gathering",
 				"items/copper_bar",
 				"maps",
-				"my/Gustave/action/move",
-				"my/Gustave/action/crafting",
+				"my/Tellenn/action/move",
+				"my/Tellenn/action/crafting",
 				"maps",
-				"my/Gustave/action/move",
-				"my/Gustave/action/bank/deposit/item",
+				"my/Tellenn/action/move",
+				"my/Tellenn/action/bank/deposit/item",
 			),
 			requests.map { it.first },
 			"fetch, dress (no-op on an empty bank), find the rocks by content code, walk, fill the bag, " +

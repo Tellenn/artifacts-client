@@ -24,9 +24,9 @@ class InterCharacterBusTest {
 	@Test
 	fun `a need splits into chunks of at most 80 units`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 300)
+		bus.queueWork("Tellenn", "Renoir", "copper", 300)
 
-		val chunks = bus.queue().filter { it.recipient == "Gustave" }
+		val chunks = bus.queue().filter { it.recipient == "Tellenn" }
 		assertEquals(listOf(80, 80, 80, 60), chunks.map { it.quantity })
 		assertTrue(chunks.all { it.state == ChunkState.OPEN }, "fresh work is open, unclaimed")
 	}
@@ -34,64 +34,64 @@ class InterCharacterBusTest {
 	@Test
 	fun `claiming locks a chunk to the gatherer — the lock is observable`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 80)
+		bus.queueWork("Tellenn", "Renoir", "copper", 80)
 
-		val claimed = bus.claim("Gustave")!!
+		val claimed = bus.claim("Tellenn")!!
 
 		assertEquals(ChunkState.LOCKED, claimed.state)
-		assertEquals("Gustave", claimed.claimedBy)
+		assertEquals("Tellenn", claimed.claimedBy)
 
 		val observable = bus.queue().single()
 		assertEquals(ChunkState.LOCKED, observable.state, "the lock shows in the queue")
-		assertEquals("Gustave", observable.claimedBy)
-		assertNull(bus.claim("Gustave"), "nothing else is open to claim")
-		assertEquals(claimed.id, bus.lockedBy("Gustave")?.id, "the lock persists across passes")
+		assertEquals("Tellenn", observable.claimedBy)
+		assertNull(bus.claim("Tellenn"), "nothing else is open to claim")
+		assertEquals(claimed.id, bus.lockedBy("Tellenn")?.id, "the lock persists across passes")
 	}
 
 	@Test
 	fun `hasWorkFor sees open and own locked chunks without claiming anything`() {
 		val bus = InterCharacterBus()
-		assertFalse(bus.hasWorkFor("Gustave"), "no mail, no work")
+		assertFalse(bus.hasWorkFor("Tellenn"), "no mail, no work")
 
-		bus.queueWork("Gustave", "Renoir", "copper", 10)
-		assertTrue(bus.hasWorkFor("Gustave"), "an open chunk is work waiting")
+		bus.queueWork("Tellenn", "Renoir", "copper", 10)
+		assertTrue(bus.hasWorkFor("Tellenn"), "an open chunk is work waiting")
 
-		val chunk = bus.claim("Gustave")!!
-		assertTrue(bus.hasWorkFor("Gustave"), "the character's own lock is work in progress")
+		val chunk = bus.claim("Tellenn")!!
+		assertTrue(bus.hasWorkFor("Tellenn"), "the character's own lock is work in progress")
 		assertEquals(ChunkState.LOCKED, bus.queue().single().state, "the check must not have claimed or changed it")
 
 		bus.banked(chunk.id, 10)
-		assertFalse(bus.hasWorkFor("Gustave"), "a completed chunk leaves no work")
+		assertFalse(bus.hasWorkFor("Tellenn"), "a completed chunk leaves no work")
 	}
 
 	@Test
 	fun `banked units show live progress and complete the chunk`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 80)
-		val chunk = bus.claim("Gustave")!!
+		bus.queueWork("Tellenn", "Renoir", "copper", 80)
+		val chunk = bus.claim("Tellenn")!!
 
 		bus.banked(chunk.id, 20)
 
-		assertEquals(20, bus.lockedBy("Gustave")?.banked, "progress is observable on the lock")
+		assertEquals(20, bus.lockedBy("Tellenn")?.banked, "progress is observable on the lock")
 		assertTrue(bus.banked(chunk.id, 60), "20 + 60 = 80: the completing call reports completion")
 
-		assertNull(bus.lockedBy("Gustave"), "the lock releases with the chunk")
+		assertNull(bus.lockedBy("Tellenn"), "the lock releases with the chunk")
 		assertEquals(emptyList(), bus.queue(), "a completed chunk leaves the queue")
 	}
 
 	@Test
 	fun `reconciling mirrors the current shortfall — open work evaporates, locked work is covered`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 300)
-		bus.claim("Gustave") // one chunk of 80 locked
+		bus.queueWork("Tellenn", "Renoir", "copper", 300)
+		bus.claim("Tellenn") // one chunk of 80 locked
 
 		// The need shrank to 30: the locked chunk alone covers it.
-		bus.queueWork("Gustave", "Renoir", "copper", 30)
+		bus.queueWork("Tellenn", "Renoir", "copper", 30)
 		assertEquals(1, bus.queue().size, "stale open chunks are gone")
 		assertEquals(ChunkState.LOCKED, bus.queue().single().state)
 
 		// The need grew to 200: the locked 80 counts as covered, 120 opens up.
-		bus.queueWork("Gustave", "Renoir", "copper", 200)
+		bus.queueWork("Tellenn", "Renoir", "copper", 200)
 		val states = bus.queue().sortedBy { it.id }.map { it.state }
 		assertEquals(listOf(ChunkState.LOCKED, ChunkState.OPEN, ChunkState.OPEN), states)
 		assertEquals(80 + 120, bus.queue().sumOf { it.quantity })
@@ -100,32 +100,32 @@ class InterCharacterBusTest {
 	@Test
 	fun `dropping removes a chunk without work`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Gustave", "Renoir", "copper", 40)
-		val chunk = bus.claim("Gustave")!!
+		bus.queueWork("Tellenn", "Renoir", "copper", 40)
+		val chunk = bus.claim("Tellenn")!!
 
 		bus.drop(chunk.id)
 
 		assertEquals(emptyList(), bus.queue())
-		assertNull(bus.claim("Gustave"))
+		assertNull(bus.claim("Tellenn"))
 	}
 
 	@Test
 	fun `expired chunks leave no ghosts`() {
 		val clock = TestClock()
 		val bus = InterCharacterBus().also { it.clock = clock }
-		bus.queueWork("Gustave", "Renoir", "copper", 40)
-		val chunk = bus.claim("Gustave")
+		bus.queueWork("Tellenn", "Renoir", "copper", 40)
+		val chunk = bus.claim("Tellenn")
 
 		// A pass's worth of time later the chunk is still live…
 		clock.now = clock.now.plusSeconds(60 * 29)
 		assertEquals(1, bus.queue().size)
-		assertEquals(chunk?.id, bus.lockedBy("Gustave")?.id)
+		assertEquals(chunk?.id, bus.lockedBy("Tellenn")?.id)
 
 		// …but the TTL (30 minutes) eventually cleans even a dead loop's lock.
 		clock.now = clock.now.plusSeconds(60 * 31)
 		assertEquals(emptyList(), bus.queue(), "a moved-on requester leaves nothing observable")
-		assertNull(bus.claim("Gustave"))
-		assertNull(bus.lockedBy("Gustave"))
+		assertNull(bus.claim("Tellenn"))
+		assertNull(bus.lockedBy("Tellenn"))
 	}
 
 	@Test

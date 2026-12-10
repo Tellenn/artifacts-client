@@ -38,21 +38,21 @@ class ReportControllerTest @Autowired constructor(
 
 	@Test
 	fun `the queue endpoint serves the work chunks with their locks`() {
-		bus.queueWork("Gustave", "Renoir", "copper", 80)
-		bus.claim("Gustave")
+		bus.queueWork("Tellenn", "Renoir", "copper", 80)
+		bus.claim("Tellenn")
 
 		mockMvc.get("/report/queue") {
 			accept = MediaType.APPLICATION_JSON
 		}.andExpect {
 			status { isOk() }
 			content { contentType(MediaType.APPLICATION_JSON) }
-			jsonPath("$[0].recipient") { value("Gustave") }
+			jsonPath("$[0].recipient") { value("Tellenn") }
 			jsonPath("$[0].requester") { value("Renoir") }
 			jsonPath("$[0].itemCode") { value("copper") }
 			jsonPath("$[0].quantity") { value(80) }
 			jsonPath("$[0].banked") { value(0) }
 			jsonPath("$[0].state") { value("LOCKED") }
-			jsonPath("$[0].claimedBy") { value("Gustave") }
+			jsonPath("$[0].claimedBy") { value("Tellenn") }
 		}
 	}
 
