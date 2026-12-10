@@ -6,6 +6,86 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-10 — The crafting ladder could not refine banked intermediates
+
+- **Symptom:** Renoir logged `cannot acquire the materials` for
+  `copper_axe`, `copper_helmet`, `copper_boots`, `wooden_shield`,
+  `copper_ring`, `wooden_staff`… while the bank held hundreds of
+  `copper_ore` and `ash_wood`; the crew got no gear and the fighter stayed
+  too weak to grind `blue_slimeball`.
+- **Root cause:** `CraftProgressionService.craftWithMaterials` compared the
+  recipe's **direct** materials against the bank only. A missing
+  intermediate (`copper_bar`, `ash_plank`, `wooden_stick`) was treated as
+  unacquirable: `producerOf` knows only raw resource and monster drops, and
+  `acquireOwn` only gathers or merchant-buys. `MaterialCostEstimator`
+  already recursed the recipe chain for ranking; the acquisition path did
+  not.
+- **Fix:** `refineMissing` runs before delegation/gathering: a missing
+  material that is craftable at the crafter's skill level is crafted
+  through the same ladder (recursively, cycle-guarded by the `resolving`
+  set), then the outer craft re-checks the bank. Only what remains after
+  refinement is delegated or gathered.
+- **Regression test:** `CraftProgressionServiceTest` "a missing
+  intermediate is refined from the bank before anyone gathers".
+
+## 2026-12-10 — Gatherers harvested more raw stock instead of refining the bank
+
+- **Symptom:** the miner/woodworker kept filling their bags at the rocks and
+  trees while raw ore/wood sat in the bank; the bank never turned into bars
+  and planks.
+- **Root cause:** `ResourceProduction.pass` went straight to
+  `ProductionService.work` (gather, then craft from the bag) and never
+  consulted the bank for a refinement batch.
+- **Fix:** `refineFromBank` runs before gathering: when the bank holds the
+  product's recipe materials (and the character's skill covers the recipe),
+  one bounded batch (`REFINE_BATCH`) is crafted via
+  `ProductionService.craftFromBank` and the pass ends.
+- **Regression test:** `ResourceProductionTest` "banked raw materials are
+  refined before gathering more".
+
+## 2026-12-10 — Task cancel failed 478 with no tasks coin, idling Renoir
+
+- **Symptom:** every Renoir pass failed with
+  `status=478, code=478, message='Missing required item(s).'` on
+  `POST my/Renoir/action/task/cancel`, then retried in 10 minutes with the
+  same unwinnable `sheep` task.
+- **Root cause:** a cancel costs one tasks coin. `CrafterJob` banks the whole
+  bag at pass start, so Renoir carries none, and the hunt fallback cancels
+  without fetching one. The `api_errors` log pinned the failing call.
+- **Fix:** `TaskManagementService.cancelTask` catches a 478, withdraws one
+  `tasks_coin` from the bank and retries the cancel once; when the bank has
+  none it logs and ends the pass with the task kept, instead of failing.
+- **Regression test:** `TaskManagementServiceTest` "a cancel missing its
+  tasks coin withdraws one from the bank and retries".
+
+## 2026-12-10 — A despawned task monster failed the whole pass
+
+- **Symptom:** Cloud's task pass ended with
+  `status=598, code=598, message='Monster not found on this map.'` after a
+  rest, then idled for the 10-minute retry delay.
+- **Root cause:** `TaskManagementService.fightTask` fought whatever was on
+  the tile it had walked to; a monster killed or despawned in between
+  propagated as a pass failure.
+- **Fix:** catch 598, walk back to the nearest tile hosting the task monster
+  and retry, up to `MAX_MONSTER_MISSES` (3) before giving up.
+- **Regression test:** `TaskManagementServiceTest` "a despawned task monster
+  is re-walked and fought instead of failing the pass".
+
+## 2026-12-10 — The fighter locked himself on an unservable material chunk
+
+- **Symptom:** Cloud retried the same `blue_slimeball` chunk every pass, hit
+  the sim gate at 0% wins, failed, and slept 10 minutes; the locked chunk
+  monopolized him so the task cycle never ran. A `598 Monster not found on
+  this map` also failed a whole pass.
+- **Root cause:** `FighterJob` claimed/locked a chunk and had no failure
+  path: an exception from `RoamingCombatService` propagated, leaving the
+  chunk LOCKED until its 30-minute TTL and failing the pass.
+- **Fix:** on a grind failure the fighter drops the chunk and falls through
+  to the task cycle instead of failing the pass; cancellation still
+  propagates.
+- **Regression test:** `FighterJobTest` "an unservable chunk is dropped and
+  the task cycle runs instead".
+
 ## 2026-12-10 — The manual-wait test raced virtual time against the HTTP dispatcher
 
 - **Symptom:** the pipeline failed intermittently in `ManualTaskServiceTest`

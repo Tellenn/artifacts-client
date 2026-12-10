@@ -69,6 +69,10 @@ class CraftProgressionServiceTest {
 	private val copperSword = catalogItem("copper_sword", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 3))))
 	private val copperRing = catalogItem("copper_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 1))))
 
+	/** The intermediate chain: ore → bar → sword. The bank holds ore, never the bar. */
+	private val copperBar = catalogItem("copper_bar", "resource", Craft(CraftSkill.MINING, 1, listOf(SimpleItem("copper_ore", 10))))
+	private val barSword = catalogItem("bar_sword", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper_bar", 1))))
+
 	/**
 	 * A scripted [GameApi] with REAL state: the bank map and Renoir's bag
 	 * both react to withdrawals, gatherings, crafts, merchant buys and
@@ -429,6 +433,26 @@ class CraftProgressionServiceTest {
 		assertEquals("""{"code":"big_ring"}""", recycle.second, "30 gold for enhanced, the bank has 10: recycle plain")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" })
 		assertEquals(4, bus.queue().single().quantity, "2 copper came back, so 4 are missing")
+	}
+
+	@Test
+	fun `a missing intermediate is refined from the bank before anyone gathers`() = runTest {
+		val (flow, bus, requests) = script(
+			initialBank = mapOf("copper_ore" to 30),
+			catalog = listOf(copperBar, barSword),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud"))
+
+		val outcome = flow.work(renoir, crew)
+
+		assertTrue(outcome.worked)
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }.map { it.second }
+		val bar = crafts.indexOf("""{"code":"copper_bar"}""")
+		val sword = crafts.indexOf("""{"code":"bar_sword"}""")
+		assertTrue(bar >= 0, "the intermediate bar was crafted: $crafts")
+		assertTrue(sword > bar, "the bar is refined before the sword that needs it: $crafts")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the bank holds the ore")
+		assertTrue(bus.queue().none { it.itemCode == "copper_ore" }, "nothing was delegated for raw ore")
 	}
 
 	@Test

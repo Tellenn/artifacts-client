@@ -233,6 +233,7 @@ class StarterJobsTest {
 		gameApi,
 		MovementService(gameApi, emptyWorld()),
 		production(gameApi),
+		CraftService(gameApi),
 		TaskGearService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 		MaterialCostEstimator(gameApi),
 		InterCharacterBus(),
@@ -267,6 +268,8 @@ class StarterJobsTest {
 			listOf(
 				"characters/Tellenn",
 				// the equip-for-task re-check: an empty bank dresses nobody
+				"my/bank/items",
+				// the bank-first refinement check: nothing banked, so gather as usual
 				"my/bank/items",
 				"maps",
 				"my/Tellenn/action/move",

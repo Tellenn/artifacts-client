@@ -6,6 +6,7 @@ import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.CraftSkill
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
@@ -199,10 +200,18 @@ class CraftProgressionService(
 	 * Craft [quantity] of [itemCode]: withdraw the recipe's materials from
 	 * the bank, craft at the workshop, bank the products. With [recycle] the
 	 * products are recycled at the workshop first (leveling crafts, #16).
-	 * When the bank is short and [allowGather]: delegate what the crew
-	 * produces, then gather or merchant-buy the rest ([acquireOwn]) —
-	 * otherwise give up (null). The material check is local, so the bank
-	 * withdraw cannot fail as a game error.
+	 *
+	 * When the bank is short and [allowGather], the shortfall is resolved
+	 * cheapest-first:
+	 *  1. **refine from the bank** ([refineMissing]) — a missing intermediate
+	 *     (a copper bar, a plank) is crafted from banked raw materials before
+	 *     anyone is asked to gather more;
+	 *  2. **delegate** what the crew produces, in chunks;
+	 *  3. **gather or merchant-buy** the rest ([acquireOwn]).
+	 *
+	 * Otherwise it gives up (null). [resolving] is the recipe chain in
+	 * progress, so a cyclic recipe never recurses forever. The material check
+	 * is local, so the bank withdraw cannot fail as a game error.
 	 */
 	private suspend fun craftWithMaterials(
 		character: Character,
@@ -210,16 +219,21 @@ class CraftProgressionService(
 		quantity: Int,
 		allowGather: Boolean,
 		recycle: Boolean = false,
+		resolving: MutableSet<String> = mutableSetOf(),
 	): Character? {
 		val recipe = craft.recipe(itemCode)
 		val needed = craft.materials(recipe, quantity)
-		val stock = bank.contents()
-		val missing = needed.mapNotNull { want ->
-			val shortfall = want.quantity - (stock[want.code] ?: 0)
-			if (shortfall > 0) want.code to shortfall else null
-		}
-		if (missing.any { it.first in abandonedMaterials }) return null
 		var current = character
+		var missing = shortfalls(needed)
+		if (missing.any { it.first in abandonedMaterials }) return null
+
+		if (missing.isNotEmpty() && allowGather) {
+			refineMissing(current, missing, resolving)?.let {
+				current = it
+				missing = shortfalls(needed)
+			}
+			if (missing.any { it.first in abandonedMaterials }) return null
+		}
 		if (missing.isNotEmpty()) {
 			if (!allowGather) return null
 			val (mine, theirs) = missing.partition { producerOf(it.first) == null }
@@ -241,6 +255,49 @@ class CraftProgressionService(
 			current = acquireOwn(current, mine) ?: return null
 		}
 		return production.craftFromBank(current, itemCode, quantity, recycle = recycle)
+	}
+
+	/** What [needed] still lacks against the bank, as code → shortfall. */
+	private suspend fun shortfalls(needed: List<SimpleItem>): List<Pair<String, Int>> {
+		val stock = bank.contents()
+		return needed.mapNotNull { want ->
+			val shortfall = want.quantity - (stock[want.code] ?: 0)
+			if (shortfall > 0) want.code to shortfall else null
+		}
+	}
+
+	/**
+	 * Refine the [missing] materials the bank can already pay for: every
+	 * shortfall that is itself craftable at the crafter's skill level is
+	 * crafted through the same ladder (its own inputs may refine, delegate or
+	 * be gathered in turn). [resolving] breaks recipe cycles.
+	 *
+	 * Returns the post-bank character when at least one intermediate was
+	 * crafted, null when none was (nothing refinable, or all of it is waiting
+	 * on the crew): the outer craft then falls through to its usual
+	 * delegation/gathering.
+	 */
+	private suspend fun refineMissing(
+		character: Character,
+		missing: List<Pair<String, Int>>,
+		resolving: MutableSet<String>,
+	): Character? {
+		var current = character
+		var refined = false
+		for ((code, shortfall) in missing) {
+			if (code in resolving || !current.canCraft(code)) continue
+			resolving += code
+			val crafted = try {
+				craftWithMaterials(current, code, shortfall, allowGather = true, resolving = resolving)
+			} finally {
+				resolving -= code
+			}
+			if (crafted != null) {
+				current = crafted
+				refined = true
+			}
+		}
+		return if (refined) current else null
 	}
 
 	/**

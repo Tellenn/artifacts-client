@@ -1,8 +1,10 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.task.TaskType
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.BattleSimulator
@@ -54,6 +56,7 @@ class TaskManagementService(
 	private val combat: CombatService,
 	private val taskGear: TaskGearService,
 	private val stock: ConsumableStockService,
+	private val bank: BankService,
 ) : HuntFallback {
 
 	private val log = LoggerFactory.getLogger(TaskManagementService::class.java)
@@ -79,7 +82,7 @@ class TaskManagementService(
 				)
 				return current
 			}
-			current = redraw(current)
+			current = redraw(current) ?: return current
 		}
 		error("unreachable — the loop always returns")
 	}
@@ -113,26 +116,69 @@ class TaskManagementService(
 		return report.winRate >= MIN_WIN_RATE
 	}
 
-	/** Cancel the current task (1 coin) and draw a new one at the nearest tasks master. */
-	private suspend fun redraw(character: Character): Character {
+	/**
+	 * Cancel the current task (1 coin) and draw a new one at the nearest tasks
+	 * master. Null when the task cannot be cancelled (no tasks coin anywhere)
+	 * — the caller keeps the task and ends the pass instead of spinning.
+	 */
+	private suspend fun redraw(character: Character): Character? {
 		log.info(
 			"{}: the {} task \"{}\" is not for this fighter — canceling and drawing another.",
 			character.name, character.taskType, character.task,
 		)
 		val parked = movement.moveToNearest(character, MapContentType.TASKS_MASTER)
-		return tasks.new(tasks.cancel(parked))
+		val cancelled = cancelTask(parked) ?: return null
+		return tasks.new(cancelled)
+	}
+
+	/**
+	 * Cancel the task, fetching a tasks coin first when the bag carries none:
+	 * the game rejects the cancel with [MISSING_ITEMS] "Missing
+	 * required item(s)" otherwise (the coin is the one required item).
+	 */
+	internal suspend fun cancelTask(character: Character): Character? = try {
+		tasks.cancel(character)
+	} catch (failure: GameApiException) {
+		if (failure.error?.code != MISSING_ITEMS) throw failure
+		val withCoin = ensureTasksCoin(character) ?: return null
+		tasks.cancel(withCoin)
+	}
+
+	/** The character carrying a tasks coin, withdrawn from the bank when needed; null when none is banked. */
+	private suspend fun ensureTasksCoin(character: Character): Character? {
+		if (character.inventory.any { it.isOccupied && it.code == TASKS_COIN }) return character
+		val banked = bank.contents()[TASKS_COIN] ?: 0
+		if (banked <= 0) {
+			log.warn("{} needs a tasks coin to cancel the task, but the bank has none.", character.name)
+			return null
+		}
+		var current = movement.moveToNearest(character, MapContentType.BANK)
+		current = bank.withdraw(current, listOf(SimpleItem(TASKS_COIN, 1)))
+		return movement.moveToNearest(current, MapContentType.TASKS_MASTER)
 	}
 
 	/**
 	 * Walk to the task monster's tile and fight until the task is done —
 	 * resting first whenever HP falls below [REST_HP_RATIO] of max (a lost
 	 * fight leaves the character wounded, so the next iteration rests).
+	 *
+	 * A [MONSTER_NOT_FOUND] fight (the monster despawned between the walk and
+	 * the fight) re-walks to the nearest tile hosting the task monster and
+	 * retries, up to [MAX_MONSTER_MISSES] times, instead of failing the pass
+	 * and idling for the whole retry delay.
 	 */
-	private suspend fun fightTask(character: Character): Character {
+	internal suspend fun fightTask(character: Character): Character {
 		var current = movement.moveToNearest(character, contentCode = character.task)
+		var misses = 0
 		while (current.taskProgress < current.taskTotal) {
 			current = restIfWounded(current)
-			current = combat.fight(current)
+			current = try {
+				combat.fight(current)
+			} catch (failure: GameApiException) {
+				if (failure.error?.code != MONSTER_NOT_FOUND || ++misses > MAX_MONSTER_MISSES) throw failure
+				log.info("{}: the task monster is no longer on this tile — walking back to it.", current.name)
+				movement.moveToNearest(current, contentCode = current.task)
+			}
 		}
 		return current
 	}
@@ -172,5 +218,17 @@ class TaskManagementService(
 
 		/** Below this fraction of max HP, the fighter rests before fighting again. */
 		private const val REST_HP_RATIO = 0.55
+
+		/** The item a task cancel costs. */
+		private const val TASKS_COIN = "tasks_coin"
+
+		/** The game's "Missing required item(s)" status. */
+		private const val MISSING_ITEMS = 478
+
+		/** The game's "Monster not found on this map" status: the target despawned. */
+		private const val MONSTER_NOT_FOUND = 598
+
+		/** Re-walks per pass after a despawned monster before giving up. */
+		private const val MAX_MONSTER_MISSES = 3
 	}
 }

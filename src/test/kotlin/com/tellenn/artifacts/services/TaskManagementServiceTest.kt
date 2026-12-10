@@ -2,8 +2,10 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.GameError
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
@@ -12,10 +14,12 @@ import com.tellenn.artifacts.api.model.combat.FightResult
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.task.Rewards
@@ -35,6 +39,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
+import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
+import org.mockito.Mockito.mock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -236,6 +243,7 @@ class TaskManagementServiceTest {
 			CombatService(gameApi),
 			taskGear,
 			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty),
+			bankService,
 		)
 		return service to requests
 	}
@@ -401,6 +409,57 @@ class TaskManagementServiceTest {
 		)
 		assertEquals(TaskType.ITEMS.wireName, after.taskType, "the last task is kept for the next pass")
 		assertEquals("sunflower", after.task)
+	}
+
+	@Test
+	fun `a cancel missing its tasks coin withdraws one from the bank and retries`() = runTest {
+		val tasks = mock(TaskService::class.java)
+		val bankService = mock(BankService::class.java)
+		val movement = mock(MovementService::class.java)
+		val service = TaskManagementService(mock(), movement, tasks, mock(), mock(), mock(), bankService)
+
+		val empty = sampleCharacter(name = "Renoir")
+		val atBank = empty.copy(mapId = bank.mapId)
+		val withCoin = empty.copy(inventory = listOf(InventorySlot(slot = 0, code = "tasks_coin", quantity = 1)))
+		val atMaster = withCoin.copy(mapId = master.mapId)
+		val cancelled = atMaster.copy(task = "")
+
+		doReturn(mapOf("tasks_coin" to 1)).`when`(bankService).contents()
+		doReturn(atBank).`when`(movement).moveToNearest(empty, MapContentType.BANK, null)
+		doReturn(withCoin).`when`(bankService).withdraw(atBank, listOf(SimpleItem("tasks_coin", 1)))
+		doReturn(atMaster).`when`(movement).moveToNearest(withCoin, MapContentType.TASKS_MASTER, null)
+		doThrow(GameApiException(478, GameError(478, "Missing required item(s)."))).`when`(tasks).cancel(empty)
+		doReturn(cancelled).`when`(tasks).cancel(atMaster)
+
+		assertEquals(cancelled, service.cancelTask(empty))
+	}
+
+	@Test
+	fun `a despawned task monster is re-walked and fought instead of failing the pass`() = runTest {
+		val movement = mock(MovementService::class.java)
+		val combat = mock(CombatService::class.java)
+		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), mock())
+
+		val atStart = sampleCharacter(name = "Cloud").copy(
+			task = "chicken",
+			taskType = "monsters",
+			taskProgress = 0,
+			taskTotal = 2,
+			hp = 100,
+			maxHp = 100,
+		)
+		val atMonster = atStart.copy(mapId = monsterTile.mapId)
+		val progressed = atMonster.copy(taskProgress = 1)
+		val done = progressed.copy(taskProgress = 2)
+
+		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		doThrow(GameApiException(598, GameError(598, "Monster not found on this map.")))
+			.doReturn(progressed)
+			.`when`(combat).fight(atMonster)
+		doReturn(progressed).`when`(movement).moveToNearest(atMonster, "chicken")
+		doReturn(done).`when`(combat).fight(progressed)
+
+		assertEquals(done, service.fightTask(atStart))
 	}
 
 	// --- fixtures ---

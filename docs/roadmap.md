@@ -124,16 +124,19 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      fight estimate for monster drops — a chicken wing is pricier than a
      copper bar, and the ranking knows it).
   Materials are bank-first (`ProductionService.craftFromBank`); a shortfall
-  is gathered by Renoir himself when his skill suffices, otherwise the
-  demand is skipped loudly. The pass grinds the chosen recipe with
+  is resolved cheapest-first: refine banked intermediates through the same
+  ladder (ore → bar → gear), delegate what the crew gathers, then gather or
+  merchant-buy the rest; a demand nobody can supply is skipped loudly. The
+  pass grinds the chosen recipe with
   craft-and-recycle (#16) for up to ten cycles, tops up once by gathering,
   then ends — the next pass re-plans (gear done → pure grind).
 
-The shared gatherer shape is `pilot/jobs/ResourceProduction`: find the
-nearest tile hosting the resource (by content code), then one
-`ProductionService` pass. The craft quantity auto-sizes to the bag — a
-continuous loop with a fixed count would strand materials in the bank
-(bank-first material sourcing, a #8 follow-up, will revisit).
+The shared gatherer shape is `pilot/jobs/ResourceProduction`: before
+harvesting, refine a bounded batch of the product from what the bank already
+holds (a character with covered materials crafts instead of gathering);
+otherwise find the nearest tile hosting the resource (by content code),
+then one `ProductionService` pass. The craft quantity auto-sizes to the bag
+— a continuous loop with a fixed count would strand materials in the bank.
 
 **Pass priority (the crew's work order):** every gatherer pass decides in
 this order, and the same rules give the other roles their fallback:
@@ -147,7 +150,8 @@ this order, and the same rules give the other roles their fallback:
    crew can produce). A character 5+ levels under it (`HUNT_GAP`) gathers
    material nobody can use yet, so it runs one task pass (`HuntFallback`,
    implemented by `TaskManagementService`) to level up instead.
-3. **level the job** — otherwise the role's default spec.
+3. **level the job** — otherwise the role's default spec, refining banked
+   materials of its product before gathering more.
 
 The fighter does its task, and serves a queued monster-drop material first
 when the crafter asked for one (fight-at-nearest, #8). The crafter crafts

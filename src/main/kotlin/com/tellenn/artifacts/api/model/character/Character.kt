@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.api.model.character
 
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.StorageEffect
@@ -106,4 +107,15 @@ fun Character.gatheringLevel(skill: GatheringSkill): Int = when (skill) {
 	GatheringSkill.WOODCUTTING -> woodcuttingLevel
 	GatheringSkill.FISHING -> fishingLevel
 	GatheringSkill.ALCHEMY -> alchemyLevel
+}
+
+/** The character's level in a [CraftSkill] — what gates which recipes it may craft. */
+fun Character.craftLevel(skill: CraftSkill): Int = when (skill) {
+	CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
+	CraftSkill.GEARCRAFTING -> gearcraftingLevel
+	CraftSkill.JEWELRYCRAFTING -> jewelrycraftingLevel
+	CraftSkill.COOKING -> cookingLevel
+	CraftSkill.WOODCUTTING -> woodcuttingLevel
+	CraftSkill.MINING -> miningLevel
+	CraftSkill.ALCHEMY -> alchemyLevel
 }

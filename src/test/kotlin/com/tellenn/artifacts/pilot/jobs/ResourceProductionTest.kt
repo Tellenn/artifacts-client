@@ -142,6 +142,13 @@ class ResourceProductionTest {
 					),
 				)
 
+				path == "items/ash_wood" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Item.serializer()),
+						GameEnvelope(ashPlank.copy(name = "Ash Wood", code = "ash_wood", subtype = "wood", craft = null)),
+					),
+				)
+
 				path == "maps" -> when {
 					request.url.parameters["content_code"] == "ash_tree" -> respond(page(ashTree))
 					request.url.parameters["content_type"] == "workshop" -> respond(page(workshop))
@@ -157,6 +164,26 @@ class ResourceProductionTest {
 						),
 					),
 				)
+
+				path == "my/Kepo/action/bank/withdraw/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
+						.forEach { withdrawn ->
+							bankStock.merge(withdrawn.code, -withdrawn.quantity, Int::plus)
+							carrying = carrying + InventorySlot(
+								slot = carrying.size,
+								code = withdrawn.code,
+								quantity = withdrawn.quantity,
+							)
+						}
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(BankItemActionData.serializer()),
+							GameEnvelope(
+								BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(carrying)),
+							),
+						),
+					)
+				}
 
 				path == "my/Kepo/action/gathering" -> {
 					harvested++
@@ -224,6 +251,7 @@ class ResourceProductionTest {
 			gameApi,
 			movement,
 			production,
+			CraftService(gameApi),
 			TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi)),
 			MaterialCostEstimator(gameApi),
 			bus,
@@ -305,7 +333,8 @@ class ResourceProductionTest {
 				"my/bank/items", // the equip re-check
 				"resources", // the claim-time skill check: nothing drops a chicken wing…
 				"resources", // …so the claimed chunk is dropped as unservable
-				// and the pass falls back to the default
+				// and the pass falls back to the default: nothing banked to refine
+				"my/bank/items",
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
@@ -324,6 +353,18 @@ class ResourceProductionTest {
 			"the chunk is one-shot either way — the next pass finds nothing to claim",
 		)
 		assertEquals(emptyList(), bus.queue())
+	}
+
+	@Test
+	fun `banked raw materials are refined before gathering more`() = runTest {
+		val (production, _, requests) = script(initialBank = mapOf("ash_wood" to 3))
+
+		production.pass("Kepo", defaultSpec)
+
+		assertEquals(0, requests.count { it == "my/Kepo/action/gathering" }, "the bank already holds the wood")
+		assertEquals(1, requests.count { it == "my/Kepo/action/crafting" }, "one bounded batch is refined")
+		assertEquals(1, requests.count { it == "my/Kepo/action/bank/withdraw/item" }, "the wood comes from the bank, not the tree")
+		assertTrue(requests.contains("my/Kepo/action/bank/deposit/item"), "the planks are banked")
 	}
 
 	@Test

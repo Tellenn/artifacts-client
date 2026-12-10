@@ -2,12 +2,14 @@ package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.WorkChunk
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
@@ -42,6 +44,7 @@ class ResourceProduction(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val production: ProductionService,
+	private val craft: CraftService,
 	private val taskGear: TaskGearService,
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
@@ -74,8 +77,34 @@ class ResourceProduction(
 			hunt.work(current)
 			return
 		}
+		if (refineFromBank(current, spec)) return
 		val tile = movement.nearestTile(current, contentCode = spec.resource)
 		production.work(current, tile, spec.product?.let { ProductionService.CraftSpec(it) })
+	}
+
+	/**
+	 * Bank-first refinement: when the bank already holds the materials of
+	 * [Spec.product], turn them into the product instead of gathering more raw
+	 * stock. One bounded batch per pass ([REFINE_BATCH]) so the bag never
+	 * overflows; the next pass refines the rest. Returns whether the pass was
+	 * spent refining.
+	 */
+	private suspend fun refineFromBank(character: Character, spec: Spec): Boolean {
+		val product = spec.product ?: return false
+		val stock = bank.contents()
+		if (stock.isEmpty()) return false
+		val recipe = runCatching { craft.recipe(product) }.getOrNull() ?: return false
+		val skill = recipe.skill ?: return false
+		if (recipe.items.isEmpty()) return false
+		if (character.craftLevel(skill) < (recipe.level ?: 0)) return false
+		val covered = recipe.items.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: 0
+		if (covered <= 0) return false
+		val free = character.inventoryMaxItems - character.inventory.count { it.isOccupied }
+		if (free < recipe.items.size + 1) return false
+		val quantity = minOf(covered, REFINE_BATCH)
+		log.info("{} refines {} ×\"{}\" from the bank before gathering.", character.name, quantity, product)
+		production.craftFromBank(character, product, quantity)
+		return true
 	}
 
 	/**
@@ -162,5 +191,8 @@ class ResourceProduction(
 	companion object {
 		/** Levels under the crafter's lowest crafting level that trigger the hunt rule. */
 		const val HUNT_GAP = 5
+
+		/** Product units one bank-refinement pass makes at most: a bounded, bag-safe batch. */
+		private const val REFINE_BATCH = 20
 	}
 }

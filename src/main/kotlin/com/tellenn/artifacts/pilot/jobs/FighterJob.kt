@@ -6,6 +6,8 @@ import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskManagementService
+import kotlinx.coroutines.CancellationException
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
 /**
@@ -44,8 +46,27 @@ class FighterJob(
 		// routes such needs to the fighter): grind it, then report what landed in
 		// the bank so the chunk's progress stays observable.
 		val before = bank.contents()[chunk.itemCode] ?: 0
-		roaming.grind(character, chunk.itemCode, chunk.quantity - chunk.banked)
+		try {
+			roaming.grind(character, chunk.itemCode, chunk.quantity - chunk.banked)
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (failure: Exception) {
+			// Unservable by this fighter (no winnable monster, a transient fight
+			// error…): drop the chunk so it cannot monopolize every pass, and do
+			// the task cycle instead of idling on the retry delay.
+			bus.drop(chunk.id)
+			log.warn(
+				"{} dropped {} ×\"{}\" for {}: {}",
+				name, chunk.quantity, chunk.itemCode, chunk.requester, failure.message,
+			)
+			taskManagement.work(character)
+			return
+		}
 		val gained = (bank.contents()[chunk.itemCode] ?: 0) - before
 		if (gained > 0) bus.banked(chunk.id, gained)
+	}
+
+	companion object {
+		private val log = LoggerFactory.getLogger(FighterJob::class.java)
 	}
 }

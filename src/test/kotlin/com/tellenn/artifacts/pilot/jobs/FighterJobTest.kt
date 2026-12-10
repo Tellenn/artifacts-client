@@ -15,6 +15,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import org.mockito.Mockito.doReturn
+import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.verify
@@ -59,6 +60,23 @@ class FighterJobTest {
 		verify(roaming).grind(cloud, "chicken_wing", 10)
 		verify(taskManagement, never()).work(cloud)
 		assertEquals(emptyList(), bus.queue(), "the banked quantity completes the chunk")
+	}
+
+	@Test
+	fun `an unservable chunk is dropped and the task cycle runs instead`() = runTest {
+		val bus = InterCharacterBus()
+		bus.queueWork(recipient = "Cloud", requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
+		val roaming = mock(RoamingCombatService::class.java)
+		val taskManagement = mock(TaskManagementService::class.java)
+		val bank = mock(BankService::class.java)
+		doReturn(emptyMap<String, Int>()).`when`(bank).contents()
+		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
+		doReturn(cloud).`when`(taskManagement).work(cloud)
+
+		FighterJob(gameApi(), taskManagement, roaming, bus, bank).pass("Cloud")
+
+		assertEquals(emptyList(), bus.queue(), "the unservable chunk is dropped, not retried forever")
+		verify(taskManagement).work(cloud)
 	}
 
 	@Test
