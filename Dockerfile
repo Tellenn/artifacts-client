@@ -1,28 +1,30 @@
-# Stage 1: Build the application
-FROM maven:3.9-eclipse-temurin-25-noble AS build
+# syntax=docker/dockerfile:1
 
-# Set working directory
+# ---- Build: Eclipse Temurin JDK 25 (matches pom.xml java.version=25) ----
+FROM eclipse-temurin:25-jdk AS build
 WORKDIR /app
 
-# Copy the POM file and download dependencies
-COPY pom.xml .
-RUN mvn dependency:go-offline
+# Cache dependencies: only re-downloaded when the pom changes.
+# Versions are frozen in pom.xml, so this layer is stable.
+COPY .mvn/ .mvn/
+COPY mvnw mvnw.cmd ./
+COPY pom.xml ./
+RUN ./mvnw -q -B dependency:go-offline
 
-# Copy the source code and build the application
-COPY src ./src
-RUN mvn clean install -DskipTests
+# Build (tests skipped: run them in CI, not inside the image build)
+COPY src/ src/
+RUN ./mvnw -q -B package -DskipTests
 
-# Stage 2: Create the final image
-FROM eclipse-temurin:25-jre-jammy
-
-# Set working directory
+# ---- Runtime: Eclipse Temurin JRE 25, slim final image ----
+FROM eclipse-temurin:25-jre AS runtime
 WORKDIR /app
 
-# Copy the JAR file from the build stage
-COPY --from=build /app/target/*.jar app.jar
+# spring.application.name=artifacts-client, artifactId+version -> artifacts-client-2.0.0.jar
+COPY --from=build /app/target/artifacts-client-2.0.0.jar app.jar
 
-# Expose the port the app runs on
+# Spring Boot default HTTP port
 EXPOSE 8080
 
-# Command to run the application
-ENTRYPOINT ["sh", "-c", "java $JAVA_OPTS -jar app.jar"]
+# sh -c so the container honours the JAVA_OPTS env var (docker-compose sets
+# -Xmx2g -Xms1g); exec makes java PID 1 so signals reach it directly.
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar app.jar"]

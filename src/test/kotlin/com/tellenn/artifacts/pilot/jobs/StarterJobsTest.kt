@@ -1,0 +1,375 @@
+package com.tellenn.artifacts.pilot.jobs
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.SkillActionData
+import com.tellenn.artifacts.api.model.bank.BankItemActionData
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
+import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.api.model.map.GameMap
+import com.tellenn.artifacts.api.model.map.MapAccess
+import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.CraftSkill
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.Drop
+import com.tellenn.artifacts.api.model.shared.InventorySlot
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.model.shared.SkillDetails
+import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.services.AlchemistLevelPlanner
+import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.ConsumableCatalog
+import com.tellenn.artifacts.services.ConsumableStockService
+import com.tellenn.artifacts.services.CraftService
+import com.tellenn.artifacts.services.CraftingBenchmark
+import com.tellenn.artifacts.services.EquipmentService
+import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.HuntFallback
+import com.tellenn.artifacts.services.MaterialCostEstimator
+import com.tellenn.artifacts.services.MaterialCrafter
+import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.ProductionService
+import com.tellenn.artifacts.services.RecyclingService
+import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.support.PassthroughBankState
+import com.tellenn.artifacts.support.emptyWorld
+import com.tellenn.artifacts.support.sampleCharacter
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respond
+import io.ktor.http.content.TextContent
+import org.mockito.Mockito.mock
+import kotlinx.coroutines.test.runTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class StarterJobsTest {
+
+	private val json = GameApiHttp.DEFAULT_JSON
+
+	/** A small bag so the scripted gather loops stay short. */
+	private val capacity = 2
+
+	private val resourceTile = tile(x = 2, y = 0, mapId = 2, name = "Work spot", skin = "resource")
+	private val workshopTile = tile(x = 10, y = 0, mapId = 3, name = "Workshop", skin = "workshop")
+	private val bankTile = tile(x = 4, y = 5, mapId = 271, name = "Bank", skin = "bank")
+
+	/**
+	 * A [GameApi] scripting one full starter pass: fetch the character, find
+	 * the resource tile by content code, move, gather to full, then — when a
+	 * recipe is given — resolve it, move to the workshop, craft auto-sized to
+	 * the bag, and finally move to the bank and deposit everything.
+	 */
+	private fun script(
+		name: String,
+		resource: String,
+		product: String?,
+		drop: String,
+		recipe: Craft?,
+	): Pair<GameApi, MutableList<Pair<String, String?>>> {
+		val requests = mutableListOf<Pair<String, String?>>()
+		var moves = 0
+		var harvested = 0
+
+		/** What the scripted character holds in its bag at this point of the flow. */
+		var carrying: List<InventorySlot> = emptyList()
+		val moveTargets = if (recipe != null) {
+			listOf(resourceTile, workshopTile, bankTile)
+		} else {
+			listOf(resourceTile, bankTile)
+		}
+		val productItem = product?.let { code ->
+			Item(
+				name = code,
+				code = code,
+				level = 1,
+				type = "resource",
+				subtype = "product",
+				description = "The starter product.",
+				tradeable = true,
+				craft = recipe,
+			)
+		}
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			requests += path to (request.body as? TextContent)?.text
+			when {
+				path == "characters/$name" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Character.serializer()),
+						GameEnvelope(kepo(name, emptyList())),
+					),
+				)
+
+				// Equip-for-task's cheap re-check: an empty bank, so no gear trip.
+				path == "my/bank/items" -> respond(
+					json.encodeToString(
+						DataPage.serializer(SimpleItem.serializer()),
+						DataPage(data = emptyList(), total = 0, page = 1, size = 100, pages = 1),
+					),
+				)
+
+				path == "my/$name/action/move" -> {
+					val target = moveTargets[moves]
+					moves++
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(MoveActionData.serializer()),
+							GameEnvelope(
+								MoveActionData(
+									cooldown = cooldown(),
+									destination = target,
+									path = emptyList(),
+									character = at(target, kepo(name, carrying)),
+								),
+							),
+						),
+					)
+				}
+
+				path == "my/$name/action/gathering" -> {
+					harvested++
+					carrying = (0 until harvested).map { InventorySlot(slot = it, code = drop, quantity = 1) }
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(SkillActionData.serializer()),
+							GameEnvelope(
+								SkillActionData(
+									cooldown = cooldown(),
+									details = SkillDetails(xp = 1, items = listOf(Drop(code = drop, quantity = 1))),
+									character = at(resourceTile, kepo(name, carrying)),
+								),
+							),
+						),
+					)
+				}
+
+				path == "items/$product" && productItem != null -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Item.serializer()),
+						GameEnvelope(productItem),
+					),
+				)
+
+				path == "my/$name/action/crafting" -> {
+					carrying = listOf(InventorySlot(slot = 0, code = product!!, quantity = harvested))
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(SkillActionData.serializer()),
+							GameEnvelope(
+								SkillActionData(
+									cooldown = cooldown(),
+									details = SkillDetails(xp = 1, items = listOf(Drop(code = product, quantity = 1))),
+									character = at(workshopTile, kepo(name, carrying)),
+								),
+							),
+						),
+					)
+				}
+
+				path == "maps" -> when {
+					request.url.parameters["content_code"] == resource -> respond(
+						json.encodeToString(
+							DataPage.serializer(GameMap.serializer()),
+							DataPage(data = listOf(resourceTile), total = 1, page = 1, size = 100, pages = 1),
+						),
+					)
+
+					request.url.parameters["content_type"] == "workshop" -> respond(
+						json.encodeToString(
+							DataPage.serializer(GameMap.serializer()),
+							DataPage(data = listOf(workshopTile), total = 1, page = 1, size = 100, pages = 1),
+						),
+					)
+
+					request.url.parameters["content_type"] == "bank" -> respond(
+						json.encodeToString(
+							DataPage.serializer(GameMap.serializer()),
+							DataPage(data = listOf(bankTile), total = 1, page = 1, size = 100, pages = 1),
+						),
+					)
+
+					else -> error("unexpected maps query: ${request.url.parameters}")
+				}
+
+				path == "my/$name/action/bank/deposit/item" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(BankItemActionData.serializer()),
+						GameEnvelope(
+							BankItemActionData(
+								cooldown = cooldown(),
+								items = emptyList(),
+								bank = carrying.map { SimpleItem(code = it.code, quantity = it.quantity) },
+								character = at(bankTile, kepo(name, emptyList())),
+							),
+						),
+					),
+				)
+
+				else -> error("unexpected path: $path")
+			}
+		}
+		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
+		return GameApi(GameApiConfig(), http) to requests
+	}
+
+	/** A wired production stack over the scripted [gameApi]. */
+	private fun production(gameApi: GameApi) = ProductionService(
+		MovementService(gameApi, emptyWorld()),
+		GatheringService(gameApi),
+		BankService(gameApi, PassthroughBankState(gameApi)),
+		CraftService(gameApi),
+		RecyclingService(gameApi),
+	)
+
+	/** A wired gatherer stack over the scripted [gameApi], including the equip-for-task re-check. */
+	private fun resourceProduction(gameApi: GameApi) = ResourceProduction(
+		gameApi,
+		MovementService(gameApi, emptyWorld()),
+		production(gameApi),
+		TaskGearService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
+		MaterialCostEstimator(gameApi),
+		InterCharacterBus(),
+		BankService(gameApi, PassthroughBankState(gameApi)),
+		CraftingBenchmark { 1 },
+		HuntFallback { it },
+	)
+
+	@Test
+	fun `the miner starter works the nearest copper rocks into auto-sized copper bars`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Gustave",
+			resource = "copper_rocks",
+			product = "copper_bar",
+			drop = "copper",
+			recipe = Craft(
+				skill = CraftSkill.MINING,
+				level = 1,
+				items = listOf(SimpleItem(code = "copper", quantity = 1)),
+				quantity = 1,
+			),
+		)
+		val job = MinerJob(resourceProduction(gameApi))
+
+		assertEquals(CharacterRole.MINER, job.role)
+		assertEquals("copper_rocks", MinerJob.SPEC.resource)
+		assertEquals("copper_bar", MinerJob.SPEC.product)
+
+		job.pass("Gustave")
+
+		assertEquals(
+			listOf(
+				"characters/Gustave",
+				// the equip-for-task re-check: an empty bank dresses nobody
+				"my/bank/items",
+				"maps",
+				"my/Gustave/action/move",
+				"my/Gustave/action/gathering",
+				"my/Gustave/action/gathering",
+				"items/copper_bar",
+				"maps",
+				"my/Gustave/action/move",
+				"my/Gustave/action/crafting",
+				"maps",
+				"my/Gustave/action/move",
+				"my/Gustave/action/bank/deposit/item",
+			),
+			requests.map { it.first },
+			"fetch, dress (no-op on an empty bank), find the rocks by content code, walk, fill the bag, " +
+				"resolve the bar recipe, walk to the mining workshop, smelt, bank",
+		)
+		assertEquals(
+			"""{"code":"copper_bar","quantity":2}""",
+			requests.first { it.first.endsWith("/action/crafting") }.second,
+			"the bag holds 2 copper and the recipe costs 1 per bar — the quantity auto-sizes to 2",
+		)
+	}
+
+	@Test
+	fun `the alchemist-cook starter gathers sunflowers and banks them, no crafting`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			MaterialCrafter { character, _, _ -> character },
+			// No catalogs loaded: the level planner has nothing to say, the starter runs.
+			mock(AlchemistLevelPlanner::class.java),
+			mock(TaskGearService::class.java),
+		)
+
+		assertEquals(CharacterRole.ALCHEMIST_COOK, job.role)
+		assertEquals("sunflower_field", AlchemistCookJob.SPEC.resource)
+		assertEquals(null, AlchemistCookJob.SPEC.product)
+
+		job.pass("Aerith")
+
+		assertEquals(
+			listOf(
+				"characters/Aerith",
+				"characters/Aerith",
+				"my/bank/items",
+				"maps",
+				"my/Aerith/action/move",
+				"my/Aerith/action/gathering",
+				"my/Aerith/action/gathering",
+				"maps",
+				"my/Aerith/action/move",
+				"my/Aerith/action/bank/deposit/item",
+			),
+			requests.map { it.first },
+			"no recipe lookup, no workshop walk, no crafting — straight from the field to the bank",
+		)
+	}
+
+	@Test
+	fun `the woodworker starter targets ash trees and ash planks`() {
+		assertEquals("ash_tree", WoodworkerJob.SPEC.resource)
+		assertEquals("ash_plank", WoodworkerJob.SPEC.product)
+		// Same code path as the miner (ash_wood -> ash_plank at the
+		// woodcutting workshop), scripted end-to-end there.
+	}
+
+	// --- fixtures ---
+
+	private fun kepo(name: String, inventory: List<InventorySlot>) =
+		sampleCharacter(name = name, inventory = inventory).copy(inventoryMaxItems = capacity)
+
+	/** Places [character] on [tile]; every scripted character carries the test's 2-slot bag. */
+	private fun at(tile: GameMap, character: Character) =
+		character.copy(x = tile.x, y = tile.y, mapId = tile.mapId, inventoryMaxItems = capacity)
+
+	private fun tile(x: Int, y: Int, mapId: Int, name: String, skin: String) = GameMap(
+		mapId = mapId,
+		name = name,
+		skin = skin,
+		x = x,
+		y = y,
+		layer = com.tellenn.artifacts.api.model.shared.MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+	)
+
+	private fun cooldown() = Cooldown(
+		totalSeconds = 1,
+		remainingSeconds = 1,
+		startedAt = "2026-12-02T00:00:00Z",
+		expiration = "2026-12-02T00:00:01Z",
+	)
+}

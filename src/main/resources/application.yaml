@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: artifacts-client
+
+artifacts-client:
+  game-api:
+    base-url: https://api.artifactsmmo.com
+    token: ${ARTIFACTS_API_TOKEN:}
+    # Padded onto every server-reported cooldown expiration to absorb clock skew.
+    cooldown-safety-margin: PT0.25S
+    # Rate-limit resilience (roadmap #13): on a 429 the whole crew waits for the
+    # window to reset (header-driven) and the call retries; after this many
+    # retries it fails and the job loop retries it later. A window resetting
+    # further than max-wait away is re-checked in chunks of max-wait.
+    rate-limit-retries: 3
+    rate-limit-max-wait: PT5M
+  realtime:
+    base-url: wss://realtime.artifactsmmo.com
+    subscriptions:
+      - event_spawn
+      - event_removed
+      - announcement
+      - version
+      - account_log
+    # The world listener is report-only and starts best-effort after boot step 5.
+    enabled: true
+  boot:
+    # The start-up routine (roadmap #1) runs the boot sequence on application
+    # start. Explicit so the test context (no token, no Mongo) stays inert.
+    run-on-startup: true
+
+# Exposed for the Prometheus scraper (see monitoring/prometheus.yml and
+# docs/deployment.md). health also backs the docker-compose healthcheck.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus

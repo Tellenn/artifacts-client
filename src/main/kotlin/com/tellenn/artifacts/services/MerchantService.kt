@@ -1,247 +1,216 @@
 package com.tellenn.artifacts.services
 
-import com.tellenn.artifacts.clients.AccountClient
-import com.tellenn.artifacts.clients.EventClient
-import com.tellenn.artifacts.clients.NpcClient
-import com.tellenn.artifacts.models.ArtifactsCharacter
-import com.tellenn.artifacts.models.MerchantOffer
-import com.tellenn.artifacts.models.NpcItem
-import com.tellenn.artifacts.models.SimpleItem
-import org.apache.logging.log4j.LogManager
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.npc.NpcTransactionActionData
+import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.SimpleItem
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
+/** One NPC listing that sells [code]: which merchant, for how much, in which [currency]. */
+data class MerchantOffer(
+	val code: String,
+	val npc: String,
+	val currency: String,
+	val unitPrice: Int,
+) {
+	/** What [quantity] units cost. */
+	fun total(quantity: Int): Int = unitPrice * quantity
+}
+
+/**
+ * Merchant trading (roadmap #11): finding the NPCs that sell an item and
+ * running one purchase errand.
+ *
+ * A purchase is deliberate and complete: withdraw the missing currency from
+ * the bank, travel to the merchant's tile, buy, then bank the purchase (the
+ * bank-first crafting path expects the materials there). Merchants with no
+ * reachable tile right now (temporary event merchants outside their event)
+ * simply yield no purchase.
+ *
+ * Currency is whatever the listing asks for — [`gold`][GOLD] or an item code.
+ * Affordability is checked against everything the character can pay with,
+ * carried plus banked; earning a missing currency is the caller's business
+ * ([CraftProgressionService] grinds gatherable currency items before
+ * retrying the purchase).
+ */
 @Service
-class MerchantService (
-    private val npcClient: NpcClient,
-    private val bankService: BankService,
-    private val movementService: MovementService,
-    private val itemService: ItemService,
-    private val accountClient: AccountClient,
-    private val eventClient: EventClient,
-){
+class MerchantService(
+	private val gameApi: GameApi,
+	private val movement: MovementService,
+	private val bank: BankService,
+) {
 
-    companion object {
-        private val logger = LogManager.getLogger(MerchantService::class.java)
-        private const val MIN_SELL_PRICE = 99
+	private val log = LoggerFactory.getLogger(MerchantService::class.java)
 
-        // Devise « or » : solde monétaire de la banque, pas un item stockable.
-        private const val GOLD = "gold"
+	/**
+	 * One page of NPC item listings, optionally filtered by item [code],
+	 * merchant [npc] or [currency] — the front-end's merchant browser.
+	 */
+	suspend fun items(
+		code: String? = null,
+		npc: String? = null,
+		currency: String? = null,
+		page: Int = 1,
+		size: Int = 100,
+	): DataPage<NPCItem> =
+		gameApi.docs.npcs.getAllItems(code = code, npc = npc, currency = currency, page = page, size = size)
 
-        // Échange perfect_pearl (artifact) contre des small_pearls chez un marchand fixe (hors
-        // événement). On achète jusqu'à en posséder PERFECT_PEARL_TARGET (équipés + inventaires +
-        // banque, tous personnages). Tant que la cible n'est pas atteinte, les small_pearls sont
-        // gardées pour l'achat ; une fois atteinte, elles deviennent vendables.
-        private const val PERFECT_PEARL = "perfect_pearl"
-        private const val SMALL_PEARLS = "small_pearls"
-        private const val PERFECT_PEARL_TARGET = 5
+	/** The listing of [code] at the merchant [npc], if that merchant sells it. */
+	suspend fun offer(npc: String, code: String): MerchantOffer? =
+		offers(code).firstOrNull { it.npc == npc }
 
-        // Items d'événement à acheter jusqu'à une quantité cible possédée (équipés + inventaires
-        // + banque, tous personnages). La limite « une fois par saison » est auto-portée par le
-        // comptage : cible atteinte = plus d'achat. La liste grandira — ajouter une entrée suffit.
-        private val ONE_TIME_PURCHASE_TARGETS = mapOf(
-            "lost_world_map" to 5,
-            "voidstone_pickaxe" to 1,
-            "voidstone_fishing_rod" to 1,
-            "voidstone_gloves" to 1,
-            "voidstone_axe" to 1
-        )
+	/** Every listing of one merchant, following pagination (both its sells and its buys). */
+	suspend fun itemsOf(npc: String): List<NPCItem> {
+		val size = 100
+		val first = gameApi.docs.npcs.getItems(npc, page = 1, size = size)
+		val rest = (2..first.pages).flatMap { page ->
+			gameApi.docs.npcs.getItems(npc, page = page, size = size).data
+		}
+		return first.data + rest
+	}
 
-        private val EQUIPMENT_SLOTS = listOf(
-            "weapon_slot", "rune_slot", "shield_slot", "helmet_slot", "body_armor_slot",
-            "leg_armor_slot", "boots_slot", "ring1_slot", "ring2_slot", "amulet_slot",
-            "artifact1_slot", "artifact2_slot", "artifact3_slot", "bag_slot",
-        )
-    }
+	/** Sell [quantity] of [code] to the merchant on the character's tile; the transaction and the post-action character. */
+	suspend fun sell(character: Character, code: String, quantity: Int): NpcTransactionActionData =
+		gameApi.actions.npc.sell(character.name, code, quantity)
 
-    /**
-     * Returns the items the given NPC will buy that are actually worth selling and that we own
-     * in the bank. All checks here are read-only, so callers can decide whether a selling mission
-     * is worthwhile before interrupting a character's thread.
-     */
-    fun findSellableItems(npcName: String): List<NpcItem> {
-        val npcItems = npcClient.getNpcItems(npcName).data
-        val genericlySellable = npcItems
-            .filter { it.sellPrice != null
-                    && it.sellPrice > MIN_SELL_PRICE
-                    && itemService.getItem(it.code).craft == null
-                    && npcClient.getItemsBoughtWith(it.code).total == 0
-                    && bankService.isInBank(it.code, 1) }
+	/**
+	 * One sell errand (the manual order, #12): bank everything, withdraw
+	 * [quantity] of [code], travel to the merchant [npc], sell it and bank the
+	 * proceeds. Returns the transaction summary; null when the merchant has no
+	 * reachable tile right now. Fails loudly when the merchant does not buy
+	 * [code] or the bank cannot cover the quantity.
+	 */
+	suspend fun sellErrand(character: Character, npc: String, code: String, quantity: Int): String? {
+		require(quantity > 0) { "Cannot sell $quantity × \"$code\": the quantity must be positive." }
+		check(itemsOf(npc).any { it.code == code && it.sellPrice != null }) {
+			"The merchant \"$npc\" does not buy \"$code\"."
+		}
+		var current = character
+		// No tile is an expected world state (a temporary merchant outside its
+		// event), not a failure; game/HTTP errors still propagate.
+		val tile = try {
+			movement.nearestTile(current, MapContentType.NPC, npc)
+		} catch (missing: IllegalStateException) {
+			null
+		}
+		if (tile == null) {
+			log.info("{}: no merchant tile for \"{}\" right now — cannot sell \"{}\".", current.name, npc, code)
+			return null
+		}
+		current = movement.moveToNearestAvailableBank(current)
+		current = bank.depositAll(current)
+		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
+		current = movement.moveTo(current, tile)
+		val sold = sell(current, code, quantity)
+		log.info(
+			"{} sold {} ×\"{}\" to \"{}\" for {} {}.",
+			current.name, sold.transaction.quantity, sold.transaction.code, npc,
+			sold.transaction.totalPrice, sold.transaction.currency,
+		)
+		current = movement.moveToNearestAvailableBank(sold.character)
+		bank.depositAll(current)
+		return "${sold.transaction.quantity} ×\"${sold.transaction.code}\" sold to \"$npc\" " +
+			"for ${sold.transaction.totalPrice} ${sold.transaction.currency}"
+	}
 
-        // Les small_pearls sont une monnaie (exclue du filtre générique) : on ne les vend qu'une
-        // fois la réserve de perfect_pearl atteinte, sinon on les garde pour l'échange.
-        val sellablePearls = npcItems
-            .filter { it.code == SMALL_PEARLS && it.sellPrice != null && shouldSellSmallPearls() }
+	/** Every NPC listing selling [code], cheapest first, following pagination. */
+	suspend fun offers(code: String): List<MerchantOffer> {
+		val size = 100
+		val first = gameApi.docs.npcs.getAllItems(code = code, page = 1, size = size)
+		val rest = (2..first.pages).flatMap { page ->
+			gameApi.docs.npcs.getAllItems(code = code, page = page, size = size).data
+		}
+		return (first.data + rest)
+			.mapNotNull { listing ->
+				val price = listing.buyPrice ?: return@mapNotNull null
+				MerchantOffer(code = listing.code, npc = listing.npc, currency = listing.currency, unitPrice = price)
+			}
+			.sortedBy { it.unitPrice }
+	}
 
-        val items = genericlySellable + sellablePearls
-        logger.info("Found ${items.size} sellable npcItems for the event $npcName")
-        return items
-    }
+	/**
+	 * The offer to use for [quantity]: the cheapest one the character can
+	 * already pay for, or the cheapest listing when none is affordable (the
+	 * caller may then grind the currency).
+	 */
+	suspend fun offerFor(character: Character, code: String, quantity: Int): MerchantOffer? {
+		val offers = offers(code)
+		if (offers.isEmpty()) return null
+		val stock = stock(character)
+		return offers.firstOrNull { (stock[it.currency] ?: 0) >= it.total(quantity) } ?: offers.first()
+	}
 
-    private fun shouldSellSmallPearls(): Boolean =
-        countOwned(PERFECT_PEARL, accountClient.getCharacters().data) >= PERFECT_PEARL_TARGET
-                && bankService.isInBank(SMALL_PEARLS, 1)
+	/** How much more of the offer's currency is needed, carried or banked; null when covered. */
+	suspend fun currencyShortfall(character: Character, offer: MerchantOffer, quantity: Int): Pair<String, Int>? {
+		val have = stock(character)[offer.currency] ?: 0
+		val need = offer.total(quantity)
+		return if (have < need) offer.currency to (need - have) else null
+	}
 
-    fun sellBankItemTo(chararacter : ArtifactsCharacter, npcName : String) : ArtifactsCharacter{
-        var newCharacter = chararacter
+	/**
+	 * Run one purchase: withdraw the missing currency at the bank, travel to
+	 * the merchant, buy [quantity] of the offer's item and bank it. Null when
+	 * the merchant has no reachable tile right now.
+	 */
+	suspend fun buy(character: Character, offer: MerchantOffer, quantity: Int): Character? {
+		var current = character
+		// No tile is an expected world state (a temporary merchant outside its
+		// event), not a failure; game/HTTP errors still propagate.
+		val tile = try {
+			movement.nearestTile(current, MapContentType.NPC, offer.npc)
+		} catch (missing: IllegalStateException) {
+			null
+		}
+		if (tile == null) {
+			log.info(
+				"{}: no merchant tile for \"{}\" right now — cannot buy \"{}\".",
+				current.name, offer.npc, offer.code,
+			)
+			return null
+		}
 
-        val items = findSellableItems(npcName)
-        if(items.isEmpty()){
-            logger.info("No npc items found for the event $npcName")
-            return newCharacter
-        }
+		val shortfall = offer.total(quantity) - current.carried(offer.currency)
+		if (shortfall > 0) {
+			current = movement.moveToNearest(current, MapContentType.BANK)
+			current = if (offer.currency == GOLD) {
+				bank.withdrawGold(current, shortfall)
+			} else {
+				bank.withdraw(current, listOf(SimpleItem(offer.currency, shortfall)))
+			}
+		}
 
-        newCharacter = movementService.moveToBank(newCharacter)
-        newCharacter = bankService.emptyInventory(newCharacter)
-        for(item in items){
-            if(bankService.isInBank(item.code, 1)){
-                logger.info("Selling item ${item.code} to $npcName")
-                newCharacter = movementService.moveToBank(newCharacter)
-                newCharacter = bankService.withdrawAllOfOne(newCharacter, item.code)
+		current = movement.moveTo(current, tile)
+		current = gameApi.actions.npc.buy(current.name, offer.code, quantity).character
+		log.info(
+			"{} bought {} ×\"{}\" from \"{}\" for {} {}.",
+			current.name, quantity, offer.code, offer.npc, offer.total(quantity), offer.currency,
+		)
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
 
-                logger.info("Withdrawn the items, moving to the npc")
-                newCharacter = movementService.moveToNpc(newCharacter, npcName)
-                val itemToSell = newCharacter.inventory.first { it.code == item.code }
+	/** Everything the character can pay with right now: carried plus banked (items and gold). */
+	private suspend fun stock(character: Character): Map<String, Int> {
+		val stock = mutableMapOf<String, Int>()
+		stock[GOLD] = bank.gold() + character.gold
+		bank.contents().forEach { (code, quantity) -> stock.merge(code, quantity, Int::plus) }
+		character.inventory.filter { it.isOccupied }.forEach { stock.merge(it.code, it.quantity, Int::plus) }
+		return stock
+	}
 
-                logger.info("Now we sell ${itemToSell.quantity} ${itemToSell.code} to $npcName")
-                newCharacter = npcClient.sellItem(newCharacter.name, item.code, itemToSell.quantity).data.character
+	private fun Character.carried(currency: String): Int =
+		if (currency == GOLD) {
+			gold
+		} else {
+			inventory.filter { it.isOccupied && it.code == currency }.sumOf { it.quantity }
+		}
 
-            }
-        }
-        return newCharacter
-    }
-
-    fun buy(itemCode: String, character: ArtifactsCharacter): ArtifactsCharacter {
-        val merchant = npcClient.getNpcByItemCode(itemCode).data.firstOrNull()
-        val goldBank = bankService.getBankDetails().gold
-        var newCharacter = character
-        if(merchant != null && merchant.buyPrice != null && goldBank > merchant.buyPrice){
-            newCharacter = movementService.moveToBank(character)
-            newCharacter = bankService.withdrawGold( merchant.buyPrice, newCharacter)
-            newCharacter = movementService.moveToNpc(newCharacter, merchant.npc)
-            newCharacter = npcClient.buyItem(newCharacter.name, itemCode, 1).data.character
-        }
-        return newCharacter
-    }
-
-    /**
-     * Items du registre d'achats uniques que ce NPC vend et qu'il reste à acquérir :
-     * manquant > 0 et or en banque suffisant pour au moins un exemplaire.
-     * Read-only — permet de décider d'interrompre un personnage sans lancer de mission.
-     */
-    fun findPendingOneTimePurchases(npcCode: String): List<NpcItem> {
-        val candidates = npcClient.getNpcItems(npcCode).data
-            .filter { it.buyPrice != null && it.currency == "gold" && it.code in ONE_TIME_PURCHASE_TARGETS }
-        if (candidates.isEmpty()) return emptyList()
-
-        val characters = accountClient.getCharacters().data
-        val bankGold = bankService.getBankDetails().gold
-        return candidates.filter { missingQuantity(it.code, characters) > 0 && bankGold >= it.buyPrice!! }
-    }
-
-    /**
-     * Achète les items du registre encore manquants vendus par ce NPC, plafonné par l'or
-     * en banque, puis dépose les achats en banque (équipables ensuite par les autres personnages).
-     * Achat partiel possible : le prochain spawn du NPC complètera.
-     */
-    fun buyOneTimePurchases(character: ArtifactsCharacter, npcCode: String): ArtifactsCharacter {
-        var newCharacter = character
-        for (npcItem in findPendingOneTimePurchases(npcCode)) {
-            val price = npcItem.buyPrice?.takeIf { it > 0 } ?: continue
-            val missing = missingQuantity(npcItem.code, accountClient.getCharacters().data)
-            val affordable = bankService.getBankDetails().gold / price
-            val toBuy = minOf(missing, affordable)
-            if (toBuy <= 0) continue
-
-            logger.info("Buying {} {} from {} for {} gold", toBuy, npcItem.code, npcCode, toBuy * price)
-            newCharacter = movementService.moveToBank(newCharacter)
-            // Si buyItem échoue après le retrait, l'or reste dans l'inventaire du personnage
-            // (pas de re-dépôt) : rien n'est perdu et le comptage au prochain spawn se recale.
-            newCharacter = bankService.withdrawGold(toBuy * price, newCharacter)
-            newCharacter = movementService.moveToNpc(newCharacter, npcCode)
-            newCharacter = npcClient.buyItem(newCharacter.name, npcItem.code, toBuy).data.character
-            newCharacter = movementService.moveToBank(newCharacter)
-            newCharacter = bankService.deposit(newCharacter, listOf(SimpleItem(npcItem.code, toBuy)))
-        }
-        return newCharacter
-    }
-
-    /**
-     * Marchand fixe (hors événement) vendant [itemCode], avec sa devise et son prix unitaire.
-     * Un marchand est « d'événement » si son code figure dans /events?type=npc ; on les exclut.
-     * Null si aucun marchand fixe ne le vend ou si le prix est absent/invalide. Read-only.
-     */
-    fun findFixedMerchantSelling(itemCode: String): NpcItem? {
-        val eventNpcs = eventNpcCodes()
-        return npcClient.getNpcByItemCode(itemCode).data
-            .firstOrNull { (it.buyPrice ?: 0) > 0 && it.npc !in eventNpcs }
-    }
-
-    private fun eventNpcCodes(): Set<String> =
-        eventClient.getEvents(type = "npc").data.map { it.content.code }.toSet()
-
-    /**
-     * Catalogue des items achetables chez un marchand fixe (hors événement) : devise, prix
-     * unitaire, solde de la devise en banque et nombre d'exemplaires finançables. Le solde par
-     * devise est calculé une seule fois (l'or est partagé par beaucoup d'offres). Read-only.
-     */
-    fun listBuyableItems(): List<MerchantOffer> {
-        val eventNpcs = eventNpcCodes()
-        val offers = npcClient.getAllNpcItems()
-            .filter { (it.buyPrice ?: 0) > 0 && it.npc !in eventNpcs }
-        val balanceByCurrency = offers.map { it.currency }.distinct()
-            .associateWith { currencyInBank(it) }
-        return offers
-            .map { offer ->
-                val price = offer.buyPrice!!
-                val inBank = balanceByCurrency.getValue(offer.currency)
-                MerchantOffer(offer.code, offer.npc, offer.currency, price, inBank, inBank / price)
-            }
-            .sortedBy { it.code }
-    }
-
-    private fun currencyInBank(currency: String): Int =
-        if (currency == GOLD) bankService.getBankDetails().gold else bankService.quantityInBank(currency)
-
-    /**
-     * Achète [quantity] [itemCode] chez le marchand fixe qui le vend, plafonné par la devise
-     * disponible en banque (or ou item selon la devise du marchand). Déclenché par le dashboard
-     * (mission humaine). Achat partiel possible si la banque ne couvre pas toute la quantité.
-     */
-    fun buyFromFixedMerchant(character: ArtifactsCharacter, itemCode: String, quantity: Int): ArtifactsCharacter {
-        val merchant = findFixedMerchantSelling(itemCode) ?: return character
-        val price = merchant.buyPrice!!
-        val toBuy = minOf(quantity, affordableQuantity(merchant.currency, price))
-        if (toBuy <= 0) return character
-        val cost = toBuy * price
-
-        logger.info("Buying {} {} from {} for {} {}", toBuy, itemCode, merchant.npc, cost, merchant.currency)
-        var newCharacter = movementService.moveToBank(character)
-        newCharacter = withdrawCurrency(merchant.currency, cost, newCharacter)
-        newCharacter = movementService.moveToNpc(newCharacter, merchant.npc)
-        newCharacter = npcClient.buyItem(newCharacter.name, itemCode, toBuy).data.character
-        newCharacter = movementService.moveToBank(newCharacter)
-        return bankService.deposit(newCharacter, listOf(SimpleItem(itemCode, toBuy)))
-    }
-
-    /** Quantité maximale achetable avec la devise disponible en banque au prix unitaire [price]. */
-    fun affordableQuantity(currency: String, price: Int): Int =
-        if (currency == GOLD) bankService.getBankDetails().gold / price
-        else bankService.quantityInBank(currency) / price
-
-    private fun withdrawCurrency(currency: String, amount: Int, character: ArtifactsCharacter): ArtifactsCharacter =
-        if (currency == GOLD) bankService.withdrawGold(amount, character)
-        else bankService.withdrawOne(currency, amount, character)
-
-    private fun missingQuantity(itemCode: String, characters: List<ArtifactsCharacter>): Int {
-        val target = ONE_TIME_PURCHASE_TARGETS[itemCode] ?: return 0
-        return (target - countOwned(itemCode, characters)).coerceAtLeast(0)
-    }
-
-    private fun countOwned(itemCode: String, characters: List<ArtifactsCharacter>): Int {
-        val equipped = characters.sumOf { character -> EQUIPMENT_SLOTS.count { character[it] == itemCode } }
-        val inInventories = characters.sumOf { character ->
-            character.inventory.filter { it.code == itemCode }.sumOf { it.quantity }
-        }
-        return equipped + inInventories + bankService.quantityInBank(itemCode)
-    }
+	companion object {
+		/** The currency code of gold payments. */
+		const val GOLD = "gold"
+	}
 }

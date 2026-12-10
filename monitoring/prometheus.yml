@@ -1,16 +1,25 @@
+# Prometheus scrape config for the v2 stack (docker-compose.yml mounts this
+# file read-only into the prometheus container).
+
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
 
 scrape_configs:
+  # artifacts-client backend — micrometer registry exposed by the actuator.
   - job_name: artifacts-client
     metrics_path: /actuator/prometheus
     static_configs:
-      # Application running inside docker-compose
-      - targets: ['app:8888']
-        labels:
-          env: docker
-      # Application running locally from the IDE
-      - targets: ['host.docker.internal:8888']
-        labels:
-          env: local
+      - targets: ["app:8080"]
+
+  # Prometheus self-monitoring.
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # Report front-end (artifacts-front repo). If it runs on the host (not on
+  # tellenn-network) and ever exposes metrics, uncomment and adapt — the
+  # prometheus service already maps host.docker.internal via extra_hosts.
+  # - job_name: front
+  #   static_configs:
+  #     - targets: ["host.docker.internal:3000"]

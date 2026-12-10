@@ -1,14 +1,27 @@
+# v2 deployment stack — see docs/deployment.md.
+#
+# The report UI is deployed by the artifacts-front repo (its own
+# docker-compose.yml + GitHub Actions workflow) and joins tellenn-network
+# below; its reverse proxy routes the website to:
+#   app:8080  grafana:3000  prometheus:9090
+#
+# Required env vars (host): ARTIFACTS_API_TOKEN, optional GRAFANA_ADMIN_PASSWORD.
+
 services:
   app:
     image: tellenn/tellenn-artifacts-client:latest
     restart: always
     ports:
-      - "8880:8888"
+      # v2 listens on Spring Boot's default 8080 (v1 listened on 8888).
+      - "8880:8080"
     environment:
-      - ARTIFACTS_API_KEY=${ARTIFACTS_API_KEY}
-      - ARTIFACTS_API_URL=https://api.artifactsmmo.com
-      - SPRING_DATA_MONGODB_URI=mongodb://mongo:27017/tellenn-artifacts
-      - SPRING_DATA_MONGODB_DATABASE=artifacts
+      - ARTIFACTS_API_TOKEN=${ARTIFACTS_API_TOKEN}
+      # Spring Boot 4 binds Mongo under `spring.mongodb.*` (Boot 3's
+      # `spring.data.mongodb.*` is gone). One aligned database name: the URI
+      # and the explicit database agree on "tellenn-artifacts".
+      - SPRING_MONGODB_URI=mongodb://mongo:27017/tellenn-artifacts
+      - SPRING_MONGODB_DATABASE=tellenn-artifacts
+      # Honoured by the Dockerfile entrypoint ("exec java $JAVA_OPTS ...").
       - JAVA_OPTS=-Xmx2g -Xms1g
     deploy:
       resources:
@@ -17,7 +30,8 @@ services:
         reservations:
           memory: 2g
     depends_on:
-      - mongo
+      mongo:
+        condition: service_healthy
     networks:
       - tellenn-network
 
@@ -28,6 +42,12 @@ services:
       - "27017:27017"
     volumes:
       - mongo-data:/data/db
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.runCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
     networks:
       - tellenn-network
 
@@ -62,8 +82,6 @@ services:
     networks:
       - tellenn-network
 
-# Le service `ui` est déployé par le repo artifacts-front (docker-compose.yml
-# du front, workflow GitHub Actions dédié) et rejoint le réseau ci-dessous.
 networks:
   tellenn-network:
     name: tellenn-network

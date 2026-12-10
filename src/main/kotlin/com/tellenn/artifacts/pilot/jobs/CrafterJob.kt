@@ -1,0 +1,75 @@
+package com.tellenn.artifacts.pilot.jobs
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.GroupUpService
+import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.CraftProgressionService
+import com.tellenn.artifacts.services.HuntFallback
+import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.PendingItemsService
+import com.tellenn.artifacts.services.TaskGearService
+import org.springframework.stereotype.Service
+
+/**
+ * The job of the [CharacterRole.CRAFTER] (Renoir, skin `necromancer`).
+ *
+ * Every pass starts with housekeeping: the bag and gold go to the bank, then
+ * every pending delivery (raid rewards, roadmap #9) is claimed and banked.
+ * Then the progression cycle: level weapon/gear/jewelry crafting as fast as
+ * possible — first the crew's current-tier gear, then the cheapest-in-time
+ * grind recipe — all orchestrated in [CraftProgressionService]. Wears the
+ * bank's best wisdom gear (crafting XP scales with wisdom).
+ */
+@Service
+class CrafterJob(
+	private val gameApi: GameApi,
+	private val movement: MovementService,
+	private val bank: BankService,
+	private val pending: PendingItemsService,
+	private val taskGear: TaskGearService,
+	private val progression: CraftProgressionService,
+	private val groupUp: GroupUpService,
+	private val hunt: HuntFallback,
+) : CharacterJob {
+
+	override val role: CharacterRole = CharacterRole.CRAFTER
+
+	override suspend fun pass(name: String) {
+		var crafter = gameApi.docs.characters.get(name)
+		crafter = cleanInventory(crafter)
+		crafter = collectPending(crafter)
+		crafter = taskGear.equipWisdomGear(crafter)
+		val crew = gameApi.docs.account.myCharacters()
+		val outcome = progression.work(crafter, crew)
+		if (outcome.worked) return
+
+		// Nothing crafted: a need no craft can supply is a boss hunt; otherwise a task.
+		val bossRequested = outcome.bossOnlyNeeds.any { groupUp.requestBossFor(it, outcome.character) }
+		if (bossRequested) return
+		log.info("{} has nothing to craft this pass (waiting on materials?) — hunting a task instead.", name)
+		hunt.work(outcome.character)
+	}
+
+	/** Start the pass empty-handed: the whole bag and gold at the bank. */
+	private suspend fun cleanInventory(crafter: Character): Character =
+		bank.depositAll(movement.moveToNearest(crafter, MapContentType.BANK))
+
+	/** Fetch every pending delivery and store it in the bank (raid rewards land there). */
+	private suspend fun collectPending(crafter: Character): Character {
+		val deliveries = pending.pending()
+		if (deliveries.isEmpty()) return crafter
+		var current = crafter
+		for (delivery in deliveries) {
+			current = pending.claim(current, delivery.id)
+			log.info("{} claimed pending {} ({}).", current.name, delivery.id, delivery.description)
+		}
+		return bank.depositAll(current)
+	}
+
+	companion object {
+		private val log = org.slf4j.LoggerFactory.getLogger(CrafterJob::class.java)
+	}
+}

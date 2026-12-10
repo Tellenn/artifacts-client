@@ -1,0 +1,51 @@
+package com.tellenn.artifacts.pilot.jobs
+
+import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.RoamingCombatService
+import com.tellenn.artifacts.services.TaskManagementService
+import org.springframework.stereotype.Service
+
+/**
+ * The job of the [CharacterRole.FIGHTER] (Cloud, skin `vip_founder`).
+ *
+ * Work order per pass:
+ *  1. **help the crew** (roadmap #4/#8) — a monster-drop material chunk queued
+ *     by the crafter is served first: grind it with [RoamingCombatService]
+ *     (nearest winnable monster, fight, bank) and report the banked progress;
+ *  2. **task** — otherwise the task cycle: keep a task, check the local battle
+ *     simulator before ever fighting, grind the task's monster, rest under
+ *     55% HP, complete and bank ([TaskManagementService]).
+ *
+ * Later: first in line for group-up boss fights and raids (already
+ * priority-stepped by the engine, not this job).
+ */
+@Service
+class FighterJob(
+	private val gameApi: GameApi,
+	private val taskManagement: TaskManagementService,
+	private val roaming: RoamingCombatService,
+	private val bus: InterCharacterBus,
+	private val bank: BankService,
+) : CharacterJob {
+
+	override val role: CharacterRole = CharacterRole.FIGHTER
+
+	override suspend fun pass(name: String) {
+		val character = gameApi.docs.characters.get(name)
+		val chunk = bus.lockedBy(name) ?: bus.claim(name)
+		if (chunk == null) {
+			taskManagement.work(character)
+			return
+		}
+		// The chunk's material is a monster drop by construction (the crafter only
+		// routes such needs to the fighter): grind it, then report what landed in
+		// the bank so the chunk's progress stays observable.
+		val before = bank.contents()[chunk.itemCode] ?: 0
+		roaming.grind(character, chunk.itemCode, chunk.quantity - chunk.banked)
+		val gained = (bank.contents()[chunk.itemCode] ?: 0) - before
+		if (gained > 0) bus.banked(chunk.id, gained)
+	}
+}

@@ -1,0 +1,8 @@
+target/
+.idea/
+.git/
+.mvn/wrapper/dists/
+*.log
+.DS_Store
+Dockerfile
+.dockerignore
