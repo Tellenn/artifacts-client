@@ -10,7 +10,7 @@ import com.tellenn.artifacts.engine.GroupUpCall
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.simulation.BattleEngine
@@ -42,7 +42,7 @@ class GroupUpService(
 	private val gear: TaskGearService,
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
-	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
 
 	private val log = LoggerFactory.getLogger(GroupUpService::class.java)
@@ -70,7 +70,7 @@ class GroupUpService(
 
 	/** Travel to the boss tile and equip for it; true only once actually there. */
 	private suspend fun prepare(character: Character, call: GroupUpCall): Boolean {
-		val tile = gameApi.docs.maps.getById(call.target.mapId)
+		val tile = movement.tile(call.target.mapId)
 		val there = movement.travelTo(character, tile)
 		if (there.mapId != tile.mapId || there.x != tile.x || there.y != tile.y) {
 			log.info(
@@ -86,7 +86,8 @@ class GroupUpService(
 
 	/** The leader's step: all three on the boss map, then one fight with the team. */
 	private suspend fun leadFight(character: Character, call: GroupUpCall) {
-		val team = call.participants.map { gameApi.docs.characters.get(it) }
+		val live = gameApi.docs.account.myCharacters().associateBy { it.name }
+		val team = call.participants.map { live[it] ?: gameApi.docs.characters.get(it) }
 		val missing = team.filter { it.mapId != call.target.mapId }
 		if (missing.isNotEmpty()) {
 			log.info(

@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.api
 
 import com.tellenn.artifacts.api.actions.BankActionsApi
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.api.actions.CharacterActionsApi
 import com.tellenn.artifacts.api.actions.GiveActionsApi
 import com.tellenn.artifacts.api.actions.GrandExchangeActionsApi
@@ -39,6 +40,8 @@ class GameApi internal constructor(
 	private val http: GameApiHttp,
 	private val timegates: CharacterTimegates,
 	private val ownsHttp: Boolean,
+	catalog: CatalogCache? = null,
+	snapshots: CharacterSnapshots? = null,
 ) : AutoCloseable {
 
 	/**
@@ -51,10 +54,20 @@ class GameApi internal constructor(
 		errorRecorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
 		interrupts: InterruptFlag = InterruptFlag(),
 		metrics: ApiCallMetrics = ApiCallMetrics.NONE,
+		catalog: CatalogCache? = null,
+		snapshots: CharacterSnapshots? = null,
 	) : this(
-		GameApiHttp(config, errorRecorder = errorRecorder, metrics = metrics, clock = clock),
+		GameApiHttp(
+			config,
+			errorRecorder = errorRecorder,
+			metrics = metrics,
+			clock = clock,
+			actionOutcomes = snapshots ?: ActionOutcomeListener.NONE,
+		),
 		CharacterTimegates(clock = clock, safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
 		ownsHttp = true,
+		catalog = catalog,
+		snapshots = snapshots,
 	)
 
 	constructor(config: GameApiConfig) : this(ServerClock(), config)
@@ -68,7 +81,9 @@ class GameApi internal constructor(
 		errorRecorder: ApiErrorRecorder,
 		interrupts: InterruptFlag,
 		metrics: ApiCallMetrics,
-	) : this(ServerClock(), config, errorRecorder, interrupts, metrics)
+		catalog: CatalogCache? = null,
+		snapshots: CharacterSnapshots? = null,
+	) : this(ServerClock(), config, errorRecorder, interrupts, metrics, catalog, snapshots)
 
 	/** Alternate wiring (e.g. tests with a mock transport): the HTTP base is owned by the caller. */
 	constructor(config: GameApiConfig, http: GameApiHttp) : this(
@@ -78,7 +93,7 @@ class GameApi internal constructor(
 	)
 
 	val actions: Actions = Actions(http, timegates)
-	val docs: Documentation = Documentation(http)
+	val docs: Documentation = Documentation(http, catalog, snapshots)
 
 	override fun close() {
 		if (ownsHttp) http.close()
@@ -98,12 +113,16 @@ class GameApi internal constructor(
 	}
 
 	/** The documentation APIs — reference data and reads, no gating. */
-	class Documentation internal constructor(http: GameApiHttp) {
-		val items = ItemsApi(http)
-		val monsters = MonstersApi(http)
-		val resources = ResourcesApi(http)
+	class Documentation internal constructor(
+		http: GameApiHttp,
+		catalog: CatalogCache? = null,
+		snapshots: CharacterSnapshots? = null,
+	) {
+		val items = ItemsApi(http, catalog)
+		val monsters = MonstersApi(http, catalog)
+		val resources = ResourcesApi(http, catalog)
 		val maps = MapsApi(http)
-		val npcs = NpcsApi(http)
+		val npcs = NpcsApi(http, catalog)
 		val events = EventsApi(http)
 		val raids = RaidsApi(http)
 		val tasks = TasksApi(http)
@@ -112,7 +131,7 @@ class GameApi internal constructor(
 		val badges = BadgesApi(http)
 		val skins = SkinsApi(http)
 		val seasonRewards = SeasonRewardsApi(http)
-		val characters = CharactersApi(http)
+		val characters = CharactersApi(http, snapshots)
 		val account = MyAccountApi(http)
 		val grandExchange = GrandExchangeApi(http)
 		val leaderboard = LeaderboardApi(http)

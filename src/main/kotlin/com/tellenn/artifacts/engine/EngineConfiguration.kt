@@ -3,6 +3,7 @@ package com.tellenn.artifacts.engine
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.boot.BootRoutine
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
@@ -46,19 +47,20 @@ class EngineConfiguration {
 
 	/**
 	 * The start-up routine (roadmap #1). Assembled only when explicitly
-	 * enabled (`artifa.boot.run-on-startup`, true in the production yaml): the
+	 * enabled (`artifacts-client.boot.run-on-startup`, true in the production yaml): the
 	 * test context boots with no game token and no Mongo, and must not fire
 	 * the boot sequence.
 	 */
 	@Bean(destroyMethod = "close")
-	@ConditionalOnProperty("artifa.boot.run-on-startup", havingValue = "true")
+	@ConditionalOnProperty("artifacts-client.boot.run-on-startup", havingValue = "true")
 	fun bootRoutine(
 		gameApi: GameApi,
 		world: WorldGraphProvider,
+		catalog: CatalogCache,
 		roster: CharacterInitializer,
 		jobs: JobInitializer,
 		engine: JobEngine,
 		raids: RaidService,
 		listener: WorldListener,
-	): BootRoutine = BootRoutine(gameApi, world, roster, jobs, engine, raids, listener)
+	) : BootRoutine = BootRoutine(gameApi, world, catalog, roster, jobs, engine, raids, listener)
 }

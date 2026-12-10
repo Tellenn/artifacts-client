@@ -8,7 +8,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties
  * The account token deliberately stays in [com.tellenn.artifacts.api.GameApiConfig];
  * both transports use the same credential.
  */
-@ConfigurationProperties(prefix = "artifa.realtime")
+@ConfigurationProperties(prefix = "artifacts-client.realtime")
 data class RealtimeConfig(
 	val baseUrl: String = "wss://realtime.artifactsmmo.com",
 	val subscriptions: List<String> = DEFAULT_SUBSCRIPTIONS,

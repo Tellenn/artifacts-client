@@ -5,9 +5,9 @@ import java.time.Duration
 
 /**
  * Connection settings for the ArtifactsMMO game API.
- * Bound from `artifa.game-api.*` in application.yaml.
+ * Bound from `artifacts-client.game-api.*` in application.yaml.
  */
-@ConfigurationProperties(prefix = "artifa.game-api")
+@ConfigurationProperties(prefix = "artifacts-client.game-api")
 data class GameApiConfig(
 	val baseUrl: String = "https://api.artifactsmmo.com",
 	/** Account token; never log or expose this via the report API. */

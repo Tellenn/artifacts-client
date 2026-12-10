@@ -22,15 +22,16 @@ import java.time.Duration
  * Spring injects the real registry into the bean.
  */
 @Component
-class ArtifaMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
+class ArtifactsClientMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
 
-	/** One outgoing game API call: latency and rate, by method and outcome (`success`, `error`, `rate_limited`, `network`). */
-	override fun record(method: String, outcome: String, duration: Duration) {
+	/** One outgoing game API call: latency and rate, by method, route and outcome (`success`, `error`, `rate_limited`, `network`). */
+	override fun record(method: String, route: String, outcome: String, duration: Duration) {
 		timer(
-			"artifa.api.calls",
-			"Outgoing game API calls, by method and outcome",
+			"artifacts.client.api.calls",
+			"Outgoing game API calls, by method, route and outcome",
 			duration.toNanos(),
 			"method", method,
+			"route", route,
 			"outcome", outcome,
 		)
 	}
@@ -38,7 +39,7 @@ class ArtifaMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
 	/** One engine pass, by character, kind of pass (`manual`, `raid`, `event`, `group_up`, `endgame`, `job`) and outcome. */
 	fun pass(character: String, kind: String, outcome: String, duration: kotlin.time.Duration) {
 		timer(
-			"artifa.pass.duration",
+			"artifacts.client.pass.duration",
 			"Engine pass duration, by character, kind and outcome",
 			duration.inWholeNanoseconds,
 			"character", character,
@@ -50,7 +51,7 @@ class ArtifaMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
 	/** One manual order (the mission lane), by order kind and outcome. */
 	fun manualOrder(order: String, outcome: String, duration: kotlin.time.Duration) {
 		timer(
-			"artifa.manual.order.duration",
+			"artifacts.client.manual.order.duration",
 			"Manual order duration, by order kind and outcome",
 			duration.inWholeNanoseconds,
 			"order", order,
@@ -60,17 +61,17 @@ class ArtifaMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
 
 	/** One resolved fight, by result (`win`/`loss`) and mode (`solo`, `group`, `raid`). */
 	fun combatFight(result: String, mode: String) {
-		counter("artifa.combat.fights", "Resolved fights, by result and mode", "result", result, "mode", mode)
+		counter("artifacts.client.combat.fights", "Resolved fights, by result and mode", "result", result, "mode", mode)
 	}
 
 	/** One websocket notification received, by message type. */
 	fun worldEvent(type: String) {
-		counter("artifa.world.events", "World-listener notifications, by type", "type", type)
+		counter("artifacts.client.world.events", "World-listener notifications, by type", "type", type)
 	}
 
 	/** One websocket reconnect (a dropped or failed connection). */
 	fun worldReconnect() {
-		counter("artifa.world.reconnects", "World-listener reconnects")
+		counter("artifacts.client.world.reconnects", "World-listener reconnects")
 	}
 
 	private fun timer(name: String, description: String, nanos: Long, vararg tags: String) {
@@ -92,6 +93,6 @@ class ArtifaMetrics(private val registry: MeterRegistry) : ApiCallMetrics {
 
 	companion object {
 		/** The inert instance (tests, the simulation harness): meters go to a private registry nobody scrapes. */
-		val NONE = ArtifaMetrics(SimpleMeterRegistry())
+		val NONE = ArtifactsClientMetrics(SimpleMeterRegistry())
 	}
 }

@@ -21,6 +21,13 @@ interface WorldGraphProvider {
 
 	/** Re-sync from the game: fetch every tile, re-render grids, persist, swap the cache. */
 	suspend fun refresh(): WorldGraph
+
+	/**
+	 * Apply map changes (an event spawned or was removed) to the store and the
+	 * in-memory graph. Grids are re-rendered because one tile can merge or split
+	 * walkable components.
+	 */
+	suspend fun upsertAll(maps: Collection<GameMap>): WorldGraph
 }
 
 /**
@@ -86,6 +93,27 @@ class MongoWorldGraph(
 			tiles.saveAll(records)
 		}
 		WorldGraph(maps, grids).also { cache = it }
+	}
+
+	override suspend fun upsertAll(maps: Collection<GameMap>): WorldGraph {
+		if (maps.isEmpty()) return world()
+		return mutex.withLock {
+			val base = cache?.tilesById?.values?.toList()
+				?: withContext(Dispatchers.IO) { tiles.findAll() }
+					.map { json.decodeFromString(GameMap.serializer(), it.payload) }
+			val merged = (base.associateBy { it.mapId } + maps.associateBy { it.mapId }).values.toList()
+			val grids = computeGrids(merged)
+			// Every tile is re-persisted: an event tile can change other tiles' grids.
+			val records = merged.map { map ->
+				WorldTileRecord(
+					mapId = map.mapId,
+					payload = json.encodeToString(GameMap.serializer(), map),
+					grid = grids[map.mapId] ?: -1,
+				)
+			}
+			withContext(Dispatchers.IO) { tiles.saveAll(records) }
+			WorldGraph(merged, grids).also { cache = it }
+		}
 	}
 
 	private suspend fun load(): WorldGraph {

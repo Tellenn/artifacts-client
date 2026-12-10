@@ -19,7 +19,7 @@ RUN ./mvnw -q -B package -DskipTests
 FROM eclipse-temurin:25-jre AS runtime
 WORKDIR /app
 
-# spring.application.name=artifa, artifactId+version -> artifacts-client-2.0.0.jar
+# spring.application.name=artifacts-client, artifactId+version -> artifacts-client-2.0.0.jar
 COPY --from=build /app/target/artifacts-client-2.0.0.jar app.jar
 
 # Spring Boot default HTTP port

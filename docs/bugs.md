@@ -6,6 +6,20 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-10 — Fight results failed to decode: `character_name` read as `characterName`
+
+- **Symptom:** on the sandbox server, the fighter's combat pass failed with
+  `Field 'characterName' is required for type ... CharacterMultiFightResult,
+  but it was missing at path: $.data.fight.characters[0]` and retried in 10m.
+- **Root cause:** the API field is `character_name` (see
+  `CharacterMultiFightResultSchema` in the OpenAPI spec), but the Kotlin
+  property `characterName` had no `@SerialName`, so kotlinx-serialization
+  looked for a literal `characterName` key.
+- **Fix:** `@SerialName("character_name")` on
+  `CharacterMultiFightResult.characterName`.
+- **Regression test:** `GameApiRealPayloadTest` "fight action payload decodes
+  character_name".
+
 ## 2026-12-08 — OPEN: group-up marks a character ready while it is still at the bank
 
 - **Symptom:** a group-up call never fights: the leader keeps waiting for a

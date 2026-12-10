@@ -43,6 +43,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.`when`
 import java.time.Instant
@@ -62,6 +63,13 @@ class ReportServiceTest {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			when {
+				path == "my/characters" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ListSerializer(Character.serializer())),
+						GameEnvelope(CharacterRoster.all.map { characters.getValue(it.name) }),
+					),
+				)
+
 				path.startsWith("characters/") -> {
 					val name = path.removePrefix("characters/")
 					respond(

@@ -133,7 +133,7 @@
 				<configuration>
 					<!-- BattleSimulatorMainKt is a standalone dev harness, not the boot
 					     app; pin the main class so repackage stays deterministic. -->
-					<mainClass>com.tellenn.artifacts.ArtifaApplicationKt</mainClass>
+					<mainClass>com.tellenn.artifacts.ArtifactsClientApplicationKt</mainClass>
 				</configuration>
 			</plugin>
 			<plugin>

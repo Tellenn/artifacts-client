@@ -14,7 +14,7 @@ import java.time.Duration
 /**
  * Mongo-backed API error log. Writing is best-effort by contract: a failure to
  * persist an error is logged, never thrown back into the API call that already
- * failed. Every recorded error also increments the `artifa.api.errors` counter
+ * failed. Every recorded error also increments the `artifacts.client.api.errors` counter
  * (tagged method + status, "network" when no response arrived) exposed to
  * Prometheus through the actuator. Pruning is lazy (on write) with a retention
  * long enough to fix reported issues later.
@@ -37,7 +37,7 @@ class MongoApiErrorStore(
 
 	/** One counter increment per failure, tagged with bounded-cardinality labels only. */
 	private fun countError(report: ApiErrorReport) {
-		Counter.builder("artifa.api.errors")
+		Counter.builder("artifacts.client.api.errors")
 			.description("Failed game API calls, by method and outcome")
 			.tag("method", report.method)
 			.tag("status", report.statusCode?.toString() ?: "network")

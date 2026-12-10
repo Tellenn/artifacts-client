@@ -7,6 +7,8 @@ import com.tellenn.artifacts.api.model.log.LogType
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.support.sampleCharacter
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.add
+import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import kotlin.test.Test
@@ -77,6 +79,44 @@ class CharacterSnapshotStoreTest {
 				},
 			),
 		)
+
+		assertTrue(store.all().isEmpty())
+	}
+
+	private fun actionResponse(single: Character? = null, participants: List<Character> = emptyList()): String {
+		val data = buildJsonObject {
+			single?.let { put("character", json.encodeToJsonElement(Character.serializer(), it)) }
+			if (participants.isNotEmpty()) {
+				put(
+					"characters",
+					buildJsonArray {
+						participants.forEach { add(json.encodeToJsonElement(Character.serializer(), it)) }
+					},
+				)
+			}
+		}
+		return buildJsonObject { put("data", data) }.toString()
+	}
+
+	@Test
+	fun `an action response refreshes the character and every fight participant`() {
+		val store = CharacterSnapshotStore(json)
+		val renoir = sampleCharacter("Renoir", gold = 12)
+		val cloud = sampleCharacter("Cloud", gold = 3)
+
+		store.onAction(actionResponse(single = renoir))
+		assertEquals(renoir, store.get("Renoir"))
+
+		store.onAction(actionResponse(participants = listOf(cloud, renoir.copy(gold = 99))))
+		assertEquals(99, store.get("Renoir")?.gold, "the latest whole state replaces the previous one")
+		assertEquals(cloud, store.get("Cloud"))
+	}
+
+	@Test
+	fun `an unreadable action payload is skipped without failing`() {
+		val store = CharacterSnapshotStore(json)
+
+		store.onAction("""{"data":{"character":{"name":"Renoir"}}}""")
 
 		assertTrue(store.all().isEmpty())
 	}

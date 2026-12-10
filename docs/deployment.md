@@ -11,7 +11,7 @@ reaches the server.
 
 | Service | Image | Reachable at (inside `tellenn-network`) |
 |---|---|---|
-| app (artifa) | `tellenn/tellenn-artifacts-client:latest` | `app:8080` |
+| app (artifacts-client) | `tellenn/tellenn-artifacts-client:latest` | `app:8080` |
 | mongo | `mongo` | `mongo:27017` (data in the `mongo-data` volume) |
 | prometheus | `prom/prometheus` | `prometheus:9090` |
 | grafana | `grafana/grafana` | `grafana:3000` |
@@ -41,35 +41,35 @@ for the browser experience — the compose still publishes the v1 host ports
 
 | Variable | Used by | Notes |
 |---|---|---|
-| `ARTIFACTS_API_TOKEN` | app | game API token (`artifa.game-api.token`) |
+| `ARTIFACTS_API_TOKEN` | app | game API token (`artifacts-client.game-api.token`) |
 | `GRAFANA_ADMIN_PASSWORD` | grafana | defaults to `admin` |
 
 v1's `ARTIFACTS_API_KEY` / `ARTIFACTS_API_URL` are gone: v2 reads the token
 from `ARTIFACTS_API_TOKEN`, and the game API base URL is baked into
-`application.yaml` (`artifa.game-api.base-url`, overridable via
-`ARTIFA_GAME_API_BASE_URL` if ever needed).
+`application.yaml` (`artifacts-client.game-api.base-url`, overridable via
+`ARTIFACTS_CLIENT_GAME_API_BASE_URL` if ever needed).
 
 ## Metrics pipeline
 
 - The app exposes `/actuator/prometheus` (actuator + micrometer registry,
   `management.endpoints.web.exposure.include: health,prometheus` in
-  `application.yaml`). Prometheus scrapes it every 15s as job `artifa`
+  `application.yaml`). Prometheus scrapes it every 15s as job `artifacts-client`
   (`monitoring/prometheus.yml`).
-- Application metrics (roadmap #20), all under the `artifa_` prefix:
-  `artifa_api_calls_seconds_*` (outgoing game API latency/rate by method and
-  outcome), `artifa_api_errors_total` (failed calls by method and status,
+- Application metrics (roadmap #20), all under the `artifacts_client_` prefix:
+  `artifacts_client_api_calls_seconds_*` (outgoing game API latency/rate by method and
+  outcome), `artifacts_client_api_errors_total` (failed calls by method and status,
   `network` when no response arrived — the metric twin of the Mongo API error
-  log, `GET /report/errors`), `artifa_pass_duration_seconds_*` (engine passes
-  by character, kind and outcome), `artifa_manual_order_duration_seconds_*`
-  (manual orders by kind and outcome), `artifa_combat_fights_total` (win/loss
-  by mode), `artifa_world_events_total` and `artifa_world_reconnects_total`,
-  plus the gauges `artifa_loops_running`, `artifa_loop_running`,
-  `artifa_manual_queue_depth`, `artifa_world_events_active`,
-  `artifa_world_listener_running` and `artifa_workqueue_chunks`.
+  log, `GET /report/errors`), `artifacts_client_pass_duration_seconds_*` (engine passes
+  by character, kind and outcome), `artifacts_client_manual_order_duration_seconds_*`
+  (manual orders by kind and outcome), `artifacts_client_combat_fights_total` (win/loss
+  by mode), `artifacts_client_world_events_total` and `artifacts_client_world_reconnects_total`,
+  plus the gauges `artifacts_client_loops_running`, `artifacts_client_loop_running`,
+  `artifacts_client_manual_queue_depth`, `artifacts_client_world_events_active`,
+  `artifacts_client_world_listener_running` and `artifacts_client_workqueue_chunks`.
 - Grafana auto-loads the Prometheus datasource and the overview dashboard
-  `monitoring/grafana/dashboards/artifa-overview.json` (up, CPU, heap, HTTP
+  `monitoring/grafana/dashboards/artifacts-client-overview.json` (up, CPU, heap, HTTP
   rate, GC, Mongo command rate, game API rate/latency/errors, passes, loops,
-  combat, world events, manual orders and the work queue) — refine it in the
+  combat, world events, manual orders, the work queue and rate limiting) — refine it in the
   UI; provisioning reloads the file every 30s but UI edits are allowed
   (`allowUiUpdates`).
 

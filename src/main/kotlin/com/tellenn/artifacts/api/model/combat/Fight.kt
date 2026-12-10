@@ -18,7 +18,7 @@ enum class FightResult {
 @Serializable
 data class CharacterMultiFightResult(
 	/** "Name of the character." */
-	val characterName: String,
+	@SerialName("character_name") val characterName: String,
 	/** "XP gained by this character." */
 	val xp: Int,
 	/** "Gold gained by this character." */

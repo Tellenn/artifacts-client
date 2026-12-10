@@ -1,10 +1,12 @@
 package com.tellenn.artifacts.api
 
+import com.tellenn.artifacts.catalog.CatalogCache
+import com.tellenn.artifacts.realtime.CharacterSnapshotStore
 import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean
 import org.springframework.context.annotation.Configuration
 
-/** Wires the game API client as a Spring bean from `artifa.game-api.*` config. */
+/** Wires the game API client as a Spring bean from `artifacts-client.game-api.*` config. */
 @Configuration
 @EnableConfigurationProperties(GameApiConfig::class)
 class GameApiConfiguration {
@@ -19,5 +21,7 @@ class GameApiConfiguration {
 		errorRecorder: ApiErrorRecorder,
 		interrupts: InterruptFlag,
 		metrics: ApiCallMetrics,
-	): GameApi = GameApi(config, errorRecorder, interrupts, metrics)
+		catalog: CatalogCache,
+		snapshots: CharacterSnapshotStore,
+	): GameApi = GameApi(config, errorRecorder, interrupts, metrics, catalog, snapshots)
 }

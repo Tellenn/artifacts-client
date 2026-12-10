@@ -1,8 +1,8 @@
 spring:
   application:
-    name: artifa
+    name: artifacts-client
 
-artifa:
+artifacts-client:
   game-api:
     base-url: https://api.artifactsmmo.com
     token: ${ARTIFACTS_API_TOKEN:}

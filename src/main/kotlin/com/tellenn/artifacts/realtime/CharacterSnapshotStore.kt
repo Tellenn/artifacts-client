@@ -1,9 +1,13 @@
 package com.tellenn.artifacts.realtime
 
+import com.tellenn.artifacts.api.CharacterSnapshots
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.log.GameLog
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
@@ -18,19 +22,19 @@ import java.util.concurrent.CopyOnWriteArrayList
  * holds, so a missed update can never leave it inconsistent.
  */
 @Service
-class CharacterSnapshotStore(private val json: Json = GameApiHttp.DEFAULT_JSON) {
+class CharacterSnapshotStore(private val json: Json = GameApiHttp.DEFAULT_JSON) : CharacterSnapshots {
 
 	private val snapshots = ConcurrentHashMap<String, Character>()
 	private val observers = CopyOnWriteArrayList<(Character) -> Unit>()
 
 	/** The last snapshot of [name], or null before anything was seen. */
-	fun get(name: String): Character? = snapshots[name]
+	override fun get(name: String): Character? = snapshots[name]
 
 	/** Every known snapshot, by character name. */
 	fun all(): Map<String, Character> = snapshots.toMap()
 
 	/** Replaces [character]'s snapshot and hands the full new state to every observer. */
-	fun put(character: Character) {
+	override fun put(character: Character) {
 		snapshots[character.name] = character
 		observers.forEach { observer -> observer(character) }
 	}
@@ -42,12 +46,26 @@ class CharacterSnapshotStore(private val json: Json = GameApiHttp.DEFAULT_JSON) 
 	 */
 	fun update(entry: GameLog) {
 		val element = entry.content["character"] ?: return
-		val character = runCatching { json.decodeFromJsonElement(Character.serializer(), element) }
-			.onFailure {
-				log.warn("Skipping account log for {}: unreadable character payload ({})", entry.character, it.message)
-			}
-			.getOrNull() ?: return
-		put(character)
+		store(element, "account log for ${entry.character}")
+	}
+
+	/**
+	 * Keeps snapshots fresh from a successful action response: `data.character`
+	 * for most actions, `data.characters` for fights (every participant).
+	 * Unreadable payloads are logged and skipped, never thrown.
+	 */
+	override fun onAction(responseText: String) {
+		val data = runCatching {
+			json.parseToJsonElement(responseText).jsonObject["data"]?.jsonObject
+		}.getOrNull() ?: return
+		data["character"]?.let { store(it, "action response") }
+		data["characters"]?.jsonArray?.forEach { store(it, "action response") }
+	}
+
+	private fun store(element: JsonElement, source: String) {
+		runCatching { json.decodeFromJsonElement(Character.serializer(), element) }
+			.onFailure { log.warn("Skipping {}: unreadable character payload ({})", source, it.message) }
+			.getOrNull()?.let(::put)
 	}
 
 	/** Observes every stored snapshot; close the handle to stop. */

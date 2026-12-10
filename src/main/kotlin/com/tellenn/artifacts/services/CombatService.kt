@@ -3,7 +3,7 @@ package com.tellenn.artifacts.services
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.FightActionData
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import org.springframework.stereotype.Service
 
 /** One unit of carried food: the item [code] and the HP it restores. */
@@ -45,7 +45,7 @@ fun planFood(units: List<FoodUnit>, missing: Int): List<FoodUnit> {
 class CombatService(
 	private val gameApi: GameApi,
 	private val catalog: ConsumableCatalog = ConsumableCatalog.Empty,
-	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
 
 	/**

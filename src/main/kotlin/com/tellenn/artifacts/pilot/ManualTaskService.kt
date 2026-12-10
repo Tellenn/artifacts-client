@@ -16,7 +16,7 @@ import com.tellenn.artifacts.command.ManualTaskReport
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.command.causeOf
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MerchantService
@@ -73,7 +73,7 @@ class ManualTaskService(
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
-	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
 
 	/** A submitted order waiting for its runner's next pass. */

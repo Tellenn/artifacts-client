@@ -1,6 +1,6 @@
 {
-	"title": "Artifa overview",
-	"uid": "artifa-overview",
+	"title": "Artifacts client overview",
+	"uid": "artifacts-client-overview",
 	"schemaVersion": 39,
 	"version": 1,
 	"editable": true,
@@ -14,7 +14,7 @@
 			"gridPos": { "x": 0, "y": 0, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "up{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "up{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": {
 				"defaults": {
@@ -36,7 +36,7 @@
 			"gridPos": { "x": 6, "y": 0, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "process_uptime_seconds{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "process_uptime_seconds{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
 		},
@@ -47,8 +47,8 @@
 			"gridPos": { "x": 12, "y": 0, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "process_cpu_usage{job=\"artifa\"}", "legendFormat": "process" },
-				{ "refId": "B", "expr": "system_cpu_usage{job=\"artifa\"}", "legendFormat": "system" }
+				{ "refId": "A", "expr": "process_cpu_usage{job=\"artifacts-client\"}", "legendFormat": "process" },
+				{ "refId": "B", "expr": "system_cpu_usage{job=\"artifacts-client\"}", "legendFormat": "system" }
 			],
 			"fieldConfig": {
 				"defaults": { "unit": "percentunit", "min": 0, "max": 1 },
@@ -62,8 +62,8 @@
 			"gridPos": { "x": 0, "y": 8, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum(jvm_memory_used_bytes{job=\"artifa\", area=\"heap\"})", "legendFormat": "used" },
-				{ "refId": "B", "expr": "sum(jvm_memory_max_bytes{job=\"artifa\", area=\"heap\"})", "legendFormat": "max" }
+				{ "refId": "A", "expr": "sum(jvm_memory_used_bytes{job=\"artifacts-client\", area=\"heap\"})", "legendFormat": "used" },
+				{ "refId": "B", "expr": "sum(jvm_memory_max_bytes{job=\"artifacts-client\", area=\"heap\"})", "legendFormat": "max" }
 			],
 			"fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
 		},
@@ -74,7 +74,7 @@
 			"gridPos": { "x": 12, "y": 8, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (status)(rate(http_server_requests_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{status}}" }
+				{ "refId": "A", "expr": "sum by (status)(rate(http_server_requests_seconds_count{job=\"artifacts-client\"}[5m]))", "legendFormat": "{{status}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
 		},
@@ -85,7 +85,7 @@
 			"gridPos": { "x": 0, "y": 16, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (action)(rate(jvm_gc_pause_seconds_sum{job=\"artifa\"}[5m]))", "legendFormat": "{{action}}" }
+				{ "refId": "A", "expr": "sum by (action)(rate(jvm_gc_pause_seconds_sum{job=\"artifacts-client\"}[5m]))", "legendFormat": "{{action}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
 		},
@@ -96,7 +96,7 @@
 			"gridPos": { "x": 12, "y": 16, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (command)(rate(mongodb_driver_commands_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{command}}" }
+				{ "refId": "A", "expr": "sum by (command)(rate(mongodb_driver_commands_seconds_count{job=\"artifacts-client\"}[5m]))", "legendFormat": "{{command}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "ops" }, "overrides": [] }
 		},
@@ -107,7 +107,7 @@
 			"gridPos": { "x": 0, "y": 24, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (outcome) (rate(artifa_api_calls_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "{{outcome}}" }
+				{ "refId": "A", "expr": "sum by (outcome) (rate(artifacts_client_api_calls_seconds_count{job=\"artifacts-client\"}[5m]))", "legendFormat": "{{outcome}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
 		},
@@ -118,8 +118,8 @@
 			"gridPos": { "x": 12, "y": 24, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(artifa_api_calls_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "p95" },
-				{ "refId": "B", "expr": "sum(rate(artifa_api_calls_seconds_sum{job=\"artifa\"}[5m])) / sum(rate(artifa_api_calls_seconds_count{job=\"artifa\"}[5m]))", "legendFormat": "mean" }
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le) (rate(artifacts_client_api_calls_seconds_bucket{job=\"artifacts-client\"}[5m])))", "legendFormat": "p95" },
+				{ "refId": "B", "expr": "sum(rate(artifacts_client_api_calls_seconds_sum{job=\"artifacts-client\"}[5m])) / sum(rate(artifacts_client_api_calls_seconds_count{job=\"artifacts-client\"}[5m]))", "legendFormat": "mean" }
 			],
 			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
 		},
@@ -130,7 +130,7 @@
 			"gridPos": { "x": 0, "y": 32, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (status) (rate(artifa_api_errors_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{status}}" }
+				{ "refId": "A", "expr": "sum by (status) (rate(artifacts_client_api_errors_total{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{status}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -141,7 +141,7 @@
 			"gridPos": { "x": 12, "y": 32, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (kind) (rate(artifa_pass_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{kind}}" }
+				{ "refId": "A", "expr": "sum by (kind) (rate(artifacts_client_pass_duration_seconds_count{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{kind}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -152,7 +152,7 @@
 			"gridPos": { "x": 0, "y": 40, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(artifa_pass_duration_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "{{kind}}" }
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, kind) (rate(artifacts_client_pass_duration_seconds_bucket{job=\"artifacts-client\"}[5m])))", "legendFormat": "{{kind}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
 		},
@@ -163,7 +163,7 @@
 			"gridPos": { "x": 12, "y": 40, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (outcome) (rate(artifa_pass_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{outcome}}" }
+				{ "refId": "A", "expr": "sum by (outcome) (rate(artifacts_client_pass_duration_seconds_count{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{outcome}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -174,7 +174,7 @@
 			"gridPos": { "x": 0, "y": 48, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "artifa_loops_running{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "artifacts_client_loops_running{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": { "defaults": {}, "overrides": [] }
 		},
@@ -185,7 +185,7 @@
 			"gridPos": { "x": 6, "y": 48, "w": 18, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "artifa_loop_running{job=\"artifa\"}", "legendFormat": "{{character}}" }
+				{ "refId": "A", "expr": "artifacts_client_loop_running{job=\"artifacts-client\"}", "legendFormat": "{{character}}" }
 			],
 			"fieldConfig": { "defaults": { "min": 0, "max": 1 }, "overrides": [] }
 		},
@@ -196,7 +196,7 @@
 			"gridPos": { "x": 0, "y": 56, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (mode, result) (rate(artifa_combat_fights_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{mode}} {{result}}" }
+				{ "refId": "A", "expr": "sum by (mode, result) (rate(artifacts_client_combat_fights_total{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{mode}} {{result}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -207,8 +207,8 @@
 			"gridPos": { "x": 12, "y": 56, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (type) (rate(artifa_world_events_total{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{type}}" },
-				{ "refId": "B", "expr": "rate(artifa_world_reconnects_total{job=\"artifa\"}[5m]) * 60", "legendFormat": "reconnects" }
+				{ "refId": "A", "expr": "sum by (type) (rate(artifacts_client_world_events_total{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{type}}" },
+				{ "refId": "B", "expr": "rate(artifacts_client_world_reconnects_total{job=\"artifacts-client\"}[5m]) * 60", "legendFormat": "reconnects" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -219,7 +219,7 @@
 			"gridPos": { "x": 0, "y": 64, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (order, outcome) (rate(artifa_manual_order_duration_seconds_count{job=\"artifa\"}[5m])) * 60", "legendFormat": "{{order}} {{outcome}}" }
+				{ "refId": "A", "expr": "sum by (order, outcome) (rate(artifacts_client_manual_order_duration_seconds_count{job=\"artifacts-client\"}[5m])) * 60", "legendFormat": "{{order}} {{outcome}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
 		},
@@ -230,7 +230,7 @@
 			"gridPos": { "x": 12, "y": 64, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, order) (rate(artifa_manual_order_duration_seconds_bucket{job=\"artifa\"}[5m])))", "legendFormat": "{{order}}" }
+				{ "refId": "A", "expr": "histogram_quantile(0.95, sum by (le, order) (rate(artifacts_client_manual_order_duration_seconds_bucket{job=\"artifacts-client\"}[5m])))", "legendFormat": "{{order}}" }
 			],
 			"fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
 		},
@@ -241,7 +241,7 @@
 			"gridPos": { "x": 0, "y": 72, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "artifa_manual_queue_depth{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "artifacts_client_manual_queue_depth{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": { "defaults": {}, "overrides": [] }
 		},
@@ -252,7 +252,7 @@
 			"gridPos": { "x": 6, "y": 72, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "artifa_world_events_active{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "artifacts_client_world_events_active{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": { "defaults": {}, "overrides": [] }
 		},
@@ -263,7 +263,7 @@
 			"gridPos": { "x": 12, "y": 72, "w": 6, "h": 4 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "artifa_world_listener_running{job=\"artifa\"}" }
+				{ "refId": "A", "expr": "artifacts_client_world_listener_running{job=\"artifacts-client\"}" }
 			],
 			"fieldConfig": { "defaults": {}, "overrides": [] }
 		},
@@ -274,9 +274,31 @@
 			"gridPos": { "x": 0, "y": 76, "w": 12, "h": 8 },
 			"datasource": { "type": "prometheus", "uid": "prometheus" },
 			"targets": [
-				{ "refId": "A", "expr": "sum by (state) (artifa_workqueue_chunks{job=\"artifa\"})", "legendFormat": "{{state}}" }
+				{ "refId": "A", "expr": "sum by (state) (artifacts_client_workqueue_chunks{job=\"artifacts-client\"})", "legendFormat": "{{state}}" }
 			],
 			"fieldConfig": { "defaults": {}, "overrides": [] }
+		},
+		{
+			"id": 24,
+			"title": "Rate-limited calls / min by route",
+			"type": "timeseries",
+			"gridPos": { "x": 0, "y": 84, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "sum by (route) (rate(artifacts_client_api_calls_seconds_count{job=\"artifacts-client\",outcome=\"rate_limited\"}[5m])) * 60", "legendFormat": "{{route}}" }
+			],
+			"fieldConfig": { "defaults": { "unit": "short" }, "overrides": [] }
+		},
+		{
+			"id": 25,
+			"title": "Rate-limit share of API calls",
+			"type": "timeseries",
+			"gridPos": { "x": 12, "y": 84, "w": 12, "h": 8 },
+			"datasource": { "type": "prometheus", "uid": "prometheus" },
+			"targets": [
+				{ "refId": "A", "expr": "100 * sum(rate(artifacts_client_api_calls_seconds_count{job=\"artifacts-client\",outcome=\"rate_limited\"}[5m])) / clamp_min(sum(rate(artifacts_client_api_calls_seconds_count{job=\"artifacts-client\"}[5m])), 0.0001)", "legendFormat": "% rate-limited" }
+			],
+			"fieldConfig": { "defaults": { "unit": "percent" }, "overrides": [] }
 		}
 	],
 	"templating": { "list": [] }

@@ -4,7 +4,6 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftProgressionService
@@ -43,7 +42,7 @@ class CrafterJob(
 		crafter = cleanInventory(crafter)
 		crafter = collectPending(crafter)
 		crafter = taskGear.equipWisdomGear(crafter)
-		val crew = CharacterRoster.all.map { gameApi.docs.characters.get(it.name) }
+		val crew = gameApi.docs.account.myCharacters()
 		val outcome = progression.work(crafter, crew)
 		if (outcome.worked) return
 

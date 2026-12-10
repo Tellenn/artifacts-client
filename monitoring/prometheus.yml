@@ -6,8 +6,8 @@ global:
   evaluation_interval: 15s
 
 scrape_configs:
-  # artifa backend — micrometer registry exposed by the actuator.
-  - job_name: artifa
+  # artifacts-client backend — micrometer registry exposed by the actuator.
+  - job_name: artifacts-client
     metrics_path: /actuator/prometheus
     static_configs:
       - targets: ["app:8080"]

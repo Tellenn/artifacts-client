@@ -12,7 +12,13 @@ import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.npc.NPC
+import com.tellenn.artifacts.api.model.npc.NPCItem
+import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.status.ServerStatus
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
@@ -116,6 +122,19 @@ class BootRoutineTest {
 					),
 				)
 
+				path == "npcs/items" -> respond(
+					json.encodeToString(DataPage.serializer(NPCItem.serializer()), DataPage(emptyList(), 0, 1, 100, 0)),
+				)
+
+				path == "items" || path == "monsters" || path == "resources" || path == "npcs/details" -> respond(
+					when (path) {
+						"items" -> json.encodeToString(DataPage.serializer(Item.serializer()), DataPage(emptyList(), 0, 1, 100, 0))
+						"monsters" -> json.encodeToString(DataPage.serializer(Monster.serializer()), DataPage(emptyList(), 0, 1, 100, 0))
+						"resources" -> json.encodeToString(DataPage.serializer(Resource.serializer()), DataPage(emptyList(), 0, 1, 100, 0))
+						else -> json.encodeToString(DataPage.serializer(NPC.serializer()), DataPage(emptyList(), 0, 1, 100, 0))
+					},
+				)
+
 				path == "maps" -> respond(
 					json.encodeToString(
 						DataPage.serializer(GameMap.serializer()),
@@ -144,6 +163,37 @@ class BootRoutineTest {
 		return GameApi(GameApiConfig(), http) to requests
 	}
 
+	/** Catalog fake: records the boot-synced snapshot. */
+	private class FakeCatalog : CatalogCache {
+		var syncedItems: List<Item> = emptyList()
+		var syncedMonsters: List<Monster> = emptyList()
+		var syncedResources: List<Resource> = emptyList()
+		var syncedNpcs: List<NPC> = emptyList()
+		var syncedNpcItems: List<NPCItem> = emptyList()
+		override suspend fun items(): List<Item> = syncedItems
+		override suspend fun monsters(): List<Monster> = syncedMonsters
+		override suspend fun resources(): List<Resource> = syncedResources
+		override suspend fun npcs(): List<NPC> = syncedNpcs
+		override suspend fun npcItems(): List<NPCItem> = syncedNpcItems
+		override suspend fun putItem(item: Item) = Unit
+		override suspend fun putMonster(monster: Monster) = Unit
+		override suspend fun putResource(resource: Resource) = Unit
+		override suspend fun putNpc(npc: NPC) = Unit
+		override suspend fun replace(
+			items: List<Item>,
+			monsters: List<Monster>,
+			resources: List<Resource>,
+			npcs: List<NPC>,
+			npcItems: List<NPCItem>,
+		) {
+			syncedItems = items
+			syncedMonsters = monsters
+			syncedResources = resources
+			syncedNpcs = npcs
+			syncedNpcItems = npcItems
+		}
+	}
+
 	/** World-sync fake: counts refreshes, optionally failing the first one. */
 	private class FakeWorld(private val failFirstRefresh: Boolean) : WorldGraphProvider {
 		var refreshes = 0
@@ -153,6 +203,8 @@ class BootRoutineTest {
 			if (failFirstRefresh && refreshes == 1) throw IllegalStateException("game unreachable")
 			return WorldGraph(emptyList(), emptyMap())
 		}
+
+		override suspend fun upsertAll(maps: Collection<GameMap>): WorldGraph = WorldGraph(emptyList(), emptyMap())
 	}
 
 	private fun routine(
@@ -160,9 +212,11 @@ class BootRoutineTest {
 		world: FakeWorld,
 		listener: WorldListener = mock(WorldListener::class.java),
 		raids: RaidService = mock(RaidService::class.java),
+		catalog: FakeCatalog = FakeCatalog(),
 	) = BootRoutine(
 		gameApi,
 		world,
+		catalog,
 		CharacterInitializer(gameApi),
 		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 		// No jobs: every roster character logs idle, so the boot script stays
@@ -186,7 +240,12 @@ class BootRoutineTest {
 		assertEquals(1, world.refreshes, "the world graph must be synced exactly once")
 		assertEquals("", requests.first(), "the clock alignment read must be the first call")
 		assertEquals("my/rates", requests[1], "token validation must follow it")
-		assertEquals("my/characters", requests[2], "the roster check must precede any character work")
+		assertEquals("items", requests[2], "the item catalog sync comes before character work")
+		assertEquals("monsters", requests[3], "the monster catalog sync follows items")
+		assertEquals("resources", requests[4], "the resource catalog sync follows monsters")
+		assertEquals("npcs/details", requests[5], "the NPC catalog sync follows resources")
+		assertEquals("npcs/items", requests[6], "the NPC item listings sync follows the NPC catalog")
+		assertEquals("my/characters", requests[7], "the roster check must precede any character work")
 		assertEquals(1, requests.count { it == "my/rates" })
 		rosterNames.forEach { name ->
 			assertEquals(

@@ -1,0 +1,23 @@
+# Sandbox profile for local testing against the Artifacts MMO sandbox server.
+#
+# Activate it explicitly, e.g.:
+#   SPRING_PROFILES_ACTIVE=sandbox ./mvnw spring-boot:run
+# or set SPRING_PROFILES_ACTIVE=sandbox in the IntelliJ run configuration.
+#
+# Deliberately a named profile and not application-default: a default-profile
+# file in the resources tree is packaged into the deployable jar and would
+# silently point the live deployment at the sandbox (see docs/deployment.md).
+# The API token is the same as production: it comes from ARTIFACTS_API_TOKEN,
+# already bound in application.yaml.
+artifacts-client:
+  game-api:
+    base-url: https://api.sandbox.artifactsmmo.com
+  realtime:
+    base-url: wss://realtime.sandbox.artifactsmmo.com
+
+# Keep sandbox state out of the production database when both run against the
+# same local Mongo. Drop this block to share the default database.
+spring:
+  mongodb:
+    database: artifacts-sandbox
+    uri: mongodb://192.168.1.10:27017

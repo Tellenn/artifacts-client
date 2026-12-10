@@ -1,7 +1,7 @@
 package com.tellenn.artifacts.engine
 
 import com.tellenn.artifacts.api.PassInterrupted
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.achievements.EndgameService
@@ -97,12 +97,12 @@ class JobEngineTest {
 			if (attempt == 1) Unit else throw CancellationException("stop")
 		}
 		val manager = CharacterManager()
-		val engine = JobEngine(manager, listOf(job), metrics = ArtifaMetrics(registry))
+		val engine = JobEngine(manager, listOf(job), metrics = ArtifactsClientMetrics(registry))
 		try {
 			launch { engine.loop(CharacterRoster.TELLENN, job) }
 			advanceUntilIdle()
 
-			val timer = registry.get("artifa.pass.duration")
+			val timer = registry.get("artifacts.client.pass.duration")
 				.tag("character", "Tellenn").tag("kind", "job").tag("outcome", "done").timer()
 			assertEquals(1, timer.count())
 		} finally {
@@ -121,13 +121,13 @@ class JobEngineTest {
 			}
 		}
 		val manager = CharacterManager()
-		val engine = JobEngine(manager, listOf(job), metrics = ArtifaMetrics(registry))
+		val engine = JobEngine(manager, listOf(job), metrics = ArtifactsClientMetrics(registry))
 		try {
 			launch { engine.loop(CharacterRoster.TELLENN, job) }
 			advanceUntilIdle()
 
-			assertEquals(1, registry.get("artifa.pass.duration").tag("outcome", "failed").timer().count())
-			assertEquals(1, registry.get("artifa.pass.duration").tag("outcome", "interrupted").timer().count())
+			assertEquals(1, registry.get("artifacts.client.pass.duration").tag("outcome", "failed").timer().count())
+			assertEquals(1, registry.get("artifacts.client.pass.duration").tag("outcome", "interrupted").timer().count())
 		} finally {
 			manager.close()
 		}

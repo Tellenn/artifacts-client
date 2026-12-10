@@ -50,6 +50,8 @@ class GameApiHttp(
 	/** The clock every wait is measured on; [MetaApi.server] keeps it aligned to the game server. */
 	internal val clock: ServerClock = ServerClock(),
 	private val pacer: RateLimitPacer = RateLimitPacer(clock),
+	@PublishedApi
+	internal val actionOutcomes: ActionOutcomeListener = ActionOutcomeListener.NONE,
 ) : AutoCloseable {
 
 	suspend inline fun <reified T> get(path: String, params: Map<String, String?> = emptyMap()): T =
@@ -101,6 +103,9 @@ class GameApiHttp(
 			throw GameApiException(response.status.value, error)
 		}
 		val envelope = json.decodeFromString(GameEnvelope.serializer(serializer<T>()), text)
+		if (method == HttpMethod.Post && path.startsWith("my/") && path.contains("/action/")) {
+			actionOutcomes.onAction(text)
+		}
 		return envelope.data ?: run {
 			val error = envelope.error ?: GameError(response.status.value, "Malformed response payload")
 			recordFailure(method, path, params, body, response.status.value, text, error, null)
@@ -151,12 +156,13 @@ class GameApiHttp(
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
-				metrics.record(method.value, "network", elapsedSince(startedAt))
+				metrics.record(method.value, routeOf(path), "network", elapsedSince(startedAt))
 				recordFailure(method, path, params, body, statusCode = null, responseText = null, error = null, failure = failure)
 				throw failure
 			}
 			metrics.record(
 				method.value,
+				routeOf(path),
 				when {
 					response.status.value == RATE_LIMIT_STATUS -> "rate_limited"
 					response.status.isSuccess() -> "success"
@@ -264,6 +270,25 @@ class GameApiHttp(
 		/** Ceiling for the header-less exponential backoff. */
 		val MAX_BACKOFF: Duration = Duration.ofSeconds(30)
 		private val CHARACTER_PATH = Regex("^my/([^/]+)/action/")
+
+		/** Second segment of `my/...` paths that are fixed words, not character names. */
+		private val MY_LITERALS = setOf("bank", "characters", "details", "logs", "pending_items", "rates")
+
+		/**
+		 * Low-cardinality route label for the call metrics: the first path
+		 * segment, with `my/{character}/action/...` folded to `action/...`
+		 * (character names, item codes and ids are dynamic and must not become
+		 * metric tags).
+		 */
+		internal fun routeOf(path: String): String {
+			val segments = path.trim('/').split('/').filter { it.isNotBlank() }
+			if (segments.isEmpty()) return "meta"
+			if (segments[0] != "my") return segments[0]
+			if (segments.size >= 3 && segments[2] == "action") return segments.drop(2).joinToString("/")
+			val second = segments.getOrNull(1) ?: return "my"
+			return if (second in MY_LITERALS) "my/$second" else "my/" + (segments.getOrNull(2) ?: second)
+		}
+
 		val DEFAULT_JSON: Json = Json {
 			ignoreUnknownKeys = true
 			explicitNulls = false

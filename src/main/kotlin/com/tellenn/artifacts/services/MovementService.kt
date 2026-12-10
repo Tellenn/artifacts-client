@@ -148,7 +148,7 @@ class MovementService(
 	 * left for the game to enforce.
 	 */
 	suspend fun transition(character: Character): Character {
-		val tile = gameApi.docs.maps.getById(character.mapId)
+		val tile = tile(character.mapId)
 		checkNotNull(tile.interactions.transition) {
 			"The tile \"${tile.name}\" (${character.layer} ${character.x},${character.y}) hosts no transition."
 		}
@@ -381,8 +381,23 @@ class MovementService(
 		)
 	}
 
-	/** All world tiles matching the given filters (at least one), following /maps pagination. */
+	/**
+	 * One tile by map id: the local world graph when it is synced, the API
+	 * otherwise. The graph is kept current with websocket event map changes.
+	 */
+	suspend fun tile(mapId: Int): GameMap =
+		world.world().tilesById[mapId] ?: gameApi.docs.maps.getById(mapId)
+
+	/** All world tiles matching the given filters (at least one). */
 	private suspend fun allTiles(contentType: MapContentType?, contentCode: String?): List<GameMap> {
+		val local = world.world().tilesById.values
+		if (local.isNotEmpty()) {
+			return local.filter { tile ->
+				(contentType == null || tile.interactions.content?.type == contentType) &&
+					(contentCode == null || tile.interactions.content?.code == contentCode)
+			}
+		}
+		// Not synced yet: ask the API, following /maps pagination.
 		val size = 100
 		val first = gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = 1, size = size)
 		val remaining = (2..first.pages).flatMap { page ->

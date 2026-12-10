@@ -8,17 +8,17 @@ Fresh scaffold — the real product grows from here.
 ```bash
 ./mvnw test          # run tests (no local MongoDB required for contextLoads)
 ./mvnw package        # build jar in target/
-docker build -t artifa .   # multi-stage Docker build (Temurin JDK 25 -> JRE 25)
-docker run -p 8080:8080 artifa   # needs MongoDB reachable at localhost:27017 (from the container's view)
+docker build -t artifacts-client .   # multi-stage Docker build (Temurin JDK 25 -> JRE 25)
+docker run -p 8080:8080 artifacts-client   # needs MongoDB reachable at localhost:27017 (from the container's view)
 ```
 
 The Maven wrapper is script-only (`.mvn/wrapper/maven-wrapper.properties`); no system Maven needed.
 
 ## Layout
 
-- `src/main/kotlin/com/tellenn/artifacts/` — application code (`ArtifaApplication.kt`)
+- `src/main/kotlin/com/tellenn/artifacts/` — application code (`ArtifactsClientApplication.kt`)
 - `src/test/kotlin/` — tests
-- `src/main/resources/application.yaml` — config (`spring.application.name: artifa`)
+- `src/main/resources/application.yaml` — config (`spring.application.name: artifacts-client`)
 - `pom.xml` — single source of build truth
 - `docs/` — shared project docs: start at `docs/README.md` (architecture, game-API
   reference, domain object catalog in `docs/objects.md`, feature roadmap in

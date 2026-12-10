@@ -1,6 +1,6 @@
-# artifa — project docs
+# artifacts-client — project docs
 
-Living documentation for the `artifa` backend. Everything here is shared context
+Living documentation for the `artifacts-client` backend. Everything here is shared context
 between the humans and the AI working on this repo — update it as plans turn into code.
 
 ## Doc map

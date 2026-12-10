@@ -393,12 +393,16 @@ class MovementServiceTest {
 		assertEquals(
 			listOf(
 				"my/Kepo/action/move",        // walk to door A — the far door, because grids rule
-				"maps/id/3",                  // transition guard on door A
 				"my/Kepo/action/transition",   // into house A
 				"my/Kepo/action/move",        // walk to the target inside house A
 			),
 			requests.map { it.first },
 			"door B (nearer, wrong grid) must never be used",
+		)
+		assertEquals(
+			5,
+			json.decodeFromString<MoveRequestProbe>(requests.first().third!!).x,
+			"the walk targets door A (x=5), never the nearer door B (x=1)",
 		)
 	}
 
@@ -430,10 +434,8 @@ class MovementServiceTest {
 		assertEquals(
 			listOf(
 				"my/Gustave/action/move",        // walk to the entrance (nearest overworld door, not the decoy)
-				"maps/id/2",                     // transition guard on the entrance
 				"my/Gustave/action/transition",  // into the interior
 				"my/Gustave/action/move",        // walk to the stairs
-				"maps/id/101",                   // transition guard on the stairs
 				"my/Gustave/action/transition",  // into the underground
 				"my/Gustave/action/move",        // walk to the target
 			),
@@ -546,13 +548,10 @@ class MovementServiceTest {
 		assertEquals(
 			listOf(
 				"my/Renoir/action/move",        // a: walk to the door
-				"maps/id/2",                   // transition guard on the door
 				"my/Renoir/action/transition",  // into b
 				"my/Renoir/action/move",        // b: walk to the hatch
-				"maps/id/101",                  // transition guard on the hatch
 				"my/Renoir/action/transition",  // into c
 				"my/Renoir/action/move",        // c: walk to the portal
-				"maps/id/301",                  // transition guard on the portal
 				"my/Renoir/action/transition",  // into d
 				"my/Renoir/action/move",        // d: walk to the target
 			),

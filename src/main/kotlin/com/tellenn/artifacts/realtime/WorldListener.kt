@@ -2,8 +2,10 @@ package com.tellenn.artifacts.realtime
 
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.model.event.ActiveEvent
+import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.shared.DataPage
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
+import com.tellenn.artifacts.world.WorldGraphProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineName
@@ -43,14 +45,16 @@ class WorldListener(
 	private val store: WorldEventStore,
 	private val activeEvents: ActiveEventState,
 	private val snapshots: CharacterSnapshotStore,
+	private val world: WorldGraphProvider,
 	private val scope: CoroutineScope = defaultScope(),
 	private val initialBackoff: Duration = 5.seconds,
 	private val maxBackoff: Duration = 5.minutes,
 	private val sleep: suspend (Duration) -> Unit = { delay(it) },
-	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) : AutoCloseable {
 
 	private val decoder = RealtimeMessageDecoder()
+	private val log = LoggerFactory.getLogger(WorldListener::class.java)
 
 	@Volatile
 	private var job: Job? = null
@@ -109,6 +113,7 @@ class WorldListener(
 	private suspend fun reconcile() {
 		val active = activeEventSource.active()
 		activeEvents.replaceAll(active.data)
+		applyMapChanges(active.data.map { it.map })
 		log.info("Reconciled {} active world event(s).", active.data.size)
 	}
 
@@ -124,14 +129,32 @@ class WorldListener(
 			store.append(message.type, message.payload)
 			when (message) {
 				is WorldEventMessage -> when (message.type) {
-					"event_spawn" -> activeEvents.spawn(message.event)
-					"event_removed" -> activeEvents.remove(message.event)
+					"event_spawn" -> {
+						activeEvents.spawn(message.event)
+						applyMapChanges(listOf(message.event.map))
+					}
+
+					"event_removed" -> {
+						activeEvents.remove(message.event)
+						applyMapChanges(listOf(message.event.previousMap))
+					}
 				}
 
 				is AccountLogMessage -> snapshots.update(message.log)
 
 				is RawRealtimeMessage -> Unit
 			}
+		}
+	}
+
+	/** Keeps the world graph current with event map changes; never takes the listener down. */
+	private suspend fun applyMapChanges(maps: Collection<GameMap>) {
+		try {
+			world.upsertAll(maps)
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (failure: Exception) {
+			log.warn("Could not apply {} event map change(s) to the world graph: {}", maps.size, failure.message)
 		}
 	}
 

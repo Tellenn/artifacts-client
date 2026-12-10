@@ -29,26 +29,26 @@ class EngineMetrics(
 ) {
 
 	init {
-		Gauge.builder("artifa.loops.running", manager) { it.runningCharacters.size.toDouble() }
+		Gauge.builder("artifacts.client.loops.running", manager) { it.runningCharacters.size.toDouble() }
 			.description("Character control loops currently running")
 			.register(registry)
 		CharacterRoster.all.forEach { definition ->
-			Gauge.builder("artifa.loop.running", manager) { if (it.isRunning(definition.name)) 1.0 else 0.0 }
+			Gauge.builder("artifacts.client.loop.running", manager) { if (it.isRunning(definition.name)) 1.0 else 0.0 }
 				.description("1 while this character's control loop runs")
 				.tag("character", definition.name)
 				.register(registry)
 		}
-		Gauge.builder("artifa.manual.queue.depth", manualTasks) { it.pendingCount().toDouble() }
+		Gauge.builder("artifacts.client.manual.queue.depth", manualTasks) { it.pendingCount().toDouble() }
 			.description("Manual orders waiting for a runner")
 			.register(registry)
-		Gauge.builder("artifa.world.events.active", activeEvents) { it.activeCount().toDouble() }
+		Gauge.builder("artifacts.client.world.events.active", activeEvents) { it.activeCount().toDouble() }
 			.description("World events currently active")
 			.register(registry)
-		Gauge.builder("artifa.world.listener.running", listener) { if (it.isRunning) 1.0 else 0.0 }
+		Gauge.builder("artifacts.client.world.listener.running", listener) { if (it.isRunning) 1.0 else 0.0 }
 			.description("1 while the world websocket listener runs")
 			.register(registry)
 		ChunkState.entries.forEach { state ->
-			Gauge.builder("artifa.workqueue.chunks", bus) { it.queue().count { chunk -> chunk.state == state }.toDouble() }
+			Gauge.builder("artifacts.client.workqueue.chunks", bus) { it.queue().count { chunk -> chunk.state == state }.toDouble() }
 				.description("Work-queue chunks by state")
 				.tag("state", state.name.lowercase())
 				.register(registry)

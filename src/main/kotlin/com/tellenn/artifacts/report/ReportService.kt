@@ -87,9 +87,12 @@ class ReportService(
 		)
 	}
 
-	/** The crew's live data — one fresh free read per roster member. */
-	suspend fun characters(): List<CharacterStatus> = CharacterRoster.all.map { definition ->
-		CharacterStatus.from(definition.role, gameApi.docs.characters.get(definition.name))
+	/** The crew's live data — one account read for the whole roster, with a per-name fallback. */
+	suspend fun characters(): List<CharacterStatus> {
+		val live = gameApi.docs.account.myCharacters().associateBy { it.name }
+		return CharacterRoster.all.map { definition ->
+			CharacterStatus.from(definition.role, live[definition.name] ?: gameApi.docs.characters.get(definition.name))
+		}
 	}
 
 	/** The shared bank's contents, biggest stacks first. */

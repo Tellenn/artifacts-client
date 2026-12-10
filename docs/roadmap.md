@@ -10,7 +10,7 @@ One stub per planned feature. We detail them **one at a time**; a feature moves
 
 Runs on application boot. The sequence lives in `boot/BootRoutine`, an
 `ApplicationRunner` wired in `EngineConfiguration` behind
-`artifa.boot.run-on-startup` (true in the production yaml, so the test
+`artifacts-client.boot.run-on-startup` (true in the production yaml, so the test
 context — no token, no Mongo — stays inert). One pass:
 
 1. **clock alignment + token validation** — one free `GET /` (its
@@ -304,7 +304,7 @@ not react to events yet. Running live: `account_log`, `version`
   30-day retention. See the [WorldEventRecord](objects.md) definition.
 - **Report surface** — `GET /report/events` (recent feed + active events)
   extending `ReportController`/`ReportViews` (#6 follow-up, same change).
-- **Wiring** — `artifa.realtime.base-url|subscriptions|enabled` in
+- **Wiring** — `artifacts-client.realtime.base-url|subscriptions|enabled` in
   `application.yaml`, token shared with the game-api config; the boot
   routine starts it best-effort after step 5 (listener down ≠ boot down);
   disabled in the test context like `run-on-startup`.
@@ -898,7 +898,7 @@ Decisions:
   with epoch-second resets (verified live). A window reporting zero remaining
   parks every caller until it resets.
 - **429 = alert once, wait, retry.** The first 429 of a call is recorded in
-  `api_errors` (and increments `artifa.api.errors{status=429}`), every caller
+  `api_errors` (and increments `artifacts.client.api.errors{status=429}`), every caller
   is parked for `Retry-After` (when sent) or the furthest exhausted window
   reset or exponential backoff (1s, 2s, 4s…), and the call retries up to
   `rate-limit-retries` (3). Past that it fails and the job loop's 10-minute
@@ -1194,34 +1194,34 @@ roadmap.
 **Status:** done
 
 Metrics beyond the API-error counter, in one facade
-(`observability/ArtifaMetrics`) so every call site names a metric the same
+(`observability/ArtifactsClientMetrics`) so every call site names a metric the same
 way and every tag stays bounded (roster names, order kinds, outcomes, chunk
 states). Timers publish a percentile histogram, so Grafana reads p95s with
 `histogram_quantile`, not just means. A no-op instance keeps plain-Kotlin
 callers (tests, the simulation harness) inert; recording is best-effort and
 never fails the call it measures.
 
-- **API latency/rate** — `artifa.api.calls` (timer, `method` + `outcome`:
+- **API latency/rate** — `artifacts.client.api.calls` (timer, `method` + `outcome`:
   `success`/`error`/`rate_limited`/`network`) per attempt in `GameApiHttp`;
-  `artifa.api.errors` stays the error counter.
-- **Pass durations** — `artifa.pass.duration` (timer, `character`, `kind` =
+  `artifacts.client.api.errors` stays the error counter.
+- **Pass durations** — `artifacts.client.pass.duration` (timer, `character`, `kind` =
   `manual`/`raid`/`event`/`group_up`/`endgame`/`job`, `outcome` =
   `done`/`interrupted`/`cancelled`/`failed`) around the one priority step
   that ran, in `JobEngine`; a failure never inherits the label of a step
   never reached.
-- **Mission durations** — `artifa.manual.order.duration` (timer, `order`,
+- **Mission durations** — `artifacts.client.manual.order.duration` (timer, `order`,
   `outcome`) per manual order run in `ManualTaskService`.
-- **Combat outcomes** — `artifa.combat.fights` (counter, `result`
+- **Combat outcomes** — `artifacts.client.combat.fights` (counter, `result`
   `win`/`loss`, `mode` `solo`/`group`/`raid`), counted where the fight result
   is seen (`CombatService`, plus the group-up and raid call sites).
-- **World-event counters** — `artifa.world.events` (counter, `type`, plus
-  `undecoded`) and `artifa.world.reconnects`, in `WorldListener`.
+- **World-event counters** — `artifacts.client.world.events` (counter, `type`, plus
+  `undecoded`) and `artifacts.client.world.reconnects`, in `WorldListener`.
 - **Loop/thread gauges** (`observability/EngineMetrics`, read live at scrape
-  time): `artifa.loops.running`, `artifa.loop.running{character}`,
-  `artifa.manual.queue.depth`, `artifa.world.events.active`,
-  `artifa.world.listener.running`, `artifa.workqueue.chunks{state}`.
+  time): `artifacts.client.loops.running`, `artifacts.client.loop.running{character}`,
+  `artifacts.client.manual.queue.depth`, `artifacts.client.world.events.active`,
+  `artifacts.client.world.listener.running`, `artifacts.client.workqueue.chunks{state}`.
 
-The Grafana dashboard (`monitoring/grafana/dashboards/artifa-overview.json`)
+The Grafana dashboard (`monitoring/grafana/dashboards/artifacts-client-overview.json`)
 carries the panels that read all of it: API rate/latency/errors, passes by
 kind/outcome/p95, loops per character, combat outcomes, world events and
 reconnects, manual orders (rate and p95), queue depth, active events,

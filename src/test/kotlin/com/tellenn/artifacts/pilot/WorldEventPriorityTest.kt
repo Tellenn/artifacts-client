@@ -19,7 +19,9 @@ import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.map.MapContent
 import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.map.MapInteraction
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.npc.NPC
@@ -85,7 +87,9 @@ class WorldEventPriorityTest {
 	private val merchantEvent = eventDefinition("merchant_event", MapContentType.NPC, "merchant")
 
 	private val eventTile = tile(mapId = 271)
-	private val bankTile = tile(mapId = 272, x = 5, y = 5, skin = "bank")
+	private val bankTile = tile(mapId = 272, x = 5, y = 5, skin = "bank").copy(
+		interactions = MapInteraction(content = MapContent(type = MapContentType.BANK, code = "bank")),
+	)
 	private val ashResource = resource("ash_tree", GatheringSkill.WOODCUTTING, level = 1)
 	private val chicken = monster()
 	private val merchant = NPC(name = "Merchant", code = "merchant", description = "Trades.", type = NPCType.MERCHANT)

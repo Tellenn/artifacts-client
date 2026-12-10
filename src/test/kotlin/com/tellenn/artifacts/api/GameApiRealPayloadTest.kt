@@ -1,5 +1,6 @@
 package com.tellenn.artifacts.api
 
+import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.effect.Effect
@@ -160,5 +161,27 @@ class GameApiRealPayloadTest {
 
 		assertEquals(2, data.size)
 		assertEquals("b", data[1].code)
+	}
+
+	@Test
+	fun `fight action payload decodes character_name`() {
+		// Shape pinned from the live failure (sandbox, 2026-12): the per-character
+		// results carry `character_name` (CharacterMultiFightResultSchema), not
+		// `characterName`.
+		val payload = """
+			{"data":{"cooldown":{"total_seconds":1,"remaining_seconds":0,
+			"started_at":"2026-12-10T10:16:00Z","expiration":"2026-12-10T10:16:01Z"},
+			"fight":{"result":"win","turns":2,"opponent":"chicken","logs":["Cloud wins the fight"],
+			"characters":[{"character_name":"Cloud","xp":10,"gold":5,"drops":[],"final_hp":80}]},
+			"characters":[]}}
+		""".trimIndent()
+
+		val fight = requireNotNull(
+			json.decodeFromString(GameEnvelope.serializer(FightActionData.serializer()), payload).data,
+		)
+
+		val cloud = fight.fight.characters.single()
+		assertEquals("Cloud", cloud.characterName)
+		assertEquals(80, cloud.finalHp)
 	}
 }

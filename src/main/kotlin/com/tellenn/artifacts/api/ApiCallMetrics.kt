@@ -8,10 +8,10 @@ import java.time.Duration
  * failure never fails the call it measures.
  */
 fun interface ApiCallMetrics {
-	fun record(method: String, outcome: String, duration: Duration)
+	fun record(method: String, route: String, outcome: String, duration: Duration)
 
 	companion object {
 		/** The no-op recorder (tests, standalone harnesses). */
-		val NONE = ApiCallMetrics { _, _, _ -> }
+		val NONE = ApiCallMetrics { _, _, _, _ -> }
 	}
 }

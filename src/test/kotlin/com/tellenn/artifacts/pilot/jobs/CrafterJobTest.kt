@@ -23,6 +23,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.verify
@@ -41,6 +42,13 @@ class CrafterJobTest {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			when {
+				path == "my/characters" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ListSerializer(Character.serializer())),
+						GameEnvelope(crew),
+					),
+				)
+
 				path.startsWith("characters/") -> {
 					val name = path.removePrefix("characters/")
 					respond(

@@ -8,7 +8,7 @@ import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.WorldEventPriority
 import com.tellenn.artifacts.api.PassInterrupted
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -38,7 +38,7 @@ class JobEngine(
 	private val groupUp: GroupUpService? = null,
 	private val worldEvents: WorldEventPriority? = null,
 	private val endgame: com.tellenn.artifacts.pilot.achievements.EndgameService? = null,
-	private val metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
 
 	/**

@@ -7,8 +7,10 @@ import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.log.GameLog
 import com.tellenn.artifacts.api.model.log.LogType
 import com.tellenn.artifacts.api.model.shared.DataPage
-import com.tellenn.artifacts.observability.ArtifaMetrics
+import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.support.FakeWorldEventStore
+import com.tellenn.artifacts.support.FakeWorldGraph
+import com.tellenn.artifacts.world.WorldGraph
 import com.tellenn.artifacts.support.sampleActiveEvent
 import com.tellenn.artifacts.support.sampleCharacter
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -73,10 +75,11 @@ class WorldListenerTest {
 		store: WorldEventStore = FakeWorldEventStore(),
 		activeEvents: ActiveEventState = ActiveEventState(),
 		snapshots: CharacterSnapshotStore = CharacterSnapshotStore(),
+		world: FakeWorldGraph = FakeWorldGraph(WorldGraph(emptyList(), emptyMap())),
 		initialBackoff: Duration = 5.seconds,
 		maxBackoff: Duration = 5.minutes,
 		sleep: suspend (Duration) -> Unit = { kotlinx.coroutines.delay(it) },
-		metrics: ArtifaMetrics = ArtifaMetrics.NONE,
+		metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 	) = WorldListener(
 		config,
 		apiConfig,
@@ -85,6 +88,7 @@ class WorldListenerTest {
 		store,
 		activeEvents,
 		snapshots,
+		world,
 		this,
 		initialBackoff,
 		maxBackoff,
@@ -143,12 +147,14 @@ class WorldListenerTest {
 		val store = FakeWorldEventStore()
 		val activeEvents = ActiveEventState().apply { spawn(sampleActiveEvent(code = "stale")) }
 		val registry = SimpleMeterRegistry()
+		val world = FakeWorldGraph(WorldGraph(emptyList(), emptyMap()))
 		val listener = backgroundScope.listener(
 			activeEventSource = activeSource(listOf(initial), calls),
 			transport = transport,
 			store = store,
 			activeEvents = activeEvents,
-			metrics = ArtifaMetrics(registry),
+			world = world,
+			metrics = ArtifactsClientMetrics(registry),
 		)
 		val job = launch { listener.listenForever() }
 		try {
@@ -170,9 +176,14 @@ class WorldListenerTest {
 				"the unknown upstream code is logged and never persisted",
 			)
 			assertEquals(listOf(initial), activeEvents.snapshot(), "the remove delta removes only its event")
-			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "event_spawn").counter().count())
-			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "account_log").counter().count())
-			assertEquals(1.0, registry.get("artifa.world.events").tag("type", "undecoded").counter().count())
+			assertEquals(
+				listOf(1, 7, 7),
+				world.upserted.map { it.mapId },
+				"connect reconciles the active event maps, spawn applies the event map, remove restores the previous one",
+			)
+			assertEquals(1.0, registry.get("artifacts.client.world.events").tag("type", "event_spawn").counter().count())
+			assertEquals(1.0, registry.get("artifacts.client.world.events").tag("type", "account_log").counter().count())
+			assertEquals(1.0, registry.get("artifacts.client.world.events").tag("type", "undecoded").counter().count())
 		} finally {
 			job.cancel()
 			listener.close()
@@ -230,7 +241,7 @@ class WorldListenerTest {
 		val listener = backgroundScope.listener(
 			activeEventSource = activeSource(emptyList(), calls),
 			transport = transport,
-			metrics = ArtifaMetrics(registry),
+			metrics = ArtifactsClientMetrics(registry),
 		)
 		val job = launch { listener.listenForever() }
 		try {
@@ -240,7 +251,7 @@ class WorldListenerTest {
 
 			first.messages.close()
 			runCurrent()
-			assertEquals(1.0, registry.get("artifa.world.reconnects").counter().count())
+			assertEquals(1.0, registry.get("artifacts.client.world.reconnects").counter().count())
 			advanceTimeBy(4_999)
 			runCurrent()
 			assertEquals(1, connections, "the five-second backoff has not elapsed")

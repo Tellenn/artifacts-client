@@ -18,6 +18,8 @@ import com.tellenn.artifacts.api.model.character.DeleteCharacter
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.CharacterSnapshots
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.api.model.effect.Effect
 import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.event.Event
@@ -63,7 +65,10 @@ private inline fun <reified T : Enum<T>> T.queryValue(): String =
 	serializer<T>().descriptor.getElementName(ordinal)
 
 /** Monster catalog (`/monsters`). */
-class MonstersApi(http: GameApiHttp) : DocumentationApiBase(http) {
+class MonstersApi(
+	http: GameApiHttp,
+	private val catalog: CatalogCache? = null,
+) : DocumentationApiBase(http) {
 
 	/** Browse the monster catalog, optionally filtered. */
 	suspend fun getAll(
@@ -73,22 +78,51 @@ class MonstersApi(http: GameApiHttp) : DocumentationApiBase(http) {
 		drop: String? = null,
 		page: Int? = null,
 		size: Int? = null,
-	): DataPage<Monster> = fetchPage(
-		"monsters", page, size,
-		buildMap {
-			name?.let { put("name", it) }
-			minLevel?.let { put("min_level", it.toString()) }
-			maxLevel?.let { put("max_level", it.toString()) }
-			drop?.let { put("drop", it) }
-		},
-	)
+	): DataPage<Monster> {
+		val cache = catalog
+		// Filters the local snapshot cannot reproduce faithfully still go upstream.
+		if (cache == null || name != null || minLevel != null || maxLevel != null) {
+			return fetchPage(
+				"monsters", page, size,
+				buildMap {
+					name?.let { put("name", it) }
+					minLevel?.let { put("min_level", it.toString()) }
+					maxLevel?.let { put("max_level", it.toString()) }
+					drop?.let { put("drop", it) }
+				},
+			)
+		}
+		return cache.monsters()
+			.filter { drop == null || it.drops.any { dropRate -> dropRate.code == drop } }
+			.toPage(page, size)
+	}
 
 	/** One monster catalog entry by code. */
-	suspend fun get(code: String): Monster = fetch("monsters/$code")
+	suspend fun get(code: String): Monster {
+		val cache = catalog ?: return fetch<Monster>("monsters/$code")
+		cache.monsters().firstOrNull { it.code == code }?.let { return it }
+		return fetch<Monster>("monsters/$code").also { cache.putMonster(it) }
+	}
+
+	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
+	suspend fun fetchAll(): List<Monster> {
+		val size = CATALOG_PAGE_SIZE
+		val first = fetchPage<Monster>("monsters", page = 1, size = size)
+		val all = first.data.toMutableList()
+		for (page in 2..first.pages) all += fetchPage<Monster>("monsters", page = page, size = size).data
+		return all
+	}
+
+	private companion object {
+		const val CATALOG_PAGE_SIZE = 100
+	}
 }
 
 /** Resource catalog (`/resources`). */
-class ResourcesApi(http: GameApiHttp) : DocumentationApiBase(http) {
+class ResourcesApi(
+	http: GameApiHttp,
+	private val catalog: CatalogCache? = null,
+) : DocumentationApiBase(http) {
 
 	/** Browse the resource catalog, optionally filtered. */
 	suspend fun getAll(
@@ -98,18 +132,46 @@ class ResourcesApi(http: GameApiHttp) : DocumentationApiBase(http) {
 		drop: String? = null,
 		page: Int? = null,
 		size: Int? = null,
-	): DataPage<Resource> = fetchPage(
-		"resources", page, size,
-		buildMap {
-			minLevel?.let { put("min_level", it.toString()) }
-			maxLevel?.let { put("max_level", it.toString()) }
-			skill?.let { put("skill", it.queryValue()) }
-			drop?.let { put("drop", it) }
-		},
-	)
+	): DataPage<Resource> {
+		val cache = catalog
+		if (cache == null) {
+			return fetchPage(
+				"resources", page, size,
+				buildMap {
+					minLevel?.let { put("min_level", it.toString()) }
+					maxLevel?.let { put("max_level", it.toString()) }
+					skill?.let { put("skill", it.queryValue()) }
+					drop?.let { put("drop", it) }
+				},
+			)
+		}
+		return cache.resources()
+			.filter { minLevel == null || it.level >= minLevel }
+			.filter { maxLevel == null || it.level <= maxLevel }
+			.filter { skill == null || it.skill == skill }
+			.filter { drop == null || it.drops.any { dropRate -> dropRate.code == drop } }
+			.toPage(page, size)
+	}
 
 	/** One resource catalog entry by code. */
-	suspend fun get(code: String): Resource = fetch("resources/$code")
+	suspend fun get(code: String): Resource {
+		val cache = catalog ?: return fetch<Resource>("resources/$code")
+		cache.resources().firstOrNull { it.code == code }?.let { return it }
+		return fetch<Resource>("resources/$code").also { cache.putResource(it) }
+	}
+
+	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
+	suspend fun fetchAll(): List<Resource> {
+		val size = CATALOG_PAGE_SIZE
+		val first = fetchPage<Resource>("resources", page = 1, size = size)
+		val all = first.data.toMutableList()
+		for (page in 2..first.pages) all += fetchPage<Resource>("resources", page = page, size = size).data
+		return all
+	}
+
+	private companion object {
+		const val CATALOG_PAGE_SIZE = 100
+	}
 }
 
 /** World maps (`/maps`). */
@@ -167,7 +229,10 @@ class MapsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 }
 
 /** NPC catalog (`/npcs/details`, `/npcs/items`). */
-class NpcsApi(http: GameApiHttp) : DocumentationApiBase(http) {
+class NpcsApi(
+	http: GameApiHttp,
+	private val catalog: CatalogCache? = null,
+) : DocumentationApiBase(http) {
 
 	/** Browse NPC details, optionally filtered. */
 	suspend fun getAll(
@@ -177,18 +242,46 @@ class NpcsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 		item: String? = null,
 		page: Int? = null,
 		size: Int? = null,
-	): DataPage<NPC> = fetchPage(
-		"npcs/details", page, size,
-		buildMap {
-			name?.let { put("name", it) }
-			type?.let { put("type", it.queryValue()) }
-			currency?.let { put("currency", it) }
-			item?.let { put("item", it) }
-		},
-	)
+	): DataPage<NPC> {
+		val cache = catalog
+		// The name filter's matching semantics are upstream's; keep it there.
+		if (cache == null || name != null) {
+			return fetchPage(
+				"npcs/details", page, size,
+				buildMap {
+					name?.let { put("name", it) }
+					type?.let { put("type", it.queryValue()) }
+					currency?.let { put("currency", it) }
+					item?.let { put("item", it) }
+				},
+			)
+		}
+		return cache.npcs()
+			.filter { type == null || it.type == type }
+			.filter { currency == null || it.items.any { listing -> listing.currency == currency } }
+			.filter { item == null || it.items.any { listing -> listing.code == item } }
+			.toPage(page, size)
+	}
 
 	/** One NPC by code. */
-	suspend fun get(code: String): NPC = fetch("npcs/details/$code")
+	suspend fun get(code: String): NPC {
+		val cache = catalog ?: return fetch<NPC>("npcs/details/$code")
+		cache.npcs().firstOrNull { it.code == code }?.let { return it }
+		return fetch<NPC>("npcs/details/$code").also { cache.putNpc(it) }
+	}
+
+	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
+	suspend fun fetchAll(): List<NPC> {
+		val size = CATALOG_PAGE_SIZE
+		val first = fetchPage<NPC>("npcs/details", page = 1, size = size)
+		val all = first.data.toMutableList()
+		for (page in 2..first.pages) all += fetchPage<NPC>("npcs/details", page = page, size = size).data
+		return all
+	}
+
+	private companion object {
+		const val CATALOG_PAGE_SIZE = 100
+	}
 
 	/** Browse all NPC item listings, optionally filtered. */
 	suspend fun getAllItems(
@@ -197,21 +290,47 @@ class NpcsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 		currency: String? = null,
 		page: Int? = null,
 		size: Int? = null,
-	): DataPage<NPCItem> = fetchPage(
-		"npcs/items", page, size,
-		buildMap {
-			code?.let { put("code", it) }
-			npc?.let { put("npc", it) }
-			currency?.let { put("currency", it) }
-		},
-	)
+	): DataPage<NPCItem> {
+		val cache = catalog
+		val cached = cache?.npcItems().orEmpty()
+		// Not synced yet (or genuinely empty): keep the upstream behaviour.
+		if (cache == null || cached.isEmpty()) {
+			return fetchPage(
+				"npcs/items", page, size,
+				buildMap {
+					code?.let { put("code", it) }
+					npc?.let { put("npc", it) }
+					currency?.let { put("currency", it) }
+				},
+			)
+		}
+		return cached
+			.filter { code == null || it.code == code }
+			.filter { npc == null || it.npc == npc }
+			.filter { currency == null || it.currency == currency }
+			.toPage(page, size)
+	}
 
 	/** Item listings for one NPC. */
 	suspend fun getItems(
 		code: String,
 		page: Int? = null,
 		size: Int? = null,
-	): DataPage<NPCItem> = fetchPage("npcs/items/$code", page, size)
+	): DataPage<NPCItem> {
+		val cache = catalog
+		val cached = cache?.npcItems().orEmpty()
+		if (cache == null || cached.isEmpty()) return fetchPage("npcs/items/$code", page, size)
+		return cached.filter { it.npc == code }.toPage(page, size)
+	}
+
+	/** Raw upstream NPC item listings, every page — boot sync, bypasses the cache. */
+	suspend fun fetchAllItems(): List<NPCItem> {
+		val size = CATALOG_PAGE_SIZE
+		val first = fetchPage<NPCItem>("npcs/items", page = 1, size = size)
+		val all = first.data.toMutableList()
+		for (page in 2..first.pages) all += fetchPage<NPCItem>("npcs/items", page = page, size = size).data
+		return all
+	}
 }
 
 /** Game events (`/events`, `/events/active`). */
@@ -370,10 +489,14 @@ class SeasonRewardsApi(http: GameApiHttp) : DocumentationApiBase(http) {
 }
 
 /** Public character data (`/characters/...`): get, stats, active, create, delete. */
-class CharactersApi(http: GameApiHttp) : DocumentationApiBase(http) {
+class CharactersApi(
+	http: GameApiHttp,
+	private val snapshots: CharacterSnapshots? = null,
+) : DocumentationApiBase(http) {
 
 	/** One public character by name. */
-	suspend fun get(name: String): Character = fetch("characters/$name")
+	suspend fun get(name: String): Character =
+		snapshots?.get(name) ?: fetch<Character>("characters/$name").also { snapshots?.put(it) }
 
 	/** Lifetime statistics for one character. */
 	suspend fun stats(name: String): CharacterStats = fetch("characters/$name/stats")

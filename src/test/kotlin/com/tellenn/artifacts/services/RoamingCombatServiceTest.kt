@@ -49,7 +49,9 @@ class RoamingCombatServiceTest {
 	private val start = tile(0, 0, 1, "Start", null)
 	private val nearChicken = tile(1, 0, 400, "Chicken spot", "chicken")
 	private val farChicken = tile(20, 20, 401, "Far chicken", "chicken")
-	private val bank = tile(4, 5, 271, "Bank", null)
+	private val bank = tile(4, 5, 271, "Bank", null).copy(
+		interactions = MapInteraction(content = MapContent(type = MapContentType.BANK, code = "bank")),
+	)
 
 	private fun tile(x: Int, y: Int, mapId: Int, name: String, monsterCode: String?): GameMap = GameMap(
 		mapId = mapId,
@@ -250,7 +252,6 @@ class RoamingCombatServiceTest {
 				"my/Cloud/action/move",     // walk to the NEAREST chicken
 				"my/Cloud/action/fight",    // 3 wings
 				"my/Cloud/action/fight",    // 6 wings: quota met
-				"maps",                     // nearest bank
 				"my/Cloud/action/move",     // bank the loot
 				"my/Cloud/action/bank/deposit/item",
 			),
@@ -303,7 +304,6 @@ class RoamingCombatServiceTest {
 				"my/Cloud/action/move",       // walk to its nearest tile
 				"my/Cloud/action/fight",      // 3 wings
 				"my/Cloud/action/fight",      // 6 wings: quota met
-				"maps",                      // nearest bank
 				"my/Cloud/action/move",       // bank the loot
 				"my/Cloud/action/bank/deposit/item",
 			),
@@ -335,7 +335,6 @@ class RoamingCombatServiceTest {
 				"my/bank/items",
 				"my/Cloud/action/move",
 				"my/Cloud/action/fight",
-				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/item",
 			),

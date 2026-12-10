@@ -26,12 +26,12 @@ class EngineMetricsTest {
 		try {
 			EngineMetrics(registry, manager, manual, activeEvents, listener, bus)
 
-			assertEquals(0.0, registry.get("artifa.loops.running").gauge().value(), "no loop is running yet")
-			assertEquals(0.0, registry.get("artifa.loop.running").tag("character", "Tellenn").gauge().value())
-			assertEquals(3.0, registry.get("artifa.manual.queue.depth").gauge().value())
-			assertEquals(0.0, registry.get("artifa.world.events.active").gauge().value())
-			assertEquals(1.0, registry.get("artifa.world.listener.running").gauge().value())
-			assertEquals(0.0, registry.get("artifa.workqueue.chunks").tag("state", "open").gauge().value())
+			assertEquals(0.0, registry.get("artifacts.client.loops.running").gauge().value(), "no loop is running yet")
+			assertEquals(0.0, registry.get("artifacts.client.loop.running").tag("character", "Tellenn").gauge().value())
+			assertEquals(3.0, registry.get("artifacts.client.manual.queue.depth").gauge().value())
+			assertEquals(0.0, registry.get("artifacts.client.world.events.active").gauge().value())
+			assertEquals(1.0, registry.get("artifacts.client.world.listener.running").gauge().value())
+			assertEquals(0.0, registry.get("artifacts.client.workqueue.chunks").tag("state", "open").gauge().value())
 		} finally {
 			manager.close()
 		}

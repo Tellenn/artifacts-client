@@ -36,6 +36,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -72,6 +73,10 @@ class GroupUpServiceTest {
 			val body = (request.body as? TextContent)?.text
 			requests += path to body
 			when {
+				path == "my/characters" -> respond(
+					envelope(ListSerializer(Character.serializer()), CharacterRoster.all.map { onTile(it.name) }),
+				)
+
 				path.startsWith("characters/") -> respond(
 					envelope(Character.serializer(), onTile(path.removePrefix("characters/"))),
 				)

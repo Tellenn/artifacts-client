@@ -69,9 +69,9 @@ class MongoApiErrorStoreTest {
 		store.record(report)
 		store.record(report.copy(statusCode = null, method = "GET"))
 
-		val ok = registry.get("artifa.api.errors").tags("method", "POST", "status", "422").counter()
+		val ok = registry.get("artifacts.client.api.errors").tags("method", "POST", "status", "422").counter()
 		assertEquals(1.0, ok!!.count())
-		val network = registry.get("artifa.api.errors").tags("method", "GET", "status", "network").counter()
+		val network = registry.get("artifacts.client.api.errors").tags("method", "GET", "status", "network").counter()
 		assertEquals(1.0, network!!.count(), "no response is tagged 'network'")
 	}
 

@@ -53,7 +53,7 @@ quote the upstream page rather than paraphrasing it loosely.
 ## Websocket (realtime) — verified 2026-12
 
 - **Members-only** feature: https://docs.artifactsmmo.com/members/websockets/
-  (the artifa account is subscribed). Beta/sandbox servers have their own
+  (the artifacts-client account is subscribed). Beta/sandbox servers have their own
   realtime hosts.
 - Server: `wss://realtime.artifactsmmo.com`.
 - Auth = the **first message after connect**:
@@ -78,7 +78,7 @@ quote the upstream page rather than paraphrasing it loosely.
   - `RateLimitPacer` + `GameApiHttp` rate-limit gate (roadmap #13): one shared
     pacer per client; exhausted-window headers and 429s park every caller until
     reset, a 429 is recorded once in the API error log, then the call retries
-    (`artifa.game-api.rate-limit-retries|max-wait`).
+    (`artifacts-client.game-api.rate-limit-retries|max-wait`).
   - `ActionApiBase` → `actions/` — every call goes through the per-character
     `CharacterTimegate` (one action at a time per character, waits out the cooldown,
     pads `cooldown-safety-margin` for clock skew).
@@ -87,7 +87,7 @@ quote the upstream page rather than paraphrasing it loosely.
     `GameApi.docs.*` (items, monsters, resources, maps, npcs, events, raids, tasks,
     achievements, effects, badges, skins, seasonRewards, characters, account,
     grandExchange, leaderboard, accounts, meta).
-- Config: `artifa.game-api.base-url|token|cooldown-safety-margin|rate-limit-retries|rate-limit-max-wait`
+- Config: `artifacts-client.game-api.base-url|token|cooldown-safety-margin|rate-limit-retries|rate-limit-max-wait`
   in `application.yaml` (token from `ARTIFACTS_API_TOKEN`).
 
 ### Deliberately not wired

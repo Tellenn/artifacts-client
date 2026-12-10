@@ -2,6 +2,7 @@ package com.tellenn.artifacts.boot
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.engine.JobEngine
 import com.tellenn.artifacts.pilot.CharacterInitializer
 import com.tellenn.artifacts.pilot.RaidService
@@ -57,6 +58,7 @@ import kotlin.time.Duration.Companion.minutes
 class BootRoutine(
 	private val gameApi: GameApi,
 	private val world: WorldGraphProvider,
+	private val catalog: CatalogCache,
 	private val roster: CharacterInitializer,
 	private val jobs: JobInitializer,
 	private val engine: JobEngine,
@@ -82,7 +84,15 @@ class BootRoutine(
 	suspend fun boot() {
 		gameApi.docs.meta.server()
 		gameApi.docs.account.rates()
-		log.info("Token accepted; syncing the world graph from the game…")
+		log.info("Token accepted; syncing the item, monster, resource and NPC catalogs from the game…")
+		catalog.replace(
+			gameApi.docs.items.fetchAll(),
+			gameApi.docs.monsters.fetchAll(),
+			gameApi.docs.resources.fetchAll(),
+			gameApi.docs.npcs.fetchAll(),
+			gameApi.docs.npcs.fetchAllItems(),
+		)
+		log.info("Catalogs synced; syncing the world graph from the game…")
 		world.refresh()
 		log.info("World graph synced; ensuring the roster exists…")
 		roster.ensureRoster()
