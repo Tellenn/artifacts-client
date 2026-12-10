@@ -20,8 +20,8 @@ import kotlin.test.assertTrue
 
 /**
  * Rate-limit resilience at the transport level (roadmap #13, docs/bugs.md
- * 2026-12-07 429 entry): a 429 is recorded once, the whole crew waits for the
- * window, and the call retries instead of spamming the API.
+ * 2026-12-07 429 entry): every 429 attempt is recorded, the whole crew waits
+ * for the window, and the call retries instead of spamming the API.
  */
 class RateLimitRetryTest {
 
@@ -101,7 +101,7 @@ class RateLimitRetryTest {
 	}
 
 	@Test
-	fun `retries are bounded and the 429 is recorded once`() = runTest {
+	fun `retries are bounded and every 429 attempt is recorded`() = runTest {
 		val reports = mutableListOf<ApiErrorReport>()
 		var calls = 0
 		val engine = MockEngine {
@@ -115,9 +115,9 @@ class RateLimitRetryTest {
 
 		assertEquals(429, failure.statusCode)
 		assertEquals(4, calls, "the initial call plus three retries")
-		assertEquals(1, reports.size, "one alert per rate-limited call, not one per retry")
-		assertEquals(429, reports.single().statusCode)
-		assertEquals("items/copper_ore", reports.single().path)
+		assertEquals(4, reports.size, "every rate-limited attempt is an API error")
+		assertTrue(reports.all { it.statusCode == 429 }, "each report carries the 429")
+		assertTrue(reports.all { it.path == "items/copper_ore" })
 	}
 
 	@Test

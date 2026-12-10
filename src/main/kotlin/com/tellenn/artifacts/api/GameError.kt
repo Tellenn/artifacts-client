@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.api
 
 import kotlinx.serialization.json.JsonElement
+import java.time.Duration
 
 /**
  * The `error` object returned by the game API on failed calls
@@ -22,3 +23,19 @@ class GameApiException(
 	"Game API call failed [status=$statusCode" +
 		(error?.let { ", code=${it.code}, message='${it.message}'" } ?: "") + "]",
 )
+
+/** The game's "character is in cooldown" status. */
+const val COOLDOWN_STATUS: Int = 499
+
+/**
+ * The pending cooldown of a 499 rejection, parsed from the game's
+ * "The character is in cooldown: N seconds remaining." message; null for any
+ * other failure, or when the message carries no duration.
+ */
+fun GameApiException.remainingCooldown(): Duration? {
+	if (statusCode != COOLDOWN_STATUS) return null
+	val seconds = SECONDS_RE.find(error?.message.orEmpty())?.groupValues?.get(1)?.toDoubleOrNull() ?: return null
+	return Duration.ofMillis((seconds * 1000).toLong())
+}
+
+private val SECONDS_RE = Regex("([0-9]+(?:\\.[0-9]+)?) seconds remaining")

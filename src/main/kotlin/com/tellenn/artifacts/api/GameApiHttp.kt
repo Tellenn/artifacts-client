@@ -134,10 +134,10 @@ class GameApiHttp(
 	 * hence no status). Coroutine cancellation is not an API failure and is
 	 * never recorded.
 	 *
-	 * A 429 is not spammed back: the first one of the call is recorded (the
-	 * `api_errors` alert), every caller is parked until the window resets
-	 * (header-driven, see [RateLimitPacer]), then the call retries up to
-	 * [GameApiConfig.rateLimitRetries] times before failing.
+	 * A 429 parks every caller until the window resets (header-driven, see
+	 * [RateLimitPacer]), then the call retries up to
+	 * [GameApiConfig.rateLimitRetries] times before failing. Each rate-limited
+	 * attempt is recorded as an API error.
 	 */
 	@PublishedApi
 	internal suspend fun executeOrRecord(
@@ -178,8 +178,8 @@ class GameApiHttp(
 			val text = response.bodyAsText()
 			val error = decodeError(text)
 			val wait = pacer.waitFor(response.headers, backoff(attempt), config.rateLimitMaxWait)
-			// Alert once per rate-limited call: the first 429 is the episode.
-			if (attempt == 0) recordFailure(method, path, params, body, RATE_LIMIT_STATUS, text, error, null)
+			// Every rate-limited attempt is an API error: record each one, not just the first.
+			recordFailure(method, path, params, body, RATE_LIMIT_STATUS, text, error, null)
 			pacer.pause(wait)
 			if (attempt >= config.rateLimitRetries) {
 				log.warn("Rate limited on {} {}: retries exhausted, failing after the shared wait.", method.value, path)

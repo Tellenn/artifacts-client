@@ -8,6 +8,9 @@ import com.tellenn.artifacts.api.model.action.RestActionData
 import com.tellenn.artifacts.api.model.action.UseItemActionData
 import com.tellenn.artifacts.api.model.action.UseItemRequest
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.combat.CharacterFight
+import com.tellenn.artifacts.api.model.combat.FightActionData
+import com.tellenn.artifacts.api.model.combat.FightResult
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.InventorySlot
@@ -18,6 +21,7 @@ import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
+import java.time.Instant
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -217,6 +221,42 @@ class CombatServiceTest {
 			listOf("my/Cloud/action/use", "my/Cloud/action/rest"),
 			requests.map { it.first },
 			"a respawned character still eats its food before resting",
+		)
+	}
+
+	@Test
+	fun `a team fight records each participant's cooldown on their timegate`() = runTest {
+		val leader = sampleCharacter(name = "Cloud")
+		val ally = sampleCharacter(name = "Renoir").copy(cooldownExpiration = "2026-12-03T00:00:30Z")
+		val fight = CharacterFight(
+			result = FightResult.WIN,
+			turns = 1,
+			opponent = "chicken",
+			logs = emptyList(),
+			characters = emptyList(),
+		)
+		val requests = mutableListOf<String>()
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			requests += path
+			when (path) {
+				"my/Cloud/action/fight" -> respond(
+					envelope(FightActionData.serializer(), FightActionData(cooldown(), fight, listOf(leader, ally))),
+				)
+				"characters/Renoir" -> respond(envelope(Character.serializer(), ally))
+				else -> error("unexpected path: $path")
+			}
+		}
+		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
+		val api = GameApi(GameApiConfig(), http)
+
+		CombatService(api).fightTeam("Cloud", listOf("Renoir"), "group-up")
+
+		assertEquals(listOf("my/Cloud/action/fight", "characters/Renoir"), requests)
+		assertEquals(
+			Instant.parse("2026-12-03T00:00:30Z"),
+			api.readyAt("Renoir"),
+			"the participant's gate must know the fight cooldown",
 		)
 	}
 

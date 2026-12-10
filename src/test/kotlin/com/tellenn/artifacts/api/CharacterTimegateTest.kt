@@ -102,4 +102,38 @@ class CharacterTimegateTest {
 			"expected the remaining cooldown to be waited out, got ${currentTime - before}ms",
 		)
 	}
+
+	@Test
+	fun `a 499 cooldown is remembered even when the retries are exhausted`() = runTest {
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250))
+		var calls = 0
+
+		assertFailsWith<GameApiException> {
+			gate.execute {
+				calls += 1
+				throw GameApiException(
+					499,
+					GameError(499, "The character is in cooldown: 2.0 seconds remaining."),
+				)
+			}
+		}
+		assertEquals(6, calls, "the first call plus five retries")
+
+		val before = currentTime
+		gate.execute { cooled(Instant.now().plusSeconds(1)) }
+		assertTrue(
+			currentTime - before >= 2000,
+			"the next action must still wait out the remembered cooldown, got ${currentTime - before}ms",
+		)
+	}
+
+	@Test
+	fun `a cooldown recorded from outside the gate delays the next action`() = runTest {
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250))
+
+		gate.markReadyAt(Instant.now().plusSeconds(3))
+		gate.execute { cooled(Instant.now().plusSeconds(1)) }
+
+		assertTrue(currentTime >= 2_900, "expected the external cooldown to be waited out (±delay rounding), got ${currentTime}ms")
+	}
 }

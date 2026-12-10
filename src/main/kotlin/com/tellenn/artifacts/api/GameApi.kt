@@ -26,6 +26,7 @@ import com.tellenn.artifacts.api.documentation.ResourcesApi
 import com.tellenn.artifacts.api.documentation.SeasonRewardsApi
 import com.tellenn.artifacts.api.documentation.SkinsApi
 import com.tellenn.artifacts.api.documentation.TasksApi
+import java.time.Instant
 
 /**
  * Entry point for the whole game API client: one instance wires the HTTP base,
@@ -94,6 +95,12 @@ class GameApi internal constructor(
 
 	val actions: Actions = Actions(http, timegates)
 	val docs: Documentation = Documentation(http, catalog, snapshots)
+
+	/** Records a cooldown the timegates did not observe (e.g. a team fight's participants). */
+	fun recordCooldown(name: String, until: Instant) = timegates.markReadyAt(name, until)
+
+	/** When [name]'s next action may run; null if it never acted. For reporting and tests. */
+	fun readyAt(name: String): Instant? = timegates.readyAt(name)
 
 	override fun close() {
 		if (ownsHttp) http.close()

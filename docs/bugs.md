@@ -6,6 +6,30 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-10 — 499 cooldown races: retries kept losing, then a blind 10-minute wait
+
+- **Symptom:** after a restart, the boot/passes kept failing with
+  `499 The character is in cooldown: 29.76 seconds remaining`, each retry
+  seeing a full ~30s cooldown again, then waiting 10 minutes before retrying.
+- **Root cause:** the timegate only remembered cooldowns from *successful*
+  actions; a 499's pending cooldown was waited but never stored, so the next
+  action raced it again. Team fights made it worse: the fight action cools
+  down only the leader, while the game cools every participant, whose gates
+  never learned it. On top of that the job/boot retry was blind (10 minutes)
+  even when a 499 stated the exact remaining time.
+- **Fix:** `CharacterTimegate` records the 499 cooldown on the gate (atomic
+  max-merge, kept even when the retries are exhausted) and retries up to 5
+  times; `CombatService.fightTeam` reads each participant's cooldown back and
+  records it; `JobEngine` retries a 499 after the stated cooldown (+1s)
+  instead of the 10-minute delay; every retried 429 attempt is now recorded in
+  `api_errors` (not just the first).
+- **Regression test:** `CharacterTimegateTest` "a 499 cooldown is remembered
+  even when the retries are exhausted" and "a cooldown recorded from outside
+  the gate delays the next action"; `CombatServiceTest` "a team fight records
+  each participant's cooldown on their timegate"; `JobEngineTest` "a 499 pass
+  failure retries after the cooldown, not the 10-minute delay";
+  `RateLimitRetryTest` "retries are bounded and every 429 attempt is recorded".
+
 ## 2026-12-10 — Fight results failed to decode: `character_name` read as `characterName`
 
 - **Symptom:** on the sandbox server, the fighter's combat pass failed with

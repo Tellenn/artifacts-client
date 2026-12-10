@@ -4,7 +4,9 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Instant
 
 /** One unit of carried food: the item [code] and the HP it restores. */
 data class FoodUnit(val code: String, val heal: Int)
@@ -48,6 +50,8 @@ class CombatService(
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
 
+	private val log = LoggerFactory.getLogger(CombatService::class.java)
+
 	/**
 	 * Start a fight against the monster on the character's tile. Solo fights
 	 * only (v1): returns the fighter's post-fight data, picked from the
@@ -66,6 +70,16 @@ class CombatService(
 	suspend fun fightTeam(name: String, participants: List<String>, mode: String): FightActionData {
 		val result = gameApi.actions.characters.fight(name, participants)
 		metrics.combatFight(result.fight.result.name.lowercase(), mode)
+		// The fight action only cools the leader down, but the game cools every
+		// participant: read their cooldowns back and record them on their own
+		// timegates, or their next action races the cooldown (499).
+		(participants - name).forEach { participant ->
+			runCatching { gameApi.docs.characters.get(participant) }
+				.onSuccess { character ->
+					character.cooldownExpiration?.let { gameApi.recordCooldown(participant, Instant.parse(it)) }
+				}
+				.onFailure { log.warn("Could not record {}'s team-fight cooldown: {}", participant, it.message) }
+		}
 		return result
 	}
 

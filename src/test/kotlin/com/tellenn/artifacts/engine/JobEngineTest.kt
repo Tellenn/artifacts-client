@@ -1,5 +1,7 @@
 package com.tellenn.artifacts.engine
 
+import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.GameError
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.CharacterRoster
@@ -74,6 +76,24 @@ class JobEngineTest {
 
 		assertEquals(3, job.passes.get(), "pass 1 fails, pass 2 succeeds, pass 3 stops the loop")
 		assertEquals(600_000L, currentTime, "the retry must wait exactly the 10-minute delay (virtual time)")
+	}
+
+	@Test
+	fun `a 499 pass failure retries after the cooldown, not the 10-minute delay`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			when (attempt) {
+				1 -> throw GameApiException(499, GameError(499, "The character is in cooldown: 3.0 seconds remaining."))
+				2 -> Unit // succeed; the loop comes around
+				else -> throw CancellationException("stop")
+			}
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job))
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals(3, job.passes.get())
+		assertEquals(4_000L, currentTime, "the 3s cooldown plus 1s of slack, not the 10-minute delay")
 	}
 
 	@Test

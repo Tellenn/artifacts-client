@@ -8,6 +8,7 @@ import java.time.Clock
 import java.time.Duration
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * Registry of one [CharacterTimegate] per character name. Each character of the
@@ -22,6 +23,9 @@ class CharacterTimegates(
 
 	fun forCharacter(name: String): CharacterTimegate =
 		gates.computeIfAbsent(name) { CharacterTimegate(clock, safetyMargin, interrupts, name) }
+
+	/** Records a cooldown no gate observed (e.g. a team fight's participants). Never shortens. */
+	fun markReadyAt(name: String, until: Instant) = forCharacter(name).markReadyAt(until)
 
 	/** Currently known ready-at instant for a character (null if it never acted). For reporting. */
 	fun readyAt(name: String): Instant? = gates[name]?.readyAt
@@ -41,9 +45,19 @@ class CharacterTimegate internal constructor(
 ) {
 	private val mutex = Mutex()
 
-	/** Instant from which the character's next action may run; null if it never acted. */
-	var readyAt: Instant? = null
-		private set
+	/**
+	 * Instant from which the character's next action may run; null if it never
+	 * acted. Also written from outside the gate ([markReadyAt]) when the game
+	 * cools a character down behind our back, hence the atomic max-merge.
+	 */
+	private val nextActionAt = AtomicReference<Instant?>()
+
+	val readyAt: Instant? get() = nextActionAt.get()
+
+	/** Records a cooldown this gate did not observe (a team fight's participants). Never shortens. */
+	fun markReadyAt(until: Instant) {
+		nextActionAt.updateAndGet { current -> if (current == null || until.isAfter(current)) until else current }
+	}
 
 	suspend fun <T : CooledAction> execute(block: suspend () -> T): T = mutex.withLock {
 		// A pending interrupt refuses the NEXT action: the running one always
@@ -56,7 +70,7 @@ class CharacterTimegate internal constructor(
 		}
 		readyAt?.let { waitUntil(it) }
 		val result = executeRetryingOnCooldown(block)
-		readyAt = result.cooldown.expirationInstant.plus(safetyMargin)
+		markReadyAt(result.cooldown.expirationInstant.plus(safetyMargin))
 		result
 	}
 
@@ -64,6 +78,10 @@ class CharacterTimegate internal constructor(
 	 * Runs [block], waiting out the cooldown and retrying when the game answers
 	 * 499 ("character is in cooldown"): a fresh process has no memory of
 	 * cooldowns started before a restart, so the first action can race one.
+	 *
+	 * The pending cooldown is remembered on the gate before every retry - and
+	 * even when the last retry is the one that fails - so the next action on
+	 * this character waits for it instead of racing it again.
 	 */
 	private suspend fun <T : CooledAction> executeRetryingOnCooldown(block: suspend () -> T): T {
 		var attempt = 1
@@ -71,19 +89,14 @@ class CharacterTimegate internal constructor(
 			try {
 				return block()
 			} catch (failure: GameApiException) {
-				if (failure.statusCode != COOLDOWN_STATUS || attempt > MAX_COOLDOWN_RETRIES) throw failure
-				waitUntil(clock.instant().plus(remainingCooldown(failure)))
+				if (failure.statusCode != COOLDOWN_STATUS) throw failure
+				val until = clock.instant().plus((failure.remainingCooldown() ?: FALLBACK_COOLDOWN).plus(safetyMargin))
+				markReadyAt(until)
+				if (attempt > MAX_COOLDOWN_RETRIES) throw failure
+				waitUntil(until)
 				attempt += 1
 			}
 		}
-	}
-
-	/** The pending cooldown from the 499 message, padded like any recorded cooldown. */
-	private fun remainingCooldown(failure: GameApiException): Duration {
-		val seconds = SECONDS_RE.find(failure.error?.message.orEmpty())
-			?.groupValues?.get(1)?.toDoubleOrNull()
-		return (seconds?.let { Duration.ofMillis((it * 1000).toLong()) } ?: FALLBACK_COOLDOWN)
-			.plus(safetyMargin)
 	}
 
 	private suspend fun waitUntil(target: Instant) {
@@ -92,10 +105,12 @@ class CharacterTimegate internal constructor(
 	}
 
 	private companion object {
-		/** The game's "character is in cooldown" status. */
-		const val COOLDOWN_STATUS = 499
-		const val MAX_COOLDOWN_RETRIES = 3
+		/**
+		 * Retries after a 499 before the action fails. Each retry waits the
+		 * cooldown the game reports, so this only bounds a cooldown that keeps
+		 * being renewed by another client on the same account.
+		 */
+		const val MAX_COOLDOWN_RETRIES = 5
 		val FALLBACK_COOLDOWN: Duration = Duration.ofSeconds(1)
-		val SECONDS_RE = Regex("([0-9]+(?:\\.[0-9]+)?) seconds remaining")
 	}
 }

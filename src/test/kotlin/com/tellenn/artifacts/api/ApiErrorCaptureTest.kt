@@ -56,9 +56,9 @@ class ApiErrorCaptureTest {
 
 		runCatching { http.get<JsonObject>("my/bank/items", mapOf("page" to "1")) }
 
-		val report = reports.single()
-		assertEquals(429, report.statusCode)
-		assertNull(report.character, "my/bank/... is an account path, not a character")
+		assertTrue(reports.isNotEmpty(), "the rate-limited attempts are recorded")
+		assertTrue(reports.all { it.statusCode == 429 })
+		assertNull(reports.first().character, "my/bank/... is an account path, not a character")
 	}
 
 	@Test

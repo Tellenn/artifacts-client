@@ -7,7 +7,9 @@ import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.WorldEventPriority
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.api.remainingCooldown
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
@@ -15,8 +17,10 @@ import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import kotlin.time.Duration
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.nanoseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Bridges jobs to loops: for every roster character whose role has a
@@ -108,15 +112,26 @@ class JobEngine(
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
+				val wait = retryWait(failure)
 				log.warn(
 					"{} ({}): pass {} failed: {} — retrying in {}.",
-					definition.name, definition.role, attempt, failure.message, retryDelay,
+					definition.name, definition.role, attempt, failure.message, wait,
 				)
-				delay(retryDelay)
+				delay(wait)
 				attempt += 1
 			}
 		}
 	}
+
+	/**
+	 * How long to wait before retrying a failed pass: a 499 states its pending
+	 * cooldown, so wait exactly that (plus a second of slack) instead of the
+	 * blind [retryDelay]; anything else keeps the 10-minute policy.
+	 */
+	private fun retryWait(failure: Exception): Duration =
+		(failure as? GameApiException)?.remainingCooldown()
+			?.let { it.toMillis().milliseconds + 1.seconds }
+			?: retryDelay
 
 	/**
 	 * Runs one pass step and records its duration under [kind] (roadmap #20):
