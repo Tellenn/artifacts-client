@@ -6,6 +6,25 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-10 — Gatherers filled the bag to the last slot, then could not craft
+
+- **Symptom:** the gatherer roles (miner, woodworker, alchemist) gathered
+  until the inventory was completely full and stopped there: the craft that
+  should turn the haul into bars/planks had no room for its output, so the
+  pass failed and the next one had nothing left to gather.
+- **Root cause:** `ProductionService.work` gathered to 100% of the bag
+  (`GatheringService.gatherUntilFull`) before crafting; a craft needs free
+  slots for what it produces.
+- **Fix:** a gather-then-craft pass now stops gathering at
+  `ProductionService.CRAFT_FILL_PERCENT` (80%) of the bag via
+  `GatheringService.gatherUntil(target)`, keeping the remaining fifth for the
+  crafted output; gather-only passes still fill the bag (they bank right
+  after, nothing needs room).
+- **Regression test:** `GatheringServiceTest` "gathering stops at the
+  requested slot target, not the full bag"; `ProductionServiceTest` "a full
+  pass walks, gathers to 80 percent, crafts and banks without calling the
+  API itself" (4 gathers of a 5-slot bag, the plain pass still 5).
+
 ## 2026-12-10 — 499 cooldown races: retries kept losing, then a blind 10-minute wait
 
 - **Symptom:** after a restart, the boot/passes kept failing with

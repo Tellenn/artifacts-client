@@ -270,7 +270,7 @@ class StarterJobsTest {
 				"my/bank/items",
 				"maps",
 				"my/Tellenn/action/move",
-				"my/Tellenn/action/gathering",
+				// 80% of the 2-slot bag is 1 slot, rounded down: one gather, one free slot
 				"my/Tellenn/action/gathering",
 				"items/copper_bar",
 				"maps",
@@ -285,9 +285,10 @@ class StarterJobsTest {
 				"resolve the bar recipe, walk to the mining workshop, smelt, bank",
 		)
 		assertEquals(
-			"""{"code":"copper_bar","quantity":2}""",
+			"""{"code":"copper_bar"}""",
 			requests.first { it.first.endsWith("/action/crafting") }.second,
-			"the bag holds 2 copper and the recipe costs 1 per bar — the quantity auto-sizes to 2",
+			"the pass gathers 80% of the 2-slot bag (1 copper) and the recipe costs 1 per bar — " +
+				"the quantity auto-sizes to 1, the schema default the encoder omits",
 		)
 	}
 

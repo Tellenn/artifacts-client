@@ -55,7 +55,7 @@ class ResourceProductionTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
-	private val capacity = 2
+	private val capacity = 5
 
 	private val ashTree = tile(2, 0, 2, "Ash tree", "ash_tree")
 	private val workshop = tile(10, 0, 3, "Woodcutting workshop", "workshop")
@@ -176,7 +176,8 @@ class ResourceProductionTest {
 				}
 
 				path == "my/Kepo/action/crafting" -> {
-					carrying = listOf(InventorySlot(slot = 0, code = "ash_plank", quantity = harvested))
+					// The bag holds this pass's wood slots; the craft auto-sizes to them.
+					carrying = listOf(InventorySlot(slot = 0, code = "ash_plank", quantity = carrying.sumOf { it.quantity }))
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(SkillActionData.serializer()),
@@ -255,6 +256,9 @@ class ResourceProductionTest {
 				// the claim's spec is the default one — the requested item IS this gatherer's product
 				"maps",
 				"my/Kepo/action/move",
+				// 80% of the 5-slot bag: 4 gathers, the fifth slot stays for the plank
+				"my/Kepo/action/gathering",
+				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"items/ash_plank",
@@ -270,20 +274,20 @@ class ResourceProductionTest {
 		)
 		val locked = bus.lockedBy("Kepo")
 		assertEquals(ChunkState.LOCKED, locked?.state, "the lock persists after the pass")
-		assertEquals(2, locked?.banked, "one bag (2 slots) banked toward the 5-unit chunk")
+		assertEquals(4, locked?.banked, "one bag (4 slots, 80% of 5) banked toward the 5-unit chunk")
 	}
 
 	@Test
 	fun `a chunk spans passes and completes when its quantity is banked`() = runTest {
 		val (production, bus, requests) = script()
-		bus.queueWork("Kepo", "Renoir", "ash_plank", 4)
+		bus.queueWork("Kepo", "Renoir", "ash_plank", 8)
 
 		production.pass("Kepo", defaultSpec)
-		assertEquals(2, bus.lockedBy("Kepo")?.banked)
+		assertEquals(4, bus.lockedBy("Kepo")?.banked)
 
 		production.pass("Kepo", defaultSpec)
 
-		assertNull(bus.lockedBy("Kepo"), "4 units banked over two bags — the chunk completed and released")
+		assertNull(bus.lockedBy("Kepo"), "8 units banked over two bags — the chunk completed and released")
 		assertEquals(emptyList(), bus.queue())
 		assertEquals(2, requests.count { it == "my/Kepo/action/crafting" }, "one craft per bag-pass")
 	}
@@ -304,6 +308,8 @@ class ResourceProductionTest {
 				// and the pass falls back to the default
 				"maps",
 				"my/Kepo/action/move",
+				"my/Kepo/action/gathering",
+				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"items/ash_plank",

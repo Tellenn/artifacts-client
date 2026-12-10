@@ -81,6 +81,27 @@ class GatheringServiceTest {
 	}
 
 	@Test
+	fun `gathering stops at the requested slot target, not the full bag`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
+
+		val after = GatheringService(gameApi).gatherUntil(character, target = 2)
+
+		assertEquals(2, requests.size, "stops at the target even though a slot is still free")
+		assertEquals(2, after.inventory.size)
+	}
+
+	@Test
+	fun `a target at or above capacity behaves like until-full`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
+
+		GatheringService(gameApi).gatherUntil(character, target = capacity + 5)
+
+		assertEquals(capacity, requests.size, "the target can never overfill the bag")
+	}
+
+	@Test
 	fun `a full inventory gathers nothing`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(

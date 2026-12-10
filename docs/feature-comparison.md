@@ -216,8 +216,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
 ### Economy
 
 - Bank deposit-all / withdraw / paginated contents read.
-- Production cycle: walk to work tile → gather until bag full → optional craft →
-  bank everything.
+- Production cycle: walk to work tile → gather (to 80% of the bag when there is
+  something to craft, until full otherwise) → optional craft → bank everything.
 - Bank-first crafting with recipe resolution and per-craft material math.
 - Crew material sourcing: gatherers gather and bank; the crafter delegates to
   role-resolved gatherers via chunks; non-roster sources keep a self-gather fallback.

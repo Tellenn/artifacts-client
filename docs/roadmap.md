@@ -536,13 +536,16 @@ stereotypes (`@Service` on `MovementService`, `JobInitializer`,
 Landed: the production services, split by one rule — **a high-level service
 never calls the game API, only lower-level services do**:
 - low-level (`services/`): `BankService` (at-bank deposits/withdrawals,
-  movement-agnostic), `GatheringService` (one harvest; `gatherUntilFull` —
-  each drop takes its own inventory slot, the game stacks only in the bank,
-  so "until full" terminates), `CraftService` (recipe from the item catalog,
+  movement-agnostic), `GatheringService` (one harvest; `gatherUntilFull` and
+  `gatherUntil(target)` — each drop takes its own inventory slot, the game
+  stacks only in the bank, so "until full" terminates), `CraftService`
+  (recipe from the item catalog,
   per-craft material math, workshop tile code = craft skill, the craft
   call) alongside the existing `MovementService`;
 - high-level: `ProductionService.work(character, position, craftGoal?)` —
-  walk to the work position, gather until the bag is full, optionally walk
+  walk to the work position, gather (when a craft goal is given, only to
+  80% of the bag: the rest is room for the crafted output; otherwise until
+  full), optionally walk
   to the nearest workshop and craft (an explicit quantity must be covered
   by the bag — a shortfall fails loudly before any walk or craft fires; a
   null quantity auto-sizes to what the bag holds, which is what a

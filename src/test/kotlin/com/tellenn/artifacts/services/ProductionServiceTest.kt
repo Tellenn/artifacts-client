@@ -39,7 +39,7 @@ class ProductionServiceTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
-	private val capacity = 3
+	private val capacity = 5
 
 	private val resource = tile(x = 2, y = 0, mapId = 2, name = "Copper vein", skin = "copper")
 	private val workshop = tile(x = 10, y = 0, mapId = 3, name = "Weaponcrafting workshop", skin = "workshop")
@@ -208,7 +208,7 @@ class ProductionServiceTest {
 	}
 
 	@Test
-	fun `a full pass walks, gathers to full, crafts and banks without calling the API itself`() = runTest {
+	fun `a full pass walks, gathers to 80 percent, crafts and banks without calling the API itself`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
 		val production = ProductionService(
@@ -229,7 +229,8 @@ class ProductionServiceTest {
 			listOf(
 				// walk to the work position
 				"my/Kepo/action/move",
-				// fill the 3-slot bag
+				// fill 80% of the 5-slot bag (4 slots), keeping room for the output
+				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
@@ -244,7 +245,7 @@ class ProductionServiceTest {
 				"my/Kepo/action/bank/deposit/item",
 			),
 			requests.map { it.first },
-			"the pass must be exactly: walk, gather to full, resolve recipe, workshop, craft, bank",
+			"the pass must be exactly: walk, gather to 80%, resolve recipe, workshop, craft, bank",
 		)
 
 		val moves = requests.filter { it.first == "my/Kepo/action/move" }
@@ -276,7 +277,7 @@ class ProductionServiceTest {
 		)
 
 		// The recipe costs copper×3 per craft; quantity 2 needs copper×6,
-		// but gathering only produced 3.
+		// but gathering stops at 80% of the 5-slot bag: 4.
 		val failure = assertFailsWith<IllegalStateException> {
 			production.work(
 				character,
@@ -285,10 +286,11 @@ class ProductionServiceTest {
 			)
 		}
 
-		assertTrue("3 × copper" in failure.message!!, "the copper shortfall must be named: ${failure.message}")
+		assertTrue("2 × copper" in failure.message!!, "the copper shortfall must be named: ${failure.message}")
 		assertEquals(
 			listOf(
 				"my/Kepo/action/move",
+				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
@@ -318,9 +320,9 @@ class ProductionServiceTest {
 		)
 
 		assertEquals(
-			"""{"code":"copper_dagger","quantity":3}""",
+			"""{"code":"copper_dagger","quantity":4}""",
 			requests.first { it.first == "my/Kepo/action/crafting" }.second,
-			"the bag holds 3 copper and the recipe costs 1 per dagger — the quantity auto-sizes to 3",
+			"the pass gathers 80% of the 5-slot bag (4 copper) and the recipe costs 1 per dagger — the quantity auto-sizes to 4",
 		)
 		assertTrue(after.inventory.isEmpty(), "the auto-sized batch banks with everything else")
 	}
@@ -380,6 +382,9 @@ class ProductionServiceTest {
 		assertEquals(
 			listOf(
 				"my/Kepo/action/move",
+				// no craft goal: the whole bag is the target
+				"my/Kepo/action/gathering",
+				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
