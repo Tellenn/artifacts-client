@@ -59,6 +59,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.KSerializer
@@ -396,7 +397,11 @@ class ManualTaskServiceTest {
 		val (service, _, _) = script()
 		val report = service.submit(ManualOrder.GATHER, ManualCommand(code = "copper_ore", quantity = 1))
 
-		val waiting = async { service.await(report.id) }
+		// Real dispatcher on purpose: the wait polls with delays. On the
+		// virtual-time test dispatcher the poll loop fast-forwards past its
+		// 60s timeout whenever `step` is suspended on the HTTP engine's own
+		// dispatcher, and the wait returns the stale RUNNING report.
+		val waiting = async(Dispatchers.Default) { service.await(report.id) }
 		assertTrue(service.step("Tellenn"))
 		val finished = waiting.await()
 

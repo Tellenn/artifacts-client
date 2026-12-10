@@ -6,6 +6,22 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-10 — The manual-wait test raced virtual time against the HTTP dispatcher
+
+- **Symptom:** the pipeline failed intermittently in `ManualTaskServiceTest`
+  "a wait returns the order as soon as it ends": expected `DONE` but was
+  `RUNNING`.
+- **Root cause:** the test started `await` (a 250 ms poll loop under a 60 s
+  timeout) on `runTest`'s virtual-time dispatcher while `step` was suspended
+  on the HTTP engine's own dispatcher. With the test coroutine parked, the
+  scheduler fast-forwarded through the whole poll loop to the 60 s timeout,
+  so `await` returned the latest report (`RUNNING`) before the step ended.
+- **Fix:** the waiter runs on `Dispatchers.Default`, so its polling and
+  timeout use real time like production; the report state is synchronized,
+  so this only removes the virtual-time race.
+- **Regression test:** the same test, now stable over 20 consecutive runs
+  (it failed in the pipeline before the change).
+
 ## 2026-12-10 — Gatherers filled the bag to the last slot, then could not craft
 
 - **Symptom:** the gatherer roles (miner, woodworker, alchemist) gathered
