@@ -11,9 +11,9 @@ import org.springframework.stereotype.Service
  * The production cycle — the pilot jobs' bread and butter:
  *
  *  1. walk to the work position;
- *  2. harvest the tile's resource: up to [CRAFT_FILL_PERCENT] of the bag when
- *     there is something to craft (the rest stays free for the crafted
- *     output), until full otherwise;
+ *  2. harvest the tile's resource up to the unload threshold
+ *     ([InventoryFill.target] — 80% of the bag), leaving room for the crafted
+ *     output and the bank trip's loot;
  *  3. when a craft goal is given: walk to the nearest workshop hosting that
  *     craft skill and make [CraftSpec.quantity] of [CraftSpec.itemCode];
  *  4. store everything — gathered materials, crafted items, loot — at the
@@ -52,20 +52,17 @@ class ProductionService(
 
 	/**
 	 * One production pass for [character] at [position]. Gathering stops at
-	 * [CRAFT_FILL_PERCENT] of the bag when [craftGoal] is given (room for the
-	 * crafted output), at full otherwise. When [craftGoal] is given, the
-	 * materials it needs must already be in the inventory after gathering —
-	 * a shortfall fails loudly before any craft action fires (the caller
-	 * picked the position; the wrong resource there is a caller bug, not
-	 * something to paper over with a game error).
+	 * the unload threshold ([InventoryFill.target] — 80% of the bag), whether
+	 * or not [craftGoal] is given: the remaining slots are room for the
+	 * crafted output and the loot the bank trip collects. When [craftGoal] is
+	 * given, the materials it needs must already be in the inventory after
+	 * gathering — a shortfall fails loudly before any craft action fires (the
+	 * caller picked the position; the wrong resource there is a caller bug,
+	 * not something to paper over with a game error).
 	 */
 	suspend fun work(character: Character, position: GameMap, craftGoal: CraftSpec? = null): Character {
 		var current = movement.moveTo(character, position)
-		current = if (craftGoal == null) {
-			gathering.gatherUntilFull(current)
-		} else {
-			gathering.gatherUntil(current, craftFillTarget(current))
-		}
+		current = gathering.gatherUntil(current, InventoryFill.target(current))
 
 		if (craftGoal != null) {
 			val recipe = craft.recipe(craftGoal.itemCode)
@@ -77,18 +74,6 @@ class ProductionService(
 
 		current = movement.moveToNearest(current, MapContentType.BANK)
 		return bank.depositAll(current)
-	}
-
-	/**
-	 * The occupied-slot count a gather-then-craft pass stops at:
-	 * [CRAFT_FILL_PERCENT] of the capacity, leaving the rest of the bag as
-	 * room for the crafted output. At least one slot (a tiny bag still
-	 * gathers) and never the whole bag (stopping short of full is the point).
-	 */
-	private fun craftFillTarget(character: Character): Int {
-		val capacity = character.inventoryMaxItems
-		val target = capacity * CRAFT_FILL_PERCENT / 100
-		return target.coerceIn(1, (capacity - 1).coerceAtLeast(1))
 	}
 
 	/**
@@ -130,7 +115,7 @@ class ProductionService(
 		var current = movement.moveTo(character, position)
 		var banked = 0
 		while (banked + carried(current, itemCode) < quantity) {
-			if (!gathering.isFull(current)) {
+			if (!gathering.isNearFull(current)) {
 				current = gathering.gather(current)
 				continue
 			}
@@ -199,14 +184,5 @@ class ProductionService(
 			"Cannot craft on \"${character.name}\": the inventory is missing ${missing.joinToString(", ")}."
 		}
 		return character
-	}
-
-	companion object {
-		/**
-		 * Share of the bag a gather-then-craft pass fills before crafting:
-		 * the remaining fifth is room for the crafted output, so the craft
-		 * starts on a bag that is not already full.
-		 */
-		const val CRAFT_FILL_PERCENT = 80
 	}
 }

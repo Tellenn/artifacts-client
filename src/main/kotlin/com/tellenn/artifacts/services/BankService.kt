@@ -66,9 +66,16 @@ class BankService(
 		return current
 	}
 
-	/** Take [items] from the bank into the character's inventory. Returns the post-withdraw character. */
-	suspend fun withdraw(character: Character, items: List<SimpleItem>): Character {
-		val withdraw = guarded { gameApi.actions.bank.withdrawItem(character.name, items) }
+	/**
+	 * Take [items] from the bank into the character's inventory. When the bag
+	 * lacks a slot per withdrawn code, the carried inventory is deposited
+	 * first (gold and [keep] stay): a withdraw on a full bag is the 497 the
+	 * loops kept retrying, and the character is at the bank anyway. Returns
+	 * the post-withdraw character.
+	 */
+	suspend fun withdraw(character: Character, items: List<SimpleItem>, keep: Set<String> = emptySet()): Character {
+		val ready = makeRoom(character, items, keep)
+		val withdraw = guarded { gameApi.actions.bank.withdrawItem(ready.name, items) }
 		state.withdrawn(withdraw.items)
 		return withdraw.character
 	}
@@ -93,6 +100,17 @@ class BankService(
 	} catch (e: Exception) {
 		repairState()
 		throw e
+	}
+
+	/**
+	 * [character] with its bag deposited when it has no room for [items] (one
+	 * slot per withdrawn code); the snapshot untouched otherwise. Gold and
+	 * [keep] are left on the character.
+	 */
+	private suspend fun makeRoom(character: Character, items: List<SimpleItem>, keep: Set<String>): Character {
+		val needed = items.count { it.quantity > 0 }
+		if (InventoryFill.freeSlots(character) >= needed) return character
+		return depositAll(character, depositGold = false, keep = keep)
 	}
 
 	private suspend fun repairState() {

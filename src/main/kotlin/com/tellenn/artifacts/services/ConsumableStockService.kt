@@ -89,7 +89,7 @@ class ConsumableStockService(
 			val quantity = minOf(missing, available)
 			if (quantity > 0) SimpleItem(code, quantity) else null
 		}.take(free)
-		if (wanted.isNotEmpty()) current = bank.withdraw(current, wanted)
+		if (wanted.isNotEmpty()) current = bank.withdraw(current, wanted, keep = stock.keys)
 		return current
 	}
 

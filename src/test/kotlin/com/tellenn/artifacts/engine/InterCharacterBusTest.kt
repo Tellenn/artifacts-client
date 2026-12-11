@@ -1,6 +1,9 @@
 package com.tellenn.artifacts.engine
 
+import com.tellenn.artifacts.api.CharacterSnapshots
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.support.sampleCharacter
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneId
@@ -29,6 +32,22 @@ class InterCharacterBusTest {
 		val chunks = bus.queue().filter { it.recipient == "Tellenn" }
 		assertEquals(listOf(80, 80, 80, 60), chunks.map { it.quantity })
 		assertTrue(chunks.all { it.state == ChunkState.OPEN }, "fresh work is open, unclaimed")
+	}
+
+	@Test
+	fun `chunks are sized to the recipient's bag when a snapshot is known`() {
+		val bag = sampleCharacter(name = "Tellenn").copy(inventoryMaxItems = 10)
+		val snapshots = object : CharacterSnapshots {
+			override fun get(name: String): Character? = bag.takeIf { it.name == name }
+			override fun put(character: Character) = Unit
+			override fun onAction(responseText: String) = Unit
+		}
+		val bus = InterCharacterBus(snapshots = snapshots)
+		bus.queueWork("Tellenn", "Renoir", "copper", 100)
+
+		val chunks = bus.queue().filter { it.recipient == "Tellenn" }
+		assertTrue(chunks.all { it.quantity <= 8 }, "one bag (80% of 10 slots) per chunk: ${chunks.map { it.quantity }}")
+		assertEquals(100, chunks.sumOf { it.quantity }, "the whole need is still queued")
 	}
 
 	@Test

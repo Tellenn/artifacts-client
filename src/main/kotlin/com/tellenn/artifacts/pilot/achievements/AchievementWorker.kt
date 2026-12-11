@@ -69,10 +69,10 @@ class AchievementWorker(
 		AchievementStep.Favor -> favor(character)
 	}
 
-	/** One harvest at the resource's tile; a full bag is banked first so the harvest has room. */
+	/** One harvest at the resource's tile; a near-full bag is banked first so the harvest has room. */
 	private suspend fun gather(character: Character, resourceCode: String): Character {
 		var current = character
-		if (gathering.isFull(current)) {
+		if (gathering.isNearFull(current)) {
 			current = bank.depositAll(movement.moveToNearest(current, MapContentType.BANK))
 		}
 		current = movement.moveToNearest(current, contentCode = resourceCode)

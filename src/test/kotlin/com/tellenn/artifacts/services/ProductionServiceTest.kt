@@ -382,8 +382,7 @@ class ProductionServiceTest {
 		assertEquals(
 			listOf(
 				"my/Kepo/action/move",
-				// no craft goal: the whole bag is the target
-				"my/Kepo/action/gathering",
+				// no craft goal: still stops at the 80% unload threshold, never the full bag
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",

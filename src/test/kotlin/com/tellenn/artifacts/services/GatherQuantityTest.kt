@@ -180,16 +180,24 @@ class GatherQuantityTest {
 			listOf(
 				// walk to the resource
 				"my/Kepo/action/move",
-				// fill the 2-slot bag
-				"my/Kepo/action/gathering",
+				// the 2-slot bag hits its unload threshold (80% → 1 slot)
 				"my/Kepo/action/gathering",
 				// the near bank costs 100 gold (we hold none): bank at the far, free one
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/bank/deposit/item",
-				// back to the resource, fill again
+				// back to the resource, one more unit per bag
 				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
+				"maps",
+				"my/Kepo/action/move",
+				"my/Kepo/action/bank/deposit/item",
+				"my/Kepo/action/move",
+				"my/Kepo/action/gathering",
+				"maps",
+				"my/Kepo/action/move",
+				"my/Kepo/action/bank/deposit/item",
+				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
 				"maps",
 				"my/Kepo/action/move",
@@ -199,10 +207,14 @@ class GatherQuantityTest {
 				"my/Kepo/action/gathering",
 			),
 			requests.map { it.first },
-			"gather, bank on full, return, repeat until the quota",
+			"gather, bank at the threshold, return, repeat until the quota",
 		)
 		assertEquals(
 			listOf(
+				"""{"x":2,"y":0}""",
+				"""{"x":9,"y":1}""",
+				"""{"x":2,"y":0}""",
+				"""{"x":9,"y":1}""",
 				"""{"x":2,"y":0}""",
 				"""{"x":9,"y":1}""",
 				"""{"x":2,"y":0}""",
@@ -214,11 +226,13 @@ class GatherQuantityTest {
 		)
 		assertEquals(
 			listOf(
-				"""[{"code":"copper_ore","quantity":1},{"code":"copper_ore","quantity":1}]""",
-				"""[{"code":"copper_ore","quantity":1},{"code":"copper_ore","quantity":1}]""",
+				"""[{"code":"copper_ore","quantity":1}]""",
+				"""[{"code":"copper_ore","quantity":1}]""",
+				"""[{"code":"copper_ore","quantity":1}]""",
+				"""[{"code":"copper_ore","quantity":1}]""",
 			),
 			requests.filter { it.first == "my/Kepo/action/bank/deposit/item" }.map { it.second },
-			"each full bag is banked whole (one entry per stack-slot, as the game drops them)",
+			"each bag is banked whole (one entry per stack-slot, as the game drops them)",
 		)
 		assertEquals(1, after.inventory.count { it.isOccupied }, "the tail of the run stays in the bag")
 	}
@@ -236,6 +250,9 @@ class GatherQuantityTest {
 		val moves = requests.filter { it.first == "my/Kepo/action/move" }.map { it.second }
 		assertEquals(
 			listOf(
+				"""{"x":2,"y":0}""",
+				"""{"x":0,"y":1}""",
+				"""{"x":9,"y":1}""",
 				"""{"x":2,"y":0}""",
 				"""{"x":0,"y":1}""",
 				"""{"x":9,"y":1}""",
@@ -264,10 +281,9 @@ class GatherQuantityTest {
 			listOf(
 				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
-				"my/Kepo/action/gathering",
 			),
 			requests.map { it.first },
-			"one full bag is enough to give up: no bank trip fires",
+			"one bag's worth (the 80% threshold) is enough to give up: no bank trip fires",
 		)
 	}
 

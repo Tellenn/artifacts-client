@@ -239,7 +239,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Shape (v2):** `WorkChunk` — `recipient` (the producer, resolved by the
   requester from the material: its resource's gatherer, or the fighter when
   only monsters drop it), `requester`, `itemCode`,
-  `quantity` (chunks are ≤ 80 units), `state` (`OPEN` / `LOCKED`),
+  `quantity` (chunks hold at most one bag: the recipient's unload threshold, 80 units before its first snapshot), `state` (`OPEN` / `LOCKED`),
   `claimedBy` (the lock: the producer working it), `banked` (live progress),
   `createdAt` (30-minute TTL, pruned lazily). The requester reconciles the
   OPEN chunks to its current shortfall every pass; a chunk completes (lock

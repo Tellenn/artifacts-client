@@ -166,6 +166,40 @@ class BankServiceTest {
 	}
 
 	@Test
+	fun `withdrawing into a full bag deposits the bag first`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = (0 until 20).map { InventorySlot(slot = it, code = "junk_$it", quantity = 1) },
+		).copy(inventoryMaxItems = 20)
+
+		BankService(gameApi, PassthroughBankState(gameApi)).withdraw(character, listOf(SimpleItem(code = "copper_ore", quantity = 5)))
+
+		assertEquals(
+			listOf("my/Kepo/action/bank/deposit/item", "my/Kepo/action/bank/withdraw/item"),
+			requests.map { it.second },
+			"the bag must be emptied before the withdraw: a full bag is the 497 that loops forever",
+		)
+	}
+
+	@Test
+	fun `withdrawing with room leaves the bag alone`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = listOf(InventorySlot(slot = 0, code = "junk", quantity = 1)),
+		).copy(inventoryMaxItems = 20)
+
+		BankService(gameApi, PassthroughBankState(gameApi)).withdraw(character, listOf(SimpleItem(code = "copper_ore", quantity = 5)))
+
+		assertEquals(
+			listOf("my/Kepo/action/bank/withdraw/item"),
+			requests.map { it.second },
+			"no deposit may fire when the bag has room",
+		)
+	}
+
+	@Test
 	fun `the bank contents are read across all pages and summed per code`() = runTest {
 		val requests = mutableListOf<Int>()
 		val engine = MockEngine { request ->

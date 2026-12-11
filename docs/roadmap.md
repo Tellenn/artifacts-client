@@ -196,14 +196,15 @@ Open questions: none blocking. World-event reactions landed v1
 
 `engine/InterCharacterBus` — the only cross-character coordination point,
 now a **chunked work queue** instead of one-shot messages: a material need
-becomes `WorkChunk`s of ≤80 units, claimed (locked) by a gatherer, completed
-by banking. Over-gathering stops by construction:
+becomes `WorkChunk`s of at most one bag each, claimed (locked) by a gatherer,
+completed by banking. Over-gathering stops by construction:
 
-- **Chunked** — a need of N units becomes chunks of ≤80 (several bags'
-  worth, split finely); the requester *reconciles* every pass: the OPEN
-  chunks always mirror its **current** shortfall (computed from the bank),
-  so stale open work evaporates, and LOCKED chunks count as covered —
-  in-flight supply is bounded by one chunk.
+- **Chunked** — a need of N units becomes chunks sized to the recipient's bag
+  (its unload threshold from the character snapshot, 80 units until one is
+  known), so one chunk is one gather pass; the requester *reconciles* every
+  pass: the OPEN chunks always mirror its **current** shortfall (computed
+  from the bank), so stale open work evaporates, and LOCKED chunks count as
+  covered — in-flight supply is bounded by one chunk.
 - **Directed** — the requester resolves a missing material's resource to
   the roster role that gathers it (mining → Tellenn, woodcutting → Kepo,
   alchemy → Aerith); a material nobody gathers but a monster drops goes to
@@ -540,16 +541,18 @@ stereotypes (`@Service` on `MovementService`, `JobInitializer`,
 Landed: the production services, split by one rule — **a high-level service
 never calls the game API, only lower-level services do**:
 - low-level (`services/`): `BankService` (at-bank deposits/withdrawals,
-  movement-agnostic), `GatheringService` (one harvest; `gatherUntilFull` and
-  `gatherUntil(target)` — each drop takes its own inventory slot, the game
-  stacks only in the bank, so "until full" terminates), `CraftService`
+  movement-agnostic; a withdrawal that lacks room deposits the bag first),
+  `GatheringService` (one harvest; `gatherUntilNearFull` and
+  `gatherUntil(target)` capped at the unload threshold — each drop takes its
+  own inventory slot, the game stacks only in the bank, so "until near full"
+  terminates), `CraftService`
   (recipe from the item catalog,
   per-craft material math, workshop tile code = craft skill, the craft
   call) alongside the existing `MovementService`;
 - high-level: `ProductionService.work(character, position, craftGoal?)` —
-  walk to the work position, gather (when a craft goal is given, only to
-  80% of the bag: the rest is room for the crafted output; otherwise until
-  full), optionally walk
+  walk to the work position, gather up to the unload threshold
+  (`InventoryFill.target` — 80% of the bag, leaving room for the crafted
+  output and the bank trip), optionally walk
   to the nearest workshop and craft (an explicit quantity must be covered
   by the bag — a shortfall fails loudly before any walk or craft fires; a
   null quantity auto-sizes to what the bag holds, which is what a
@@ -577,14 +580,16 @@ is worn.
 
 Landed since: **gather N × item** (`ProductionService.gather(character,
 position, itemCode, quantity)`): harvest a quota at the resource tile, and
-whenever the bag fills up, walk to the nearest **available** bank
+whenever the bag reaches its unload threshold, walk to the nearest
+**available** bank
 (`MovementService.moveToNearestAvailableBank`), deposit everything (gold is
 kept — a bank's access may cost it) and walk back to keep gathering. Bank
 availability is the tile's access conditions evaluated against the
 character snapshot where they can be (gold and carried items), and a bank
 the game refuses with 496 "Conditions not met" is skipped for the next
-candidate. The quota counts the whole run (banked bags included), and a full
-bag holding none of the target fails loudly instead of banking junk forever.
+candidate. The quota counts the whole run (banked bags included), and a bag
+at the threshold holding none of the target fails loudly instead of banking
+junk forever.
 
 Landed since: **fight-at-nearest** (`RoamingCombatService`) — grind a material
 by fighting the nearest monster that drops it. The drop query resolves the

@@ -187,7 +187,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 - Crafter progression: crew gear needs first, then cheapest-in-time grind; bank-first
   materials; delegatable shortfalls queued as chunks; task fallback when nothing was
   crafted.
-- Work-chunk queue: ≤80-unit chunks reconciled to the current shortfall, locks that
+- Work-chunk queue: bag-sized chunks (the recipient's unload threshold) reconciled to the current shortfall, locks that
   persist across passes, observable banked progress, 30-minute lazy expiry, release
   with progress.
 - Group-up: call state machine (REQUESTED → READY → FIGHTING, 30-minute TTL),
@@ -216,8 +216,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
 ### Economy
 
 - Bank deposit-all / withdraw / paginated contents read.
-- Production cycle: walk to work tile → gather (to 80% of the bag when there is
-  something to craft, until full otherwise) → optional craft → bank everything.
+- Production cycle: walk to work tile → gather up to the unload threshold
+  (80% of the bag) → optional craft → bank everything.
 - Bank-first crafting with recipe resolution and per-craft material math.
 - Crew material sourcing: gatherers gather and bank; the crafter delegates to
   role-resolved gatherers via chunks; non-roster sources keep a self-gather fallback.

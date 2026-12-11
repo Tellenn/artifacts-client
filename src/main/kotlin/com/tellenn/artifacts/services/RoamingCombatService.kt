@@ -144,7 +144,7 @@ class RoamingCombatService(
 		var banked = 0
 		var dryBags = 0
 		while (banked + carried(current, itemCode) < quantity) {
-			if (!isFull(current)) {
+			if (!InventoryFill.isNearFull(current)) {
 				current = restIfWounded(current)
 				current = combat.fight(current)
 				continue
@@ -238,9 +238,6 @@ class RoamingCombatService(
 		}
 		return current
 	}
-
-	private fun isFull(character: Character): Boolean =
-		character.inventory.count { it.isOccupied } >= character.inventoryMaxItems
 
 	/** How many units of [itemCode] the character carries (summed across slots). */
 	private fun carried(character: Character, itemCode: String): Int =

@@ -6,6 +6,32 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-11 — Full bags fed a 497 retry loop across the crew
+
+- **Symptom:** `api_errors` held 379 documents in two days, dominated by
+  `497 The character's inventory is full.` on
+  `my/{Kepo,Renoir,Tellenn}/action/bank/withdraw/item` and
+  `my/{Aerith,Tellenn,Kepo}/action/gathering`, repeating every ~10 minutes per
+  character (the job retry delay) with no progress in between.
+- **Root cause:** two habits kept the bag full. Gather loops worked up to
+  100% of the capacity (the service then exposed `gatherUntilFull`), so the
+  pass's next action fired on a full bag; and `BankService.withdraw` never
+  checked free slots, so a bank-first craft
+  (e.g. Kepo withdrawing 200 `ash_wood`) withdrew materials into a full bag,
+  failed with 497, and retried identically after 10 minutes.
+- **Fix:** one shared bag policy, `InventoryFill`: every loop unloads at
+  **80% of the capacity** instead of 100% (`GatheringService.gatherUntil`
+  caps every target at `InventoryFill.target`; the quota gather, the
+  roaming-combat loot loop and the achievement gather bank at the threshold;
+  the production pass crafts then banks there). `BankService.withdraw`
+  deposits the bag first when it lacks a slot per requested item, so a
+  withdrawal can no longer die on a full bag.
+- **Regression tests:** `InventoryFillTest` (threshold and near-full edges),
+  `GatheringServiceTest` "gathering repeats until the bag reaches its unload
+  threshold", `BankServiceTest` "withdrawing into a full bag deposits the bag
+  first", `ProductionServiceTest` "without a craft goal the pass goes straight
+  from gathering to the bank".
+
 ## 2026-12-10 — The crafting ladder could not refine banked intermediates
 
 - **Symptom:** Renoir logged `cannot acquire the materials` for

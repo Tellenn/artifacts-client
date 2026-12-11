@@ -29,7 +29,7 @@ class GatheringServiceTest {
 	 * A [GameApi] whose every gathering call drops one ore into a new slot —
 	 * the game's unstacked inventory — so the character fills slot by slot.
 	 */
-	private fun gameApi(): Pair<GameApi, MutableList<String>> {
+	private fun gameApi(bag: Int = capacity): Pair<GameApi, MutableList<String>> {
 		val requests = mutableListOf<String>()
 		var harvested = 0
 		val engine = MockEngine { request ->
@@ -55,7 +55,7 @@ class GatheringServiceTest {
 										inventory = (0 until harvested).map {
 											InventorySlot(slot = it, code = "copper_ore", quantity = 1)
 										},
-									).copy(inventoryMaxItems = capacity),
+									).copy(inventoryMaxItems = bag),
 								),
 							),
 						),
@@ -70,14 +70,24 @@ class GatheringServiceTest {
 	}
 
 	@Test
-	fun `gathering repeats until the inventory is full`() = runTest {
+	fun `gathering repeats until the bag reaches its unload threshold`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
 
-		val after = GatheringService(gameApi).gatherUntilFull(character)
+		val after = GatheringService(gameApi).gatherUntilNearFull(character)
 
-		assertEquals(capacity, requests.size, "one harvest per free slot, stopping at capacity")
-		assertEquals(capacity, after.inventory.size)
+		assertEquals(InventoryFill.target(character), requests.size, "one harvest per slot up to the threshold, never the full bag")
+		assertEquals(InventoryFill.target(character), after.inventory.size)
+	}
+
+	@Test
+	fun `the unload threshold is 80 percent of the bag`() = runTest {
+		val (gameApi, requests) = gameApi(bag = 10)
+		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = 10)
+
+		GatheringService(gameApi).gatherUntilNearFull(character)
+
+		assertEquals(8, requests.size, "10 slots at 80% = 8, leaving two slots of margin")
 	}
 
 	@Test
@@ -85,20 +95,20 @@ class GatheringServiceTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
 
-		val after = GatheringService(gameApi).gatherUntil(character, target = 2)
+		val after = GatheringService(gameApi).gatherUntil(character, target = 1)
 
-		assertEquals(2, requests.size, "stops at the target even though a slot is still free")
-		assertEquals(2, after.inventory.size)
+		assertEquals(1, requests.size, "stops at the target even though slots are still free")
+		assertEquals(1, after.inventory.size)
 	}
 
 	@Test
-	fun `a target at or above capacity behaves like until-full`() = runTest {
+	fun `a target at or above capacity is capped at the unload threshold`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
 
 		GatheringService(gameApi).gatherUntil(character, target = capacity + 5)
 
-		assertEquals(capacity, requests.size, "the target can never overfill the bag")
+		assertEquals(InventoryFill.target(character), requests.size, "the target can never push past the threshold")
 	}
 
 	@Test
@@ -109,7 +119,7 @@ class GatheringServiceTest {
 			inventory = (0 until capacity).map { InventorySlot(slot = it, code = "copper_ore", quantity = 1) },
 		).copy(inventoryMaxItems = capacity)
 
-		val after = GatheringService(gameApi).gatherUntilFull(character)
+		val after = GatheringService(gameApi).gatherUntilNearFull(character)
 
 		assertTrue(requests.isEmpty(), "no harvest should fire when the bag is already full")
 		assertSame(character, after)
@@ -124,9 +134,9 @@ class GatheringServiceTest {
 			inventory = (0 until capacity).map { InventorySlot(slot = it, code = "", quantity = 0) },
 		).copy(inventoryMaxItems = capacity)
 
-		val after = GatheringService(gameApi).gatherUntilFull(character)
+		val after = GatheringService(gameApi).gatherUntilNearFull(character)
 
-		assertEquals(capacity, requests.size, "one harvest per free slot")
-		assertEquals(capacity, after.inventory.count { it.isOccupied })
+		assertEquals(InventoryFill.target(character), requests.size, "one harvest per slot up to the threshold")
+		assertEquals(InventoryFill.target(character), after.inventory.count { it.isOccupied })
 	}
 }

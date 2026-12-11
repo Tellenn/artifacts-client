@@ -333,13 +333,13 @@ class StarterJobsTest {
 				"maps",
 				"my/Aerith/action/move",
 				"my/Aerith/action/gathering",
-				"my/Aerith/action/gathering",
 				"maps",
 				"my/Aerith/action/move",
 				"my/Aerith/action/bank/deposit/item",
 			),
 			requests.map { it.first },
-			"no recipe lookup, no workshop walk, no crafting — straight from the field to the bank",
+			"no recipe lookup, no workshop walk, no crafting — straight from the field to the bank, " +
+				"after one gather (80% of the 2-slot bag rounds down to 1)",
 		)
 	}
 

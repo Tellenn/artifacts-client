@@ -1,6 +1,8 @@
 package com.tellenn.artifacts.engine
 
+import com.tellenn.artifacts.api.CharacterSnapshots
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.services.InventoryFill
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -11,10 +13,11 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * One unit of delegated gathering work: produce [quantity] units of
- * [itemCode] for [requester], banked by [recipient]. Chunks are small (≤
- * [InterCharacterBus.CHUNK_UNITS] units) so the work is split finely, and
- * their whole lifecycle — open, locked with owner and banked progress — is
- * observable through [InterCharacterBus.queue].
+ * [itemCode] for [requester], banked by [recipient]. Chunks are one bag each
+ * (≤ the recipient's unload threshold, [InterCharacterBus.CHUNK_UNITS] before
+ * its first snapshot) so the work is split finely and a gatherer can bank one
+ * chunk per pass, and their whole lifecycle — open, locked with owner and
+ * banked progress — is observable through [InterCharacterBus.queue].
  */
 data class WorkChunk(
 	val id: Long,
@@ -79,10 +82,12 @@ data class GroupUpCall(
  * to bank, and every chunk's state is observable.
  *
  * Semantics (see docs/roadmap.md #4):
- * - **Chunked** — a need of N units becomes chunks of ≤[CHUNK_UNITS];
- *   [queueWork] *reconciles*: it replaces the need's OPEN chunks with the
- *   current shortfall (stale open work evaporates) and never touches
- *   LOCKED chunks — in-flight work is bounded by one chunk.
+ * - **Chunked** — a need of N units becomes chunks of at most one bag each
+ *   ([chunkUnitsFor]: the recipient's unload threshold from its snapshot,
+ *   [CHUNK_UNITS] before any snapshot is known); [queueWork] *reconciles*: it
+ *   replaces the need's OPEN chunks with the current shortfall (stale open
+ *   work evaporates) and never touches LOCKED chunks — in-flight work is
+ *   bounded by one chunk.
  * - **Locked on claim** — a gatherer works one chunk at a time, reporting
  *   banked units per pass ([banked]); the chunk completes (and the lock
  *   releases) when the quantity is banked. [lockedBy] continues an
@@ -99,6 +104,12 @@ data class GroupUpCall(
 @Service
 class InterCharacterBus(
 	private val interrupts: InterruptFlag = InterruptFlag(),
+	/**
+	 * The crew's last known character snapshots: chunk sizes follow the
+	 * recipient's bag. Optional so tests and standalone harnesses stay
+	 * snapshot-free (the legacy fixed size then applies).
+	 */
+	private val snapshots: CharacterSnapshots? = null,
 ) {
 
 	private val log = LoggerFactory.getLogger(InterCharacterBus::class.java)
@@ -135,8 +146,9 @@ class InterCharacterBus(
 			mailbox.removeAll { it.requester == requester && it.itemCode == itemCode && it.state == ChunkState.OPEN }
 
 			var open = quantity - inFlight
+			val chunkUnits = chunkUnitsFor(recipient)
 			while (open > 0) {
-				val chunkSize = minOf(open, CHUNK_UNITS)
+				val chunkSize = minOf(open, chunkUnits)
 				val chunk = WorkChunk(
 					id = nextId.incrementAndGet(),
 					recipient = recipient,
@@ -350,8 +362,16 @@ class InterCharacterBus(
 		}
 	}
 
+	/**
+	 * Units one chunk of [recipient]'s work may hold: its unload threshold
+	 * (one gather pass, [InventoryFill.target]), or [CHUNK_UNITS] when no
+	 * snapshot of it is known yet (or the snapshot has no usable bag size).
+	 */
+	private fun chunkUnitsFor(recipient: String): Int =
+		snapshots?.get(recipient)?.let { InventoryFill.target(it) }?.takeIf { it > 0 } ?: CHUNK_UNITS
+
 	companion object {
-		/** One chunk is at most 80 units — several bags' worth, split finely enough to bound over-supply. */
+		/** Fallback chunk size before the recipient's bag is known: 80 units. */
 		const val CHUNK_UNITS: Int = 80
 
 		/** A chunk's lifetime, pruned lazily: a moved-on requester (or dead loop) leaves no ghosts. */
