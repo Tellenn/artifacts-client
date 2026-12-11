@@ -126,6 +126,19 @@ class GatheringServiceTest {
 	}
 
 	@Test
+	fun `a stacked bag counts units, not slots`() = runTest {
+		val (gameApi, requests) = gameApi(bag = 100)
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = listOf(InventorySlot(slot = 0, code = "copper_ore", quantity = 95)),
+		).copy(inventoryMaxItems = 100)
+
+		GatheringService(gameApi).gatherUntilNearFull(character)
+
+		assertTrue(requests.isEmpty(), "95 units in one slot is 95% of a 100-unit bag: no harvest may fire")
+	}
+
+	@Test
 	fun `listed empty slots are free space, not a full bag`() = runTest {
 		val (gameApi, requests) = gameApi()
 		// The live API lists every slot; all-empty ones must not read as "inventory full".

@@ -86,11 +86,18 @@ class ResourceProductionTest {
 	 */
 	private val hunts = mutableListOf<String>()
 
+	private data class Scripted(
+		val production: ResourceProduction,
+		val bus: InterCharacterBus,
+		val requests: MutableList<String>,
+		val bank: MutableMap<String, Int>,
+	)
+
 	private fun script(
 		initialBank: Map<String, Int> = emptyMap(),
 		craftingLevel: Int = 1,
 		resourceLevel: Int = 1,
-	): Triple<ResourceProduction, InterCharacterBus, MutableList<String>> {
+	): Scripted {
 		val requests = mutableListOf<String>()
 		val bankStock = initialBank.toMutableMap()
 		val treeResource = ashTreeResource.copy(level = resourceLevel)
@@ -259,7 +266,7 @@ class ResourceProductionTest {
 			CraftingBenchmark { craftingLevel },
 			HuntFallback { character -> hunts += character.name; character },
 		)
-		return Triple(resourceProduction, bus, requests)
+		return Scripted(resourceProduction, bus, requests, bankStock)
 	}
 
 	private val defaultSpec = ResourceProduction.Spec(
@@ -365,6 +372,19 @@ class ResourceProductionTest {
 		assertEquals(1, requests.count { it == "my/Kepo/action/crafting" }, "one bounded batch is refined")
 		assertEquals(1, requests.count { it == "my/Kepo/action/bank/withdraw/item" }, "the wood comes from the bank, not the tree")
 		assertTrue(requests.contains("my/Kepo/action/bank/deposit/item"), "the planks are banked")
+	}
+
+	@Test
+	fun `the refine batch never withdraws more than the bag holds`() = runTest {
+		val scripted = script(initialBank = mapOf("ash_wood" to 12))
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(
+			mapOf("ash_wood" to 7, "ash_plank" to 5),
+			scripted.bank,
+			"one 5-unit bag refines 5 planks; the 7 leftover wood stay banked for the next pass",
+		)
 	}
 
 	@Test

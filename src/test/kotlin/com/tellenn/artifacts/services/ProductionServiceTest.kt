@@ -83,6 +83,11 @@ class ProductionServiceTest {
 				path == "my/Kepo/action/move" -> {
 					val target = moveTargets[moves]
 					moves++
+					// A move to the bank keeps the 20-unit bag the bank flows
+					// assume; the work position keeps the test's 5-unit bag so
+					// gathering stops at 80%.
+					val destination = (request.body as? TextContent)?.text.orEmpty()
+					val maxItems = if ("\"x\":${bank.x},\"y\":${bank.y}" in destination) 20 else capacity
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(MoveActionData.serializer()),
@@ -91,7 +96,11 @@ class ProductionServiceTest {
 									cooldown = cooldown(),
 									destination = target,
 									path = emptyList(),
-									character = at(target, sampleCharacter(name = "Kepo", inventory = carrying)),
+									character = at(
+										target,
+										sampleCharacter(name = "Kepo", inventory = carrying),
+										maxItems = maxItems,
+									),
 								),
 							),
 						),
@@ -180,7 +189,7 @@ class ProductionServiceTest {
 								cooldown = cooldown(),
 								items = emptyList(),
 								bank = listOf(SimpleItem(code = "copper", quantity = 6)),
-								character = at(bank, sampleCharacter(name = "Kepo")),
+								character = at(bank, sampleCharacter(name = "Kepo"), maxItems = 20),
 							),
 						),
 					),
@@ -194,7 +203,7 @@ class ProductionServiceTest {
 								cooldown = cooldown(),
 								items = emptyList(),
 								bank = listOf(SimpleItem(code = "copper_dagger", quantity = 1)),
-								character = at(bank, sampleCharacter(name = "Kepo")),
+								character = at(bank, sampleCharacter(name = "Kepo"), maxItems = 20),
 							),
 						),
 					),
@@ -366,6 +375,33 @@ class ProductionServiceTest {
 	}
 
 	@Test
+	fun `a bank craft never withdraws more materials than the bag holds`() = runTest {
+		val (gameApi, requests) = gameApi(copperCost = 3)
+		val character = sampleCharacter(name = "Kepo")
+		val production = ProductionService(
+			MovementService(gameApi, emptyWorld()),
+			GatheringService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			CraftService(gameApi),
+			RecyclingService(gameApi),
+		)
+
+		// 10 daggers would need 30 copper; the 20-unit bag fits 6 (18 copper).
+		production.craftFromBank(character, "copper_dagger", quantity = 10)
+
+		assertEquals(
+			"""[{"code":"copper","quantity":18}]""",
+			requests.first { it.first == "my/Kepo/action/bank/withdraw/item" }.second,
+			"the withdrawal is capped to what the bag holds, not the whole recipe",
+		)
+		assertEquals(
+			"""{"code":"copper_dagger","quantity":6}""",
+			requests.first { it.first == "my/Kepo/action/crafting" }.second,
+			"only the materials actually withdrawn are crafted",
+		)
+	}
+
+	@Test
 	fun `without a craft goal the pass goes straight from gathering to the bank`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
@@ -408,9 +444,9 @@ class ProductionServiceTest {
 		access = MapAccess(type = MapAccessType.STANDARD),
 	)
 
-	/** Places [character] on [tile]; every scripted character carries the test's 3-slot bag. */
-	private fun at(tile: GameMap, character: Character) =
-		character.copy(x = tile.x, y = tile.y, mapId = tile.mapId, inventoryMaxItems = capacity)
+	/** Places [character] on [tile]; every scripted character carries the test's 5-slot bag unless [maxItems] says otherwise. */
+	private fun at(tile: GameMap, character: Character, maxItems: Int = capacity) =
+		character.copy(x = tile.x, y = tile.y, mapId = tile.mapId, inventoryMaxItems = maxItems)
 
 	private fun cooldown() = Cooldown(
 		totalSeconds = 1,

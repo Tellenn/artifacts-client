@@ -6,6 +6,35 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-11 — Withdrawals bigger than the bag kept the gatherers idling on 497
+
+- **Symptom:** Kepo, Renoir and Tellenn retried every 10 minutes with
+  `497 The character's inventory is full.` on
+  `my/{Kepo,Tellenn,Renoir}/action/bank/withdraw/item` — Kepo withdrew 200
+  `ash_wood`, Tellenn 110 `copper_ore`, Renoir 130 `ash_wood`, more than
+  their entire bag (100/100/110 `inventory_max_items`). They stayed parked
+  at the bank, never moving on.
+- **Root cause:** the bag capacity is counted in **item units**: a slot
+  stacks a quantity, and `inventory_max_items` caps the summed quantities.
+  `InventoryFill` counted *occupied slots*, so a bag holding one big stack
+  read as nearly empty: the 80% unload never triggered, `BankService.makeRoom`
+  thought a multi-stack withdrawal needed a single slot, and the refine/craft
+  batches requested whole recipe quantities (20 planks = 200 wood) that can
+  never fit.
+- **Fix:** `InventoryFill` counts carried units; `BankService.withdraw`
+  deposits the bag when the requested units don't fit and fails loudly
+  before the API call when they can never fit; `ProductionService.craftFromBank`
+  caps the batch to the bag and withdraws only the material shortfall;
+  `ResourceProduction.refineFromBank` bounds its batch by the bag too, and
+  the remaining capacity checks (`ConsumableStockService`,
+  `CraftProgressionService`) use the same unit metric.
+- **Regression tests:** `InventoryFillTest` "a stack counts its whole
+  quantity against the capacity", `BankServiceTest` "a withdrawal larger than
+  the bag fails before the API call", `ProductionServiceTest` "a bank craft
+  never withdraws more materials than the bag holds", `ResourceProductionTest`
+  "the refine batch never withdraws more than the bag holds",
+  `GatheringServiceTest` "a stacked bag counts units, not slots".
+
 ## 2026-12-11 — Full bags fed a 497 retry loop across the crew
 
 - **Symptom:** `api_errors` held 379 documents in two days, dominated by

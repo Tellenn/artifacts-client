@@ -12,6 +12,7 @@ import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.HuntFallback
+import com.tellenn.artifacts.services.InventoryFill
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
@@ -99,9 +100,12 @@ class ResourceProduction(
 		if (character.craftLevel(skill) < (recipe.level ?: 0)) return false
 		val covered = recipe.items.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: 0
 		if (covered <= 0) return false
-		val free = character.inventoryMaxItems - character.inventory.count { it.isOccupied }
-		if (free < recipe.items.size + 1) return false
-		val quantity = minOf(covered, REFINE_BATCH)
+		// One batch must fit the bag in item units: the materials are withdrawn
+		// at once, and the products replace them.
+		val perProduct = recipe.items.sumOf { it.quantity }
+		val byBag = InventoryFill.freeSlots(character) / perProduct
+		if (byBag <= 0) return false
+		val quantity = minOf(covered, REFINE_BATCH, byBag)
 		log.info("{} refines {} ×\"{}\" from the bank before gathering.", character.name, quantity, product)
 		production.craftFromBank(character, product, quantity)
 		return true

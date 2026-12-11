@@ -48,4 +48,16 @@ class InventoryFillTest {
 		assertEquals(3, InventoryFill.occupied(half))
 		assertEquals(7, InventoryFill.freeSlots(half))
 	}
+
+	@Test
+	fun `a stack counts its whole quantity against the capacity`() {
+		val stacked = sampleCharacter(
+			name = "Kepo",
+			inventory = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 95)),
+		).copy(inventoryMaxItems = 100)
+
+		assertEquals(95, InventoryFill.occupied(stacked), "one slot can hold a whole stack of units")
+		assertEquals(5, InventoryFill.freeSlots(stacked))
+		assertTrue(InventoryFill.isNearFull(stacked), "95 of 100 units is past the 80% threshold")
+	}
 }

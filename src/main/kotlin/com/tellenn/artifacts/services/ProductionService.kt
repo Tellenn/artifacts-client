@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
 /**
@@ -37,6 +38,8 @@ class ProductionService(
 	private val craft: CraftService,
 	private val recycling: RecyclingService,
 ) {
+
+	private val log = LoggerFactory.getLogger(ProductionService::class.java)
 
 	/** What to craft after gathering, if anything. */
 	data class CraftSpec(
@@ -136,11 +139,17 @@ class ProductionService(
 		character.inventory.filter { it.isOccupied && it.code == itemCode }.sumOf { it.quantity }
 
 	/**
-	 * Bank-first crafting (the deferred #8 follow-up): withdraw the recipe's
-	 * full materials at the nearest bank, craft [quantity] of [itemCode] at
-	 * the matching workshop, then bank the products and the leftovers. The
-	 * caller owns the material check — the bank must actually hold the
-	 * materials, or the withdraw fails as a game error.
+	 * Bank-first crafting (the deferred #8 follow-up): withdraw what the
+	 * recipe still lacks at the nearest bank, craft [itemCode] at the matching
+	 * workshop, then bank the products and the leftovers. The caller owns the
+	 * material check — the bank must actually hold the materials, or the
+	 * withdraw fails as a game error.
+	 *
+	 * The batch is capped by the bag: materials are counted in item units
+	 * (the game's capacity), so a quantity whose shortfall does not fit is
+	 * reduced instead of earning a 497; a single craft that cannot fit an
+	 * empty bag fails loudly. Only the shortfall against what the character
+	 * already carries is withdrawn.
 	 *
 	 * With [recycle] the products are broken down at the same workshop
 	 * before banking (roadmap #16): the reclaimed materials go back to the
@@ -156,17 +165,49 @@ class ProductionService(
 	): Character {
 		val recipe = craft.recipe(itemCode)
 		var current = movement.moveToNearest(character, MapContentType.BANK)
-		current = bank.withdraw(current, craft.materials(recipe, quantity))
-		val recyclePlan = if (recycle) recycling.plan(current, itemCode, quantity) else null
+		val batch = fitQuantity(current, recipe, itemCode, quantity)
+		val shortfall = missingMaterials(current, recipe, batch)
+		if (shortfall.isNotEmpty()) current = bank.withdraw(current, shortfall)
+		val recyclePlan = if (recycle) recycling.plan(current, itemCode, batch) else null
 		recyclePlan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
 		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
-		current = craft.craft(current, itemCode, quantity)
+		current = craft.craft(current, itemCode, batch)
 		if (recyclePlan != null) {
-			current = recycling.recycle(current, itemCode, quantity, enhanced = recyclePlan.enhanced)
+			current = recycling.recycle(current, itemCode, batch, enhanced = recyclePlan.enhanced)
 		}
 		current = movement.moveToNearest(current, MapContentType.BANK)
 		return bank.depositAll(current)
 	}
+
+	/**
+	 * The largest quantity ≤ [quantity] whose material shortfall fits the
+	 * bag, in item units. The requested quantity is kept when it fits;
+	 * otherwise the bag's free units bound the batch (ignoring carried
+	 * materials is conservative and always safe). A single craft that cannot
+	 * fit fails loudly instead of the game's 497.
+	 */
+	private fun fitQuantity(character: Character, recipe: Craft, itemCode: String, quantity: Int): Int {
+		val free = InventoryFill.freeSlots(character)
+		if (missingMaterials(character, recipe, quantity).sumOf { it.quantity } <= free) return quantity
+		val perCraft = recipe.items.sumOf { it.quantity }
+		val fits = free / perCraft
+		check(fits > 0) {
+			"Cannot craft \"$itemCode\" on \"${character.name}\": one craft needs $perCraft material unit(s), " +
+				"the bag has $free free."
+		}
+		log.warn(
+			"{}: crafting {} ×\"{}\" instead of {} — the bag holds room for one batch at a time.",
+			character.name, fits, itemCode, quantity,
+		)
+		return fits
+	}
+
+	/** What the recipe still lacks for [quantity] crafts, per code, against what [character] carries. */
+	private fun missingMaterials(character: Character, recipe: Craft, quantity: Int): List<SimpleItem> =
+		craft.materials(recipe, quantity).mapNotNull { want ->
+			val missing = want.quantity - carried(character, want.code)
+			if (missing > 0) SimpleItem(code = want.code, quantity = missing) else null
+		}
 
 	/**
 	 * Fail loudly before crafting when the inventory misses part of [needed]

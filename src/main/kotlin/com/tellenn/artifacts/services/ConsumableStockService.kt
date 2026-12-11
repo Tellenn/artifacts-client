@@ -232,9 +232,8 @@ class ConsumableStockService(
 			.groupBy({ it.code }, { it.quantity })
 			.mapValues { (_, quantities) -> quantities.sum() }
 
-	/** Free inventory slots (the bag is counted in stacks, as everywhere else). */
-	private fun freeSlots(character: Character): Int =
-		(character.inventoryMaxItems - character.inventory.count { it.isOccupied }).coerceAtLeast(0)
+	/** Free inventory units (the bag is counted in item units, as everywhere else). */
+	private fun freeSlots(character: Character): Int = InventoryFill.freeSlots(character)
 
 	companion object {
 		/** Teleport potions of each kind a character keeps for travel. */

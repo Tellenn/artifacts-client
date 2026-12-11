@@ -68,10 +68,11 @@ class BankService(
 
 	/**
 	 * Take [items] from the bank into the character's inventory. When the bag
-	 * lacks a slot per withdrawn code, the carried inventory is deposited
+	 * lacks room for the withdrawn units, the carried inventory is deposited
 	 * first (gold and [keep] stay): a withdraw on a full bag is the 497 the
-	 * loops kept retrying, and the character is at the bank anyway. Returns
-	 * the post-withdraw character.
+	 * loops kept retrying, and the character is at the bank anyway. A request
+	 * larger than the bag can ever hold fails loudly here, before the API
+	 * call. Returns the post-withdraw character.
 	 */
 	suspend fun withdraw(character: Character, items: List<SimpleItem>, keep: Set<String> = emptySet()): Character {
 		val ready = makeRoom(character, items, keep)
@@ -103,14 +104,21 @@ class BankService(
 	}
 
 	/**
-	 * [character] with its bag deposited when it has no room for [items] (one
-	 * slot per withdrawn code); the snapshot untouched otherwise. Gold and
+	 * [character] with its bag deposited when it has no room for [items]
+	 * (counted in item units, the game's capacity); the snapshot untouched
+	 * otherwise. After making room, a request the bag still cannot hold fails
+	 * loudly: sending it would only earn a 497 and a retry loop. Gold and
 	 * [keep] are left on the character.
 	 */
 	private suspend fun makeRoom(character: Character, items: List<SimpleItem>, keep: Set<String>): Character {
-		val needed = items.count { it.quantity > 0 }
+		val needed = items.sumOf { it.quantity }
 		if (InventoryFill.freeSlots(character) >= needed) return character
-		return depositAll(character, depositGold = false, keep = keep)
+		val ready = depositAll(character, depositGold = false, keep = keep)
+		check(InventoryFill.freeSlots(ready) >= needed) {
+			"Cannot withdraw $needed unit(s) on \"${ready.name}\": the bag holds " +
+				"${InventoryFill.occupied(ready)} of ${ready.inventoryMaxItems}."
+		}
+		return ready
 	}
 
 	private suspend fun repairState() {

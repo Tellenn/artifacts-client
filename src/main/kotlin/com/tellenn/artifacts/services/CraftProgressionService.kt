@@ -395,7 +395,7 @@ class CraftProgressionService(
 
 			current = movement.moveToNearest(current, contentCode = resource.code)
 			var units = current.unitsOf(code)
-			while (units < quantity && current.inventory.count { it.isOccupied } < current.inventoryMaxItems) {
+			while (units < quantity && InventoryFill.freeSlots(current) > 0) {
 				current = gathering.gather(current)
 				units = current.unitsOf(code)
 			}

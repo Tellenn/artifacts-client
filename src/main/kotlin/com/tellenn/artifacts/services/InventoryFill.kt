@@ -4,32 +4,34 @@ import com.tellenn.artifacts.api.model.character.Character
 
 /**
  * The bag-fill policy every loop shares: a character unloads at
- * [UNLOAD_PERCENT] of its capacity instead of squeezing the last slot, so no
+ * [UNLOAD_PERCENT] of its capacity instead of squeezing the last unit, so no
  * action ever fires on a bag the game then rejects (497 "inventory is full")
  * and there is always room for the action's output (a craft's product, a
  * fight's loot, a bank withdrawal).
  *
- * The "unload" is the job's own end-of-pass routine: process what can be
- * processed (craft), then store everything at the bank. Slots are counted as
- * occupied stacks ([com.tellenn.artifacts.api.model.shared.InventorySlot.isOccupied]) —
- * the live API lists empty slots too, they are free space.
+ * Capacity is counted in **item units**, not slots: the live API stacks many
+ * units in one slot (a slot carries a quantity) and `inventory_max_items`
+ * caps the summed quantities a character carries. Counting occupied slots
+ * under-reported a bag full of stacks, so the unload never triggered and the
+ * next action hit the game's 497.
  */
 object InventoryFill {
 
 	/** The fill percentage that triggers an unload trip. */
 	const val UNLOAD_PERCENT: Int = 80
 
-	/** Occupied inventory slots (empty listed slots are free space). */
-	fun occupied(character: Character): Int = character.inventory.count { it.isOccupied }
+	/** Carried item units: the summed quantities of the occupied slots. */
+	fun occupied(character: Character): Int =
+		character.inventory.filter { it.isOccupied }.sumOf { it.quantity }
 
-	/** Free inventory slots. */
+	/** Free item units in the bag. */
 	fun freeSlots(character: Character): Int =
 		(character.inventoryMaxItems - occupied(character)).coerceAtLeast(0)
 
 	/**
-	 * The occupied-slot count that triggers an unload: [UNLOAD_PERCENT] of the
-	 * capacity, never zero and never the whole bag when more than one slot
-	 * exists (a craft or a fight still needs room to put its output).
+	 * The carried-unit count that triggers an unload: [UNLOAD_PERCENT] of the
+	 * capacity, never zero and never the whole bag when more than one unit
+	 * fits (a craft or a fight still needs room to put its output).
 	 */
 	fun target(character: Character): Int {
 		val capacity = character.inventoryMaxItems

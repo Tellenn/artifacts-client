@@ -183,6 +183,20 @@ class BankServiceTest {
 	}
 
 	@Test
+	fun `a withdrawal larger than the bag fails before the API call`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = 100)
+
+		val failure = assertFailsWith<IllegalStateException> {
+			BankService(gameApi, PassthroughBankState(gameApi))
+				.withdraw(character, listOf(SimpleItem(code = "ash_wood", quantity = 200)))
+		}
+
+		assertTrue(requests.isEmpty(), "no API call may fire for a withdrawal the bag can never hold")
+		assertTrue("200" in failure.message!! && "100" in failure.message!!, "the failure names the request and the capacity: ${failure.message}")
+	}
+
+	@Test
 	fun `withdrawing with room leaves the bag alone`() = runTest {
 		val (gameApi, requests) = gameApi()
 		val character = sampleCharacter(
