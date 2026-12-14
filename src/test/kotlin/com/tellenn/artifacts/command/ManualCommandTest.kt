@@ -72,4 +72,19 @@ class ManualCommandTest {
 			ManualCommand(code = "copper_ore", character = " ").validated(ManualOrder.GATHER)
 		}
 	}
+
+	@Test
+	fun `the objective detail summarizes only the fields the order uses`() {
+		assertEquals("copper_ore ×100", ManualCommand(code = "copper_ore", quantity = 100).objectiveDetail())
+		assertEquals("chicken", ManualCommand(monster = "chicken").objectiveDetail())
+		assertEquals(
+			"buy #42 ×5",
+			ManualCommand(action = GeAction.BUY, orderId = "42", quantity = 5).objectiveDetail(),
+		)
+		assertEquals(
+			"create_sell copper_dagger ×2 @15",
+			ManualCommand(action = GeAction.CREATE_SELL, code = "copper_dagger", quantity = 2, price = 15).objectiveDetail(),
+		)
+		assertEquals("", ManualCommand().objectiveDetail())
+	}
 }

@@ -78,6 +78,21 @@ data class ManualCommand(
 		}
 		return this
 	}
+
+	/**
+	 * A short one-line summary of the order's target for the objective label
+	 * (roadmap #23): the action, item / monster / NPC, order id and quantity,
+	 * whichever the order uses.
+	 */
+	fun objectiveDetail(): String = listOfNotNull(
+		action?.name?.lowercase(),
+		code,
+		monster,
+		npc,
+		orderId?.let { "#$it" },
+		quantity?.let { "×$it" },
+		price?.let { "@$it" },
+	).joinToString(" ")
 }
 
 /** The manual order kinds (roadmap #12) — one per manual errand the crew can be sent on. */

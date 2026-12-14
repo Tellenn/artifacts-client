@@ -2,10 +2,15 @@ package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.api.ApiErrorReport
+import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.realtime.CharacterSnapshotStore
+import com.tellenn.artifacts.bank.BankState
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.observability.ApiErrorRecord
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.WorldEventRecord
 import com.tellenn.artifacts.realtime.WorldEventStore
+import com.tellenn.artifacts.support.sampleCharacter
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.`when`
@@ -35,6 +40,15 @@ class ReportControllerTest @Autowired constructor(
 
 	@MockitoBean
 	private lateinit var apiErrorStore: ApiErrorStore
+
+	@MockitoBean
+	private lateinit var catalog: CatalogCache
+
+	@MockitoBean
+	private lateinit var bankState: BankState
+
+	@Autowired
+	private lateinit var snapshots: CharacterSnapshotStore
 
 	@Test
 	fun `the queue endpoint serves the work chunks with their locks`() {
@@ -145,8 +159,25 @@ class ReportControllerTest @Autowired constructor(
 			jsonPath("$.characters[0].name") { value("Kepo") }
 			jsonPath("$.characters[0].role") { value("WOODWORKER") }
 			jsonPath("$.characters[0].loopRunning") { value(false) }
+			jsonPath("$.characters[0].objective") { value("Au repos") }
 			jsonPath("$.characters[4].name") { value("Tellenn") }
 			jsonPath("$.characters[4].role") { value("MINER") }
+		}
+	}
+
+	@Test
+	fun `the objectives endpoint serves one labelled entry per crew member`() {
+		mockMvc.get("/report/objectives") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$.length()") { value(5) }
+			jsonPath("$[0].character") { value("Kepo") }
+			jsonPath("$[0].kind") { value("IDLE") }
+			jsonPath("$[0].label") { value("Au repos") }
+			jsonPath("$[0].updatedAt") { doesNotExist() }
+			jsonPath("$[4].character") { value("Tellenn") }
 		}
 	}
 
@@ -158,6 +189,87 @@ class ReportControllerTest @Autowired constructor(
 			status { isOk() }
 			content { contentType(MediaType.APPLICATION_JSON) }
 			content { json("""{"run":null}""") }
+		}
+	}
+
+	@Test
+	fun `the bank endpoint serves gold and the biggest stacks first`() = runBlocking {
+		`when`(bankState.gold()).thenReturn(1234)
+		`when`(bankState.contents()).thenReturn(mapOf("copper" to 5, "iron" to 9))
+
+		mockMvc.get("/report/bank") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$.gold") { value(1234) }
+			jsonPath("$.items.length()") { value(2) }
+			jsonPath("$.items[0].code") { value("iron") }
+			jsonPath("$.items[0].quantity") { value(9) }
+			jsonPath("$.items[1].code") { value("copper") }
+		}
+		Unit
+	}
+
+	@Test
+	fun `the items endpoint serves the cached catalog with code and type filters`() = runBlocking {
+		`when`(catalog.items()).thenReturn(
+			listOf(
+				Item(name = "Copper ore", code = "copper_ore", level = 1, type = "resource", subtype = "ore", description = "", tradeable = true),
+				Item(name = "Copper bar", code = "copper_bar", level = 1, type = "resource", subtype = "bar", description = "", tradeable = true),
+				Item(name = "Sword", code = "sword", level = 3, type = "weapon", subtype = "", description = "", tradeable = true),
+			),
+		)
+
+		mockMvc.get("/report/items") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$.length()") { value(3) }
+			jsonPath("$[0].code") { value("copper_bar") }
+		}
+
+		mockMvc.get("/report/items?code=copper_ore") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			jsonPath("$.length()") { value(1) }
+			jsonPath("$[0].name") { value("Copper ore") }
+		}
+
+		mockMvc.get("/report/items?type=resource") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			jsonPath("$.length()") { value(2) }
+		}
+		Unit
+	}
+
+	@Test
+	fun `the character detail endpoint serves the full snake_case snapshot`() {
+		snapshots.put(sampleCharacter("Kepo", gold = 77, x = 3, y = 4))
+
+		mockMvc.get("/report/characters/Kepo") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$.name") { value("Kepo") }
+			jsonPath("$.gold") { value(77) }
+			jsonPath("$.max_hp") { value(100) }
+			jsonPath("$.inventory_max_items") { value(20) }
+			jsonPath("$.x") { value(3) }
+		}
+	}
+
+	@Test
+	fun `the character detail endpoint is 404 outside the roster`() {
+		mockMvc.get("/report/characters/Nobody") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isNotFound() }
 		}
 	}
 }

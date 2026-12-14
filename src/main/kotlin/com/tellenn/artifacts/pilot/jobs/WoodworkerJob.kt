@@ -18,6 +18,8 @@ class WoodworkerJob(
 
 	override val role: CharacterRole = CharacterRole.WOODWORKER
 
+	override val passLabel: String = "bûcheronnage"
+
 	override suspend fun pass(name: String) = work.pass(name, SPEC)
 
 	companion object {

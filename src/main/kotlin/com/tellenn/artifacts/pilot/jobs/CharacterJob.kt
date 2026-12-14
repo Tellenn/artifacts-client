@@ -19,6 +19,13 @@ interface CharacterJob {
 	/** The role this job plays — the engine matches it to the roster. */
 	val role: CharacterRole
 
+	/**
+	 * A short label of what this job's pass works on, shown as the character's
+	 * objective (roadmap #23) while the pass runs. Generic by default; each job
+	 * makes it precise as it can.
+	 */
+	val passLabel: String get() = "travail"
+
 	/** One complete activity pass for the character [name]. */
 	suspend fun pass(name: String)
 }

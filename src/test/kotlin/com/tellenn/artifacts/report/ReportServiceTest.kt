@@ -2,9 +2,12 @@ package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.ApiErrorReport
+import com.tellenn.artifacts.api.CharacterSnapshots
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.bank.BankState
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
@@ -25,6 +28,7 @@ import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.observability.ApiErrorRecord
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.RaidEncounter
 import com.tellenn.artifacts.pilot.RaidPhase
 import com.tellenn.artifacts.pilot.RaidService
@@ -107,9 +111,15 @@ class ReportServiceTest {
 		activeEvents: ActiveEventState = ActiveEventState(),
 		apiErrors: ApiErrorStore = FakeApiErrorStore(),
 		raids: RaidService = mock(RaidService::class.java),
+		bankState: BankState = PassthroughBankState(gameApi),
+		catalog: CatalogCache = mock(CatalogCache::class.java),
+		snapshots: CharacterSnapshots = mock(CharacterSnapshots::class.java),
 	) = ReportService(
-		gameApi, bus, manager, BankService(gameApi, PassthroughBankState(gameApi)), store, activeEvents, apiErrors, raids,
-		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi))),
+		gameApi, bus, manager, BankService(gameApi, bankState), store, activeEvents, apiErrors, raids,
+		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, bankState)),
+		catalog,
+		snapshots,
+		ObjectiveService(ObjectiveTracker(), bus),
 	)
 
 	private fun raid() = Raid(
@@ -174,6 +184,7 @@ class ReportServiceTest {
 			val tellenn = status.characters.single { it.name == "Tellenn" }
 			assertTrue(tellenn.loopRunning, "the started loop shows as running")
 			assertEquals("MINER", tellenn.role)
+			assertEquals("Au repos", tellenn.objective, "nothing is running: the idle label")
 			status.characters.filter { it.name != "Tellenn" }.forEach {
 				assertFalse(it.loopRunning, "${it.name} was never started")
 			}
@@ -221,16 +232,25 @@ class ReportServiceTest {
 	}
 
 	@Test
-	fun `the bank view is the shared stock, biggest stacks first`() = runTest {
-		val views = service(
+	fun `the bank view is the shared stock with gold, biggest stacks first`() = runTest {
+		val state = object : BankState {
+			override suspend fun contents() = mapOf("copper_bar" to 4, "copper" to 30)
+			override suspend fun gold() = 1234
+			override suspend fun resync() = Unit
+			override suspend fun deposited(items: List<SimpleItem>, gold: Int) = Unit
+			override suspend fun withdrawn(items: List<SimpleItem>, gold: Int) = Unit
+		}
+		val view = service(
 			gameApi(emptyMap(), mapOf("copper_bar" to 4, "copper" to 30)),
 			InterCharacterBus(),
 			CharacterManager(),
+			bankState = state,
 		).bank()
 
+		assertEquals(1234, view.gold)
 		assertEquals(
 			listOf(BankItemView("copper", 30), BankItemView("copper_bar", 4)),
-			views,
+			view.items,
 		)
 	}
 

@@ -468,6 +468,23 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   on a 190-HP ally; 28 of 56 damage redirected by guard; 95 damage → 28 HP
   healed by vampiric strike).
 
+## CharacterObjective (front-end label)
+
+- **Represents:** what one crew member is working toward right now, as one
+  short label for the report front-end (roadmap #23). Local-only object, no
+  upstream counterpart.
+- **Shape:** `CharacterObjectiveView` (`character`, `kind`, `label`,
+  `updatedAt`) served by `GET /report/objectives`, the same label embedded per
+  loop in `GET /report/status`. `kind` is one of `MANUAL`, `WORK`, `RAID`,
+  `EVENT`, `JOB`, `IDLE` — resolution priority in that order.
+- **Sources:** `pilot/ObjectiveTracker` holds the published labels (manual
+  lane, raid run, event lane, job engine; one entry per character and kind,
+  cleared at pass end). `report/ObjectiveService` resolves them at read time
+  and derives `WORK` from the bus's locked chunk (item, requester,
+  `banked/quantity`). `IDLE` is the `Au repos` fallback with a null
+  `updatedAt`. Nothing is persisted.
+- **Status:** pinned for roadmap #23.
+
 ---
 
 ## Conventions for this file

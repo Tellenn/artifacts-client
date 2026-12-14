@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.boot.BootRoutine
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.pilot.CharacterInitializer
+import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
 import com.tellenn.artifacts.realtime.WorldListener
@@ -43,7 +44,8 @@ class EngineConfiguration {
 		bank: BankService,
 		equipment: EquipmentService,
 		interrupts: InterruptFlag,
-	): RaidService = RaidService(gameApi, movement, gear, combat, bank, equipment, interrupts)
+		objectives: ObjectiveTracker,
+	): RaidService = RaidService(gameApi, movement, gear, combat, bank, equipment, interrupts, objectives)
 
 	/**
 	 * The start-up routine (roadmap #1). Assembled only when explicitly

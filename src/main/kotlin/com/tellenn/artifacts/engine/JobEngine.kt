@@ -11,6 +11,8 @@ import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.remainingCooldown
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
+import com.tellenn.artifacts.pilot.ObjectiveKind
+import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -43,6 +45,7 @@ class JobEngine(
 	private val worldEvents: WorldEventPriority? = null,
 	private val endgame: com.tellenn.artifacts.pilot.achievements.EndgameService? = null,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
+	private val objectives: ObjectiveTracker? = null,
 ) {
 
 	/**
@@ -86,20 +89,28 @@ class JobEngine(
 					continue
 				}
 				// A live group-up makes this pass a group-up step, not the job's.
-				if (timedStep(definition, "group_up") { groupUp?.step(definition.name) == true }) {
+				if (timedStep(definition, "group_up") {
+						tracked(definition, "rassemblement") { groupUp?.step(definition.name) == true }
+					}
+				) {
 					attempt = 1
 					continue
 				}
 				// At max level the endgame owns the pass: achievements for everyone
 				// but the crafter (whose own job keeps crafting). Material work for
 				// the crafter was checked there and falls through to the job.
-				if (timedStep(definition, "endgame") { endgame?.step(definition.name) == true }) {
+				if (timedStep(definition, "endgame") {
+						tracked(definition, "fin de partie") { endgame?.step(definition.name) == true }
+					}
+				) {
 					attempt = 1
 					continue
 				}
 				timedStep(definition, "job") {
-					job.pass(definition.name)
-					true
+					tracked(definition, job.passLabel) {
+						job.pass(definition.name)
+						true
+					}
 				}
 				attempt = 1
 			} catch (interrupted: PassInterrupted) {
@@ -154,6 +165,24 @@ class JobEngine(
 			throw failure
 		} finally {
 			metrics.pass(definition.name, kind, outcome, (System.nanoTime() - startedAt).nanoseconds)
+		}
+	}
+
+	/**
+	 * Runs one pass step under the character's objective label (roadmap #23):
+	 * published for the duration of the step and cleared afterwards, so a
+	 * stale label never lingers past its pass.
+	 */
+	private suspend fun tracked(
+		definition: CharacterDefinition,
+		label: String,
+		block: suspend () -> Boolean,
+	): Boolean {
+		objectives?.publish(definition.name, ObjectiveKind.JOB, "${definition.role.label} : $label")
+		try {
+			return block()
+		} finally {
+			objectives?.clear(definition.name, ObjectiveKind.JOB)
 		}
 	}
 

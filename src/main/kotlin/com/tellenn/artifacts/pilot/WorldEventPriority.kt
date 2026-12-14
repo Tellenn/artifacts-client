@@ -67,6 +67,7 @@ class WorldEventPriority(
 	private val interrupts: InterruptFlag,
 	private val activeEvents: ActiveEventState,
 	private val trading: MerchantTradingService,
+	private val objectives: ObjectiveTracker? = null,
 ) {
 
 	private val log = LoggerFactory.getLogger(WorldEventPriority::class.java)
@@ -96,6 +97,7 @@ class WorldEventPriority(
 		val task = taskFor(name) ?: return false
 		interrupts.clear(name) // this pass is the interrupt's destination
 		bus.lockedBy(name)?.let { bus.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
+		objectives?.publish(name, ObjectiveKind.EVENT, "Événement ${task.event.name}")
 		try {
 			run(name, task)
 		} catch (cancelled: CancellationException) {
@@ -108,6 +110,8 @@ class WorldEventPriority(
 				"{} could not answer the \"{}\" event: {} — back to the job for {}.",
 				name, task.event.code, failure.message, RETRY,
 			)
+		} finally {
+			objectives?.clear(name, ObjectiveKind.EVENT)
 		}
 		return true
 	}

@@ -64,6 +64,7 @@ class RaidService(
 	private val bank: BankService,
 	private val equipment: EquipmentService,
 	private val interrupts: InterruptFlag,
+	private val objectives: ObjectiveTracker? = null,
 ) : AutoCloseable {
 
 	private val log = LoggerFactory.getLogger(RaidService::class.java)
@@ -309,6 +310,7 @@ class RaidService(
 		val plan = encounter ?: return false
 		if (name !in plan.participants || plan.phase == RaidPhase.DONE) return false
 		interrupts.clear(name) // this pass is the interrupt's destination
+		objectives?.publish(name, ObjectiveKind.RAID, "Raid ${plan.raid.name} (${plan.phase.name})")
 		try {
 			when (plan.phase) {
 				RaidPhase.PREPARING -> prepare(plan, name)
@@ -326,6 +328,8 @@ class RaidService(
 				name, plan.raid.code, failure.message,
 			)
 			plan.finish()
+		} finally {
+			objectives?.clear(name, ObjectiveKind.RAID)
 		}
 		return true
 	}

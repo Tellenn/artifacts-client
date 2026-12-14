@@ -11,15 +11,15 @@ package com.tellenn.artifacts.pilot
  * fallbacks). Jobs are introduced with the character engine; the role is the
  * stable key wired into the roster today.
  */
-enum class CharacterRole {
+enum class CharacterRole(val label: String) {
 	/** Kepo — woodcutting gathering, feeding wood to crafters. */
-	WOODWORKER,
+	WOODWORKER("Bûcheron"),
 	/** Renoir — crafting at workshops (gear, weapons). */
-	CRAFTER,
+	CRAFTER("Artisan"),
 	/** Cloud — combat progression; first in line for group-up boss fights. */
-	FIGHTER,
+	FIGHTER("Combattant"),
 	/** Aerith — alchemy and cooking; keeps the others stocked with consumables. */
-	ALCHEMIST_COOK,
+	ALCHEMIST_COOK("Alchimiste"),
 	/** Tellenn — mining gathering, feeding ore to crafters. */
-	MINER,
+	MINER("Mineur"),
 }

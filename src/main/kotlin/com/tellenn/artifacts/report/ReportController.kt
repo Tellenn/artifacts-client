@@ -1,23 +1,32 @@
 package com.tellenn.artifacts.report
 
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Item
 import kotlinx.coroutines.runBlocking
+import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
 import org.springframework.web.bind.annotation.GetMapping
+import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.server.ResponseStatusException
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
 
 /**
  * The report front-end's endpoints (roadmap #6), under `/report`:
  *
  * - `GET /report/status` — the crew and its loops (no game reads);
+ * - `GET /report/objectives` — what each crew member is working toward (#23);
  * - `GET /report/queue` — the work queue with its locks and progress (#4);
  * - `GET /report/raids` — the raid run in progress, if any (#9, no game reads);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
+ * - `GET /report/characters/{name}` — one crew member's full live data, in the
+ *   same snake_case shape as the stream's snapshots;
+ * - `GET /report/items?code=&type=` — the item catalog from the shared cache;
  * - `GET /report/stream` — the SSE push channel (#18): one `character` event
  *   per full character snapshot, no deltas;
- * - `GET /report/bank` — the shared bank's contents;
+ * - `GET /report/bank` — the shared bank's contents and gold balance;
  * - `GET /report/merchant-items` — NPC item listings (#11), the manual buy
  *   front-end's browse source;
  * - `GET /report/events` — the recent world-event feed and active events;
@@ -42,6 +51,9 @@ class ReportController(
 	@GetMapping("/status")
 	fun status(): CrewStatus = reports.status()
 
+	@GetMapping("/objectives")
+	fun objectives(): List<CharacterObjectiveView> = reports.objectives()
+
 	@GetMapping("/queue")
 	fun queue(): List<WorkChunkView> = reports.queue()
 
@@ -51,11 +63,33 @@ class ReportController(
 	@GetMapping("/characters")
 	fun characters(): List<CharacterStatus> = runBlocking { reports.characters() }
 
+	/**
+	 * One crew member's full live data. Encoded with the stream's kotlinx JSON
+	 * (not Jackson): the payload is exactly the snake_case `Character` shape
+	 * the front already parses from `GET /report/stream`.
+	 */
+	@GetMapping("/characters/{name}", produces = [MediaType.APPLICATION_JSON_VALUE])
+	fun character(@PathVariable name: String): String {
+		val character = runBlocking { reports.character(name) }
+			?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "no crew member $name")
+		return ReportStreamService.STREAM_JSON.encodeToString(Character.serializer(), character)
+	}
+
+	/**
+	 * The item catalog from the shared Mongo cache (no game read): the whole
+	 * catalog, or one `code` / one `type`. The front joins it with the bank.
+	 */
+	@GetMapping("/items")
+	fun items(
+		@RequestParam(required = false) code: String?,
+		@RequestParam(required = false) type: String?,
+	): List<Item> = runBlocking { reports.items(code, type) }
+
 	@GetMapping("/stream", produces = [MediaType.TEXT_EVENT_STREAM_VALUE])
 	fun stream(): SseEmitter = runBlocking { streams.subscribe() }
 
 	@GetMapping("/bank")
-	fun bank(): List<BankItemView> = runBlocking { reports.bank() }
+	fun bank(): BankReportView = runBlocking { reports.bank() }
 
 	@GetMapping("/merchant-items")
 	fun merchantItems(

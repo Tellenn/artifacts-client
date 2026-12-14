@@ -37,6 +37,8 @@ class CrafterJob(
 
 	override val role: CharacterRole = CharacterRole.CRAFTER
 
+	override val passLabel: String = "artisanat"
+
 	override suspend fun pass(name: String) {
 		var crafter = gameApi.docs.characters.get(name)
 		crafter = cleanInventory(crafter)

@@ -17,6 +17,8 @@ class MinerJob(
 
 	override val role: CharacterRole = CharacterRole.MINER
 
+	override val passLabel: String = "extraction"
+
 	override suspend fun pass(name: String) = work.pass(name, SPEC)
 
 	companion object {

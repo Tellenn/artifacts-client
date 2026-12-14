@@ -43,6 +43,8 @@ class AlchemistCookJob(
 
 	override val role: CharacterRole = CharacterRole.ALCHEMIST_COOK
 
+	override val passLabel: String = "alchimie"
+
 	override suspend fun pass(name: String) {
 		val character = gameApi.docs.characters.get(name)
 		val potions = stock.restockPotions(character, brewer)

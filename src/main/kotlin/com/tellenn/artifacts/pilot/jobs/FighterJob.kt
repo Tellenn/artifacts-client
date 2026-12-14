@@ -35,6 +35,8 @@ class FighterJob(
 
 	override val role: CharacterRole = CharacterRole.FIGHTER
 
+	override val passLabel: String = "combat"
+
 	override suspend fun pass(name: String) {
 		val character = gameApi.docs.characters.get(name)
 		val chunk = bus.lockedBy(name) ?: bus.claim(name)

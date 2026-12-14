@@ -2,7 +2,11 @@ package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.CharacterSnapshots
+import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.log.GameLog
+import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
@@ -32,18 +36,25 @@ class ReportService(
 	private val apiErrorStore: ApiErrorStore,
 	private val raidService: RaidService,
 	private val merchant: MerchantService,
+	private val catalog: CatalogCache,
+	private val snapshots: CharacterSnapshots,
+	private val objectiveService: ObjectiveService,
 ) {
 
-	/** The crew and its loops: who runs, who idles. */
+	/** The crew and its loops: who runs, who idles, and what each is working toward. */
 	fun status(): CrewStatus = CrewStatus(
 		CharacterRoster.all.map { definition ->
 			LoopStatus(
 				name = definition.name,
 				role = definition.role.name,
 				loopRunning = manager.isRunning(definition.name),
+				objective = objectiveService.objective(definition.name).label,
 			)
 		},
 	)
+
+	/** What every crew member is working toward right now (roadmap #23), no game reads. */
+	fun objectives(): List<CharacterObjectiveView> = objectiveService.objectives()
 
 	/** The shared work queue — chunks, locks and live progress. */
 	fun queue(): List<WorkChunkView> = bus.queue().map { chunk ->
@@ -95,10 +106,33 @@ class ReportService(
 		}
 	}
 
-	/** The shared bank's contents, biggest stacks first. */
-	suspend fun bank(): List<BankItemView> = bank.contents()
-		.map { (code, quantity) -> BankItemView(code, quantity) }
-		.sortedByDescending { it.quantity }
+	/**
+	 * One crew member's full live data, or null when the roster has no such
+	 * name. Reads the push stream's snapshot first (no game read when warm),
+	 * then the game; same upstream `Character` shape as the SSE snapshots (#18).
+	 */
+	suspend fun character(name: String): Character? {
+		val definition = CharacterRoster.all.firstOrNull { it.name.equals(name, ignoreCase = true) }
+			?: return null
+		return snapshots.get(definition.name) ?: gameApi.docs.characters.get(definition.name)
+	}
+
+	/**
+	 * The item catalog (already cached in Mongo, #2), optionally filtered by
+	 * code or type. Sorted by code so the front's join is deterministic.
+	 */
+	suspend fun items(code: String? = null, type: String? = null): List<Item> =
+		catalog.items()
+			.filter { (code == null || it.code == code) && (type == null || it.type == type) }
+			.sortedBy { it.code }
+
+	/** The shared bank's contents (biggest stacks first) and its gold balance. */
+	suspend fun bank(): BankReportView = BankReportView(
+		gold = bank.gold(),
+		items = bank.contents()
+			.map { (code, quantity) -> BankItemView(code, quantity) }
+			.sortedByDescending { it.quantity },
+	)
 
 	/**
 	 * One page of NPC item listings (#11) — what the manual merchant

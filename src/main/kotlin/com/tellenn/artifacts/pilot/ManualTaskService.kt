@@ -74,6 +74,7 @@ class ManualTaskService(
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
+	private val objectives: ObjectiveTracker? = null,
 ) {
 
 	/** A submitted order waiting for its runner's next pass. */
@@ -200,6 +201,11 @@ class ManualTaskService(
 			pending.firstOrNull { it.runner == name }?.also { pending.remove(it) }
 		} ?: return false
 		interrupts.clear(name) // this pass is the interrupt's destination
+		objectives?.publish(
+			name,
+			ObjectiveKind.MANUAL,
+			"Ordre manuel : ${queued.order.label()} ${queued.command.objectiveDetail()}".trimEnd(),
+		)
 		update(queued.id) { it.copy(state = ManualTaskState.RUNNING) }
 		val startedAt = System.nanoTime()
 		var outcome = "done"
@@ -228,6 +234,7 @@ class ManualTaskService(
 				it.copy(state = ManualTaskState.FAILED, detail = causeOf(failure), finishedAt = Instant.now())
 			}
 		} finally {
+			objectives?.clear(name, ObjectiveKind.MANUAL)
 			metrics.manualOrder(queued.order.label(), outcome, (System.nanoTime() - startedAt).nanoseconds)
 		}
 		return true

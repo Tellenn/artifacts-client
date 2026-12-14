@@ -369,7 +369,14 @@ state plus fresh free game reads:
   when the trio is on its normal jobs (in-process state, no game reads);
 - `GET /report/characters` — the crew's live data (position, HP, gold,
   wisdom, task, inventory, skill levels — one free read per member);
-- `GET /report/bank` — the shared bank's contents, biggest stacks first (the local bank state, #17);
+- `GET /report/characters/{name}` — one crew member's full live data: the
+  stream's snapshot if the listener has one, else one game read. Encoded with
+  the stream's kotlinx JSON, so it is exactly the snake_case `Character`
+  shape the SSE events carry (404 outside the roster);
+- `GET /report/items?code=&type=` — the item catalog from the shared Mongo
+  cache (no game read), optionally filtered; the front joins it with the bank;
+- `GET /report/bank` — the shared bank's contents, biggest stacks first, and
+  its gold balance (the local bank state, #17);
 - `GET /report/errors` — the persisted API error log (newest first) with the
   full context of every failed call, for fixing issues after the fact;
 - `GET /report/history?limit=&character=` — the crew's activity history: the
@@ -1328,5 +1335,65 @@ remainder), and the timegate enforces both.
 
 Decided: **no food model** in the simulator's gates — only potions are priced
 (rest is the game's own cooldown, not a gate input).
+
+## 23. Character objectives (front-end)
+
+**Status:** done
+
+What each crew member is working toward, exposed to the report front-end. The
+old backend served `GET /characters/objectives` (`{name: label}`); v2 has no
+equivalent, so the dashboard and the detail page lost their objective line.
+This chapter creates the concept in the backend and its read endpoint.
+
+Objective v1 is **derived, not stored**: one short label per character,
+resolved at read time from state the engine already holds, in priority order:
+
+1. a running manual order (`ManualTaskService`) → `"Ordre manuel : <order> <detail>"`;
+2. a locked work chunk → `"Récolte <item> pour <requester> (<banked>/<quantity>)"`;
+3. an armed raid participant → `"Raid <raidName> (<phase>)"`;
+4. a world event being served → `"Événement <name>"`;
+5. the job's current pass → `"<role> : <pass label>"`, each job publishing its label;
+6. idle → `"Au repos"`.
+
+Shape:
+
+- `report/ObjectiveService` resolves the label; jobs, the manual lane, raids and
+  the event lane publish through a small `ObjectiveTracker` seam (one entry per
+  character and activity kind, cleared at pass end so a stale label never
+  lingers).
+- `GET /report/objectives` serves `List<CharacterObjectiveView>`
+  (`character`, `kind`, `label`, `updatedAt`); `/report/status` embeds the same
+  label per loop so the front can read it in one call.
+- The front rebuilds its `{name: label}` map from it and keeps the current
+  display.
+
+Decisions:
+
+- **Derived, not stored** — no new Mongo collection: the objective is a view of
+  live state, rebuilt with the loops after a restart.
+- **Pass-granular** — the label changes at pass boundaries, not per action:
+  enough for a dashboard, no per-action bookkeeping.
+- **One endpoint for all characters** — the front renders the whole crew
+  together, and the status endpoint already returns per-loop state.
+
+Landed: `pilot/ObjectiveTracker` is the seam (one entry per character and
+`ObjectiveKind`, priority = declaration order `MANUAL → WORK → RAID → EVENT →
+JOB → IDLE`, each publisher clearing its entry in a `finally` so no label
+outlives its pass). `report/ObjectiveService` resolves the view: the tracker's
+highest entry, or a locked work chunk read straight off the bus (item,
+requester, banked progress, its `createdAt` as the timestamp), or `Au repos`
+(null timestamp). `GET /report/objectives` serves the five
+`CharacterObjectiveView`s in roster order and `GET /report/status` embeds the
+same label per loop. Publishers: the manual lane (`Ordre manuel : <order>
+<detail>` while an order runs), the raid run (`Raid <name> (<phase>)`), the
+event lane (`Événement <name>`), and the job engine (`<role> : <pass label>`)
+around the job pass and the group-up/endgame steps that replace it
+(`rassemblement`, `fin de partie`); each job carries a short `passLabel`
+(`extraction`, `bûcheronnage`, `alchimie`, `combat`, `artisanat`). The role
+display names live on `CharacterRole.label`.
+
+Open questions: none blocking. Per-job labels can start generic
+("Artisan : craft") and become precise as each job publishes more.
+
 
 

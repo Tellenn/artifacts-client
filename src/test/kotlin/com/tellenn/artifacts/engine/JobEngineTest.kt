@@ -6,6 +6,7 @@ import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.achievements.EndgameService
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
@@ -24,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class JobEngineTest {
@@ -169,5 +171,22 @@ class JobEngineTest {
 
 		assertEquals(3, job.passes.get())
 		assertEquals(0L, currentTime, "an interrupt is not a failure: the next pass starts immediately")
+	}
+
+	@Test
+	fun `a job pass publishes its objective while it runs and clears it after`() = runTest {
+		val tracker = ObjectiveTracker()
+		val seen = mutableListOf<String?>()
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			seen += tracker.resolve("Tellenn")?.label
+			if (attempt == 1) Unit else throw CancellationException("stop")
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals("Mineur : travail", seen.first(), "the label is live during the pass")
+		assertNull(tracker.resolve("Tellenn"), "the label is cleared at pass end")
 	}
 }
