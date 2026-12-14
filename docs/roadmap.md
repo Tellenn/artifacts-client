@@ -101,7 +101,7 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
 - **Aerith/ALCHEMIST_COOK** — potion and food stock first, then leveling the
   lowest of her fishing/cooking/alchemy, `sunflower_field` as the fallback;
 - **Cloud/FIGHTER** — the task cycle (`services/TaskManagementService`): no
-  task → walk to the nearest tasks master and accept one; before any fight
+  task → walk to the monsters tasks master and accept one; before any fight
   fires, the local battle simulator (#7) gates the task's monster —
   **≥90% wins over 30 battles** or the fight is not attempted. Non-monsters
   tasks and unwinnable draws are canceled (1 tasks coin) and redrawn, at

@@ -24,7 +24,7 @@ val TaskType.wireName: String
  * fighter's job.
  *
  * One [work] pass:
- *  1. **task** — a character with no task walks to the nearest tasks master
+ *  1. **task** — a character with no task walks to the monsters tasks master
  *     and accepts one;
  *  2. **sim gate** — before any fight fires, the task's monster is simulated
  *     locally ([BattleSimulator] data + [BattleEngine] batch): a monster the
@@ -38,7 +38,7 @@ val TaskType.wireName: String
  *     until the task is done. Before every fight: below [REST_HP_RATIO] of
  *     max HP the character recovers first ([CombatService.recover] eats
  *     carried food, rests for the remainder);
- *  4. **collect + bank** — walk back to a tasks master, complete the task,
+ *  4. **collect + bank** — walk back to the monsters tasks master, complete the task,
  *     then bank everything (loot, rewards) except the teleport potions,
  *     which are restocked to [ConsumableStockService.TELEPORTS_PER_KIND] of
  *     each kind for the next travel.
@@ -87,10 +87,10 @@ class TaskManagementService(
 		error("unreachable — the loop always returns")
 	}
 
-	/** The character already has a task, or walks to a tasks master and accepts one. */
+	/** The character already has a task, or walks to the monsters tasks master and accepts one. */
 	private suspend fun ensureTasked(character: Character): Character {
 		if (character.hasTask) return character
-		val parked = movement.moveToNearest(character, MapContentType.TASKS_MASTER)
+		val parked = moveToTasksMaster(character)
 		return tasks.new(parked)
 	}
 
@@ -117,7 +117,7 @@ class TaskManagementService(
 	}
 
 	/**
-	 * Cancel the current task (1 coin) and draw a new one at the nearest tasks
+	 * Cancel the current task (1 coin) and draw a new one at the monsters tasks
 	 * master. Null when the task cannot be cancelled (no tasks coin anywhere)
 	 * — the caller keeps the task and ends the pass instead of spinning.
 	 */
@@ -126,7 +126,7 @@ class TaskManagementService(
 			"{}: the {} task \"{}\" is not for this fighter — canceling and drawing another.",
 			character.name, character.taskType, character.task,
 		)
-		val parked = movement.moveToNearest(character, MapContentType.TASKS_MASTER)
+		val parked = moveToTasksMaster(character)
 		val cancelled = cancelTask(parked) ?: return null
 		return tasks.new(cancelled)
 	}
@@ -154,7 +154,7 @@ class TaskManagementService(
 		}
 		var current = movement.moveToNearest(character, MapContentType.BANK)
 		current = bank.withdraw(current, listOf(SimpleItem(TASKS_COIN, 1)))
-		return movement.moveToNearest(current, MapContentType.TASKS_MASTER)
+		return moveToTasksMaster(current)
 	}
 
 	/**
@@ -189,9 +189,19 @@ class TaskManagementService(
 	 * topped back up to [ConsumableStockService.TELEPORTS_PER_KIND] from the bank.
 	 */
 	private suspend fun finishTask(character: Character): Character {
-		val rewarded = tasks.complete(movement.moveToNearest(character, MapContentType.TASKS_MASTER))
+		val rewarded = tasks.complete(moveToTasksMaster(character))
 		return stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
 	}
+
+	/**
+	 * Walks to a tasks master. This cycle only ever works monster tasks (an
+	 * items task is cancelled and redrawn), and the game rejects a task action
+	 * at the wrong master with 598 "Tasks Master not found on this map" — so
+	 * the master is always resolved by content code, never as "the nearest
+	 * tasks master".
+	 */
+	private suspend fun moveToTasksMaster(character: Character): Character =
+		movement.moveToNearest(character, MapContentType.TASKS_MASTER, contentCode = MONSTER_MASTER)
 
 	/** Recover (food, then rest) until the character is back above [REST_HP_RATIO] of max HP. */
 	private suspend fun restIfWounded(character: Character): Character {
@@ -221,6 +231,9 @@ class TaskManagementService(
 
 		/** The item a task cancel costs. */
 		private const val TASKS_COIN = "tasks_coin"
+
+		/** Content code of the tasks master for monster tasks (the only master this cycle uses). */
+		private const val MONSTER_MASTER = "monsters"
 
 		/** The game's "Missing required item(s)" status. */
 		private const val MISSING_ITEMS = 478

@@ -97,9 +97,14 @@ class TaskManagementServiceTest {
 				)
 
 				path == "maps" -> when {
-					request.url.parameters["content_type"] == "tasks_master" -> respond(
-						page(master),
-					)
+					request.url.parameters["content_type"] == "tasks_master" -> {
+						assertEquals(
+							"monsters",
+							request.url.parameters["content_code"],
+							"task actions must target the monsters tasks master",
+						)
+						respond(page(master))
+					}
 
 					request.url.parameters["content_type"] == "bank" -> respond(page(bank))
 
@@ -427,7 +432,7 @@ class TaskManagementServiceTest {
 		doReturn(mapOf("tasks_coin" to 1)).`when`(bankService).contents()
 		doReturn(atBank).`when`(movement).moveToNearest(empty, MapContentType.BANK, null)
 		doReturn(withCoin).`when`(bankService).withdraw(atBank, listOf(SimpleItem("tasks_coin", 1)))
-		doReturn(atMaster).`when`(movement).moveToNearest(withCoin, MapContentType.TASKS_MASTER, null)
+		doReturn(atMaster).`when`(movement).moveToNearest(withCoin, MapContentType.TASKS_MASTER, "monsters")
 		doThrow(GameApiException(478, GameError(478, "Missing required item(s)."))).`when`(tasks).cancel(empty)
 		doReturn(cancelled).`when`(tasks).cancel(atMaster)
 

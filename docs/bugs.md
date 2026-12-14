@@ -6,6 +6,27 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-14 — A finished monster task was never handed in: the bot parked at the wrong tasks master
+
+- **Symptom:** Cloud (FIGHTER) and Renoir (CRAFTER) looped for days on the
+  same finished `sheep` task: the sim gate passed (100% wins), then every pass
+  died with `598 Tasks Master not found on this map.` and `JobEngine` retried
+  10 minutes later, forever. The task was neither completed nor dropped, so no
+  new one was ever drawn.
+- **Root cause:** `TaskManagementService` resolved the tasks master with
+  `movement.moveToNearest(character, MapContentType.TASKS_MASTER)` — the
+  nearest master whatever its content code. A task action is only valid at
+  the master matching the task: parked at another one, the game answers 598
+  and the completed task stays unhanded. The previous client targeted the
+  master explicitly (`moveCharacterToMaster("monsters", …)`); that filter was
+  lost when the task cycle was extracted.
+- **Fix:** `TaskManagementService.moveToTasksMaster` resolves the master with
+  `contentCode = "monsters"`; accept, redraw, coin withdrawal and complete all
+  go through it.
+- **Regression test:** `TaskManagementServiceTest` asserts that every `maps`
+  query for a tasks master carries `content_code=monsters` (all scenarios),
+  and the coin-withdrawal scenario stubs the monster-master move.
+
 ## 2026-12-11 — Withdrawals bigger than the bag kept the gatherers idling on 497
 
 - **Symptom:** Kepo, Renoir and Tellenn retried every 10 minutes with
