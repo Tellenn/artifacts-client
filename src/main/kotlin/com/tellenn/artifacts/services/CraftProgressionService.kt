@@ -382,8 +382,15 @@ class CraftProgressionService(
 	 * Gather the [missing] materials (code to shortfall) ourselves at the
 	 * nearest resource tiles, when the crafter's gathering skill suffices —
 	 * monster drops and over-leveled resources return null (not
-	 * self-gatherable). The gathered units are banked, so the following
-	 * bank-first craft finds them.
+	 * self-gatherable).
+	 *
+	 * The bag is banked whenever it nears full (the shared unload threshold,
+	 * [InventoryFill]) and the tile is walked back to: the byproducts that
+	 * fill the bag while chasing a rare drop no longer strand the demand, and
+	 * a bag already full on entry is emptied before gathering. A full bag that
+	 * yielded none of [code] since the last bank means the tile does not drop
+	 * it: give up instead of banking junk forever. The gathered units end up
+	 * in the bank, so the following bank-first craft finds them.
 	 */
 	private suspend fun gatherMaterials(character: Character, missing: List<Pair<String, Int>>): Character? {
 		var current = character
@@ -393,18 +400,30 @@ class CraftProgressionService(
 			val level = current.gatheringLevel(resource.skill)
 			if (level < resource.level) return null
 
-			current = movement.moveToNearest(current, contentCode = resource.code)
-			var units = current.unitsOf(code)
-			while (units < quantity && InventoryFill.freeSlots(current) > 0) {
+			val tile = movement.nearestTile(current, contentCode = resource.code)
+			var stashed = 0
+			var carried = current.unitsOf(code)
+			var lastBanked = -1
+			while (stashed + carried < quantity) {
+				if (InventoryFill.isNearFull(current)) {
+					if (lastBanked >= 0 && stashed + carried == lastBanked) {
+						log.warn(
+							"{}: the bag filled before gathering {} ×\"{}\" — giving up on this demand.",
+							current.name, quantity, code,
+						)
+						return null
+					}
+					stashed += carried
+					current = movement.moveToNearestAvailableBank(current)
+					current = bank.depositAll(current)
+					carried = current.unitsOf(code)
+					lastBanked = stashed
+					current = movement.moveTo(current, tile)
+					continue
+				}
+				current = movement.moveTo(current, tile)
 				current = gathering.gather(current)
-				units = current.unitsOf(code)
-			}
-			if (units < quantity) {
-				log.warn(
-					"{}: the bag filled before gathering {} ×\"{}\" — giving up on this demand.",
-					current.name, quantity, code,
-				)
-				return null
+				carried = current.unitsOf(code)
 			}
 		}
 		current = movement.moveToNearest(current, MapContentType.BANK)

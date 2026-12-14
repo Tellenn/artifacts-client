@@ -27,6 +27,33 @@ yet.
   query for a tasks master carries `content_code=monsters` (all scenarios),
   and the coin-withdrawal scenario stubs the monster-master move.
 
+## 2026-12-14 — A bag filled by fishing byproducts stranded the algae demand (Aerith idle for days)
+
+- **Symptom:** Aerith (ALCHEMIST_COOK) stopped working after 2026-12-11
+  15:05 and retried the same pass every 10 minutes for days (`pass 390
+  failed`): `Cannot craft "fried_eggs": one craft needs 2 material unit(s),
+  the bag has 0 free`, preceded each time by `the bag filled before
+  gathering 20 ×"algae"` and `"fire_boost_potion" stock 0/100 is under half
+  — brewing 20 (materials pending)`. Her bag stayed at 100/100 units (90
+  fish and 10 fishing byproducts) and nothing ever emptied it.
+- **Root cause:** `CraftProgressionService.gatherMaterials` self-gathers the
+  materials no crew member produces (fishing is nobody's role). Its loop
+  ran while `freeSlots > 0` and gave up when the bag filled before the
+  quota, without ever banking: chasing a rare byproduct (algae) filled the
+  bag to the brim with fish. The next stock step then hit
+  `ProductionService.craftFromBank`, whose `fitQuantity` fails loudly on a
+  full bag **before** any deposit, and `JobEngine` retried the same fatal
+  pass every 10 minutes: a deterministic livelock.
+- **Fix:** `gatherMaterials` banks at the shared unload threshold
+  (`InventoryFill.isNearFull`, 80%), walks back to the resource tile and
+  keeps counting the units gathered across trips, so a full bag is emptied
+  and the demand completes in several bag-passes. A full bag that yielded
+  none of the material since the last bank still gives up (the tile does
+  not drop it), and the gathered units stay banked for the following
+  bank-first craft.
+- **Regression test:** `CraftProgressionServiceTest` "a bag that fills
+  while chasing a rare drop is banked and gathering resumes".
+
 ## 2026-12-11 — Withdrawals bigger than the bag kept the gatherers idling on 497
 
 - **Symptom:** Kepo, Renoir and Tellenn retried every 10 minutes with

@@ -88,10 +88,11 @@ class CraftProgressionServiceTest {
 		merchantListings: List<NPCItem> = emptyList(),
 		initialGold: Int = 0,
 		catalog: List<Item> = listOf(copperSword, copperRing),
+		initialBag: Map<String, Int> = emptyMap(),
 	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
-		val bag = mutableMapOf<String, Int>()
+		val bag = initialBag.toMutableMap()
 		var bankGold = initialGold
 		var carriedGold = 0
 		val recipes = catalog.associate { it.code to it.craft!!.items }
@@ -497,6 +498,37 @@ class CraftProgressionServiceTest {
 			"gathering precedes the withdrawal it feeds",
 		)
 		assertEquals(emptyList(), bus.queue(), "nothing delegated — the crew has no fisher")
+	}
+
+	@Test
+	fun `a bag that fills while chasing a rare drop is banked and gathering resumes`() = runTest {
+		// Fishing: no crew member gathers it, so Renoir gathers it himself.
+		// His bag already holds 19 byproducts (capacity 20): it fills after one
+		// more unit, long before the 3 copper the sword needs.
+		val (flow, _, requests) = script(
+			initialBank = emptyMap(),
+			resourceSkill = GatheringSkill.FISHING,
+			initialBag = mapOf("fish" to 19),
+		)
+		val crew = listOf(
+			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
+		)
+		val loaded = renoir.copy(
+			inventory = listOf(InventorySlot(slot = 0, code = "fish", quantity = 19)),
+		)
+
+		val outcome = flow.work(loaded, crew)
+
+		assertTrue(outcome.worked, "the demand completed: the bag was banked and gathering resumed")
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }.map { it.second }
+		assertTrue("""{"code":"copper_sword"}""" in crafts, "the sword was crafted from the gathered copper: $crafts")
+		val firstDeposit = requests.indexOfFirst { it.first == "my/Renoir/action/bank/deposit/item" }
+		val firstCraft = requests.indexOfFirst { it.first == "my/Renoir/action/crafting" }
+		assertTrue(firstDeposit in 0 until firstCraft, "the byproducts were stashed before the craft")
+		assertTrue(
+			requests[firstDeposit].second!!.contains("fish"),
+			"the stash holds the byproducts that filled the bag",
+		)
 	}
 
 	@Test
