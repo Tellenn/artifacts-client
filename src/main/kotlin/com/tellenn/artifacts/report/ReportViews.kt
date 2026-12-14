@@ -23,7 +23,7 @@ data class LoopStatus(
 	/** The roster role, e.g. "MINER". */
 	val role: String,
 	val loopRunning: Boolean,
-	/** What the character is working toward right now (roadmap #23), e.g. "Mineur : extraction". */
+	/** What the character is working toward right now (roadmap #23), e.g. "Je récolte copper pour Renoir (0/80)". */
 	val objective: String,
 )
 
@@ -35,7 +35,7 @@ data class CharacterObjectiveView(
 	val character: String,
 	/** "MANUAL", "WORK", "RAID", "EVENT", "JOB" or "IDLE" (priority order). */
 	val kind: String,
-	/** One short human label, e.g. "Récolte copper pour Renoir (0/80)". */
+	/** One short human label, e.g. "Je récolte copper pour Renoir (0/80)". */
 	val label: String,
 	/** When the label was set; null for the idle fallback. */
 	val updatedAt: Instant?,
