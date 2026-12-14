@@ -34,7 +34,7 @@ class ObjectiveService(
 		val work = bus.lockedBy(name)?.let { chunk ->
 			TrackedObjective(
 				kind = ObjectiveKind.WORK,
-				label = "Récolte ${chunk.itemCode} pour ${chunk.requester} (${chunk.banked}/${chunk.quantity})",
+				label = "Je récolte ${chunk.itemCode} pour ${chunk.requester} (${chunk.banked}/${chunk.quantity})",
 				updatedAt = chunk.createdAt,
 			)
 		}

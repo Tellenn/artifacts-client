@@ -31,12 +31,12 @@ class ObjectiveServiceTest {
 	@Test
 	fun `a published job label resolves with its timestamp`() {
 		tracker.clock = Clock.fixed(Instant.parse("2026-12-14T10:00:00Z"), ZoneOffset.UTC)
-		tracker.publish("Tellenn", ObjectiveKind.JOB, "Mineur : extraction")
+		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
 
 		val view = service().objective("Tellenn")
 
 		assertEquals("JOB", view.kind)
-		assertEquals("Mineur : extraction", view.label)
+		assertEquals("Je mine", view.label)
 		assertEquals(Instant.parse("2026-12-14T10:00:00Z"), view.updatedAt)
 	}
 
@@ -44,12 +44,12 @@ class ObjectiveServiceTest {
 	fun `a locked work chunk outranks the job label and carries its progress`() {
 		bus.queueWork("Tellenn", "Renoir", "copper", 100)
 		val chunk = assertNotNull(bus.claim("Tellenn"))
-		tracker.publish("Tellenn", ObjectiveKind.JOB, "Mineur : extraction")
+		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
 
 		val view = service().objective("Tellenn")
 
 		assertEquals("WORK", view.kind)
-		assertEquals("Récolte copper pour Renoir (0/${chunk.quantity})", view.label)
+		assertEquals("Je récolte copper pour Renoir (0/${chunk.quantity})", view.label)
 		assertEquals(chunk.createdAt, view.updatedAt)
 	}
 
@@ -64,7 +64,7 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `the kinds resolve in priority order and clearing falls back to the next`() {
-		tracker.publish("Tellenn", ObjectiveKind.JOB, "Mineur : extraction")
+		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
 		tracker.publish("Tellenn", ObjectiveKind.EVENT, "Événement Goblin Camp")
 		tracker.publish("Tellenn", ObjectiveKind.RAID, "Raid Test Raid (FIGHTING)")
 
@@ -74,7 +74,7 @@ class ObjectiveServiceTest {
 		assertEquals("Événement Goblin Camp", service().objective("Tellenn").label)
 
 		tracker.clear("Tellenn", ObjectiveKind.EVENT)
-		assertEquals("Mineur : extraction", service().objective("Tellenn").label)
+		assertEquals("Je mine", service().objective("Tellenn").label)
 
 		tracker.clear("Tellenn", ObjectiveKind.JOB)
 		assertEquals("Au repos", service().objective("Tellenn").label)

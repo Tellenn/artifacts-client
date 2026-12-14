@@ -313,6 +313,37 @@ class ResourceProductionTest {
 	}
 
 	@Test
+	fun `a pass reports the high-level objective it runs`() = runTest {
+		val (production, bus, _) = script()
+		bus.queueWork("Kepo", "Renoir", "ash_plank", 5)
+		val said = mutableListOf<String>()
+
+		production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je récolte ash_plank pour Renoir", said.first())
+	}
+
+	@Test
+	fun `a bank refinement reports what it crafts`() = runTest {
+		val (production, _, _) = script(initialBank = mapOf("ash_wood" to 3))
+		val said = mutableListOf<String>()
+
+		production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je fabrique ash_plank depuis la banque", said.first())
+	}
+
+	@Test
+	fun `hunting to catch up reports the task`() = runTest {
+		val (production, _, _) = script(craftingLevel = 15)
+		val said = mutableListOf<String>()
+
+		production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je fais une tâche pour rattraper mon niveau", said.first())
+	}
+
+	@Test
 	fun `a chunk spans passes and completes when its quantity is banked`() = runTest {
 		val (production, bus, requests) = script()
 		bus.queueWork("Kepo", "Renoir", "ash_plank", 8)

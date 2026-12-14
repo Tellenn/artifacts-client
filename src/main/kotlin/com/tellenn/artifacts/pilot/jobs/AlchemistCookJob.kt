@@ -43,24 +43,37 @@ class AlchemistCookJob(
 
 	override val role: CharacterRole = CharacterRole.ALCHEMIST_COOK
 
-	override val passLabel: String = "alchimie"
+	override val passLabel: String = "Je prépare"
 
-	override suspend fun pass(name: String) {
+	override suspend fun pass(name: String, objective: PassObjective) {
 		val character = gameApi.docs.characters.get(name)
+		objective.say("Je ravitaille l'équipe")
 		val potions = stock.restockPotions(character, brewer)
-		if (potions?.brewed == true) return
+		if (potions?.brewed == true) {
+			objective.say("Je brasse des potions")
+			return
+		}
 		val food = stock.restockFood(character, brewer)
-		if (food?.cooked == true) return
+		if (food?.cooked == true) {
+			objective.say("Je cuisine")
+			return
+		}
 		if (potions != null || food != null) {
 			// An attempt did acquisition work (or is waiting on materials):
 			// let the starter pass serve the queued chunks.
-			work.pass(name, SPEC)
+			work.pass(name, SPEC, objective)
 			return
 		}
 		when (val activity = levelPlanner.next(character)) {
-			is Activity.Fish -> work.pass(name, fishingSpec(activity.resource))
-			is Activity.Craft -> levelCraft(character, activity)
-			null -> work.pass(name, SPEC)
+			is Activity.Fish -> {
+				objective.say("Je pêche à ${activity.resource}")
+				work.pass(name, fishingSpec(activity.resource), objective)
+			}
+			is Activity.Craft -> {
+				objective.say("Je prépare ${activity.code}")
+				levelCraft(character, activity)
+			}
+			null -> work.pass(name, SPEC, objective)
 		}
 	}
 

@@ -35,18 +35,20 @@ class FighterJob(
 
 	override val role: CharacterRole = CharacterRole.FIGHTER
 
-	override val passLabel: String = "combat"
+	override val passLabel: String = "Je combats"
 
-	override suspend fun pass(name: String) {
+	override suspend fun pass(name: String, objective: PassObjective) {
 		val character = gameApi.docs.characters.get(name)
 		val chunk = bus.lockedBy(name) ?: bus.claim(name)
 		if (chunk == null) {
+			objective.say("Je fais une tâche")
 			taskManagement.work(character)
 			return
 		}
 		// The chunk's material is a monster drop by construction (the crafter only
 		// routes such needs to the fighter): grind it, then report what landed in
 		// the bank so the chunk's progress stays observable.
+		objective.say("Je chasse ${chunk.itemCode} pour ${chunk.requester}")
 		val before = bank.contents()[chunk.itemCode] ?: 0
 		try {
 			roaming.grind(character, chunk.itemCode, chunk.quantity - chunk.banked)
@@ -61,6 +63,7 @@ class FighterJob(
 				"{} dropped {} ×\"{}\" for {}: {}",
 				name, chunk.quantity, chunk.itemCode, chunk.requester, failure.message,
 			)
+			objective.say("Je fais une tâche")
 			taskManagement.work(character)
 			return
 		}

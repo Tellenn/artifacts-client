@@ -117,10 +117,11 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      wisdom for everyone else, level as tie-break) and crafted highest level
      first (banked; the crew equips from the bank in equip-for-task, #8);
   2. **cheapest-in-time grind** — every craftable recipe of the three
-     skills ranked by `CraftXp` (the Season 9 formula, ingredient-count
-     multiplier included) over estimated seconds, where each material unit
-     costs its acquisition time (`MaterialCostEstimator`: the gather
-     cooldown for resource drops, the recipe chain for intermediates, a
+     skills, the **lowest crafting skill first** (the crew's bottleneck)
+     and ranked by `CraftXp` (the Season 9 formula, ingredient-count
+     multiplier included) over estimated seconds within a skill, where each
+     material unit costs its acquisition time (`MaterialCostEstimator`: the
+     gather cooldown for resource drops, the recipe chain for intermediates, a
      fight estimate for monster drops — a chicken wing is pricier than a
      copper bar, and the ranking knows it).
   Materials are bank-first (`ProductionService.craftFromBank`); a shortfall
@@ -1349,10 +1350,12 @@ Objective v1 is **derived, not stored**: one short label per character,
 resolved at read time from state the engine already holds, in priority order:
 
 1. a running manual order (`ManualTaskService`) → `"Ordre manuel : <order> <detail>"`;
-2. a locked work chunk → `"Récolte <item> pour <requester> (<banked>/<quantity>)"`;
+2. a locked work chunk → `"Je récolte <item> pour <requester> (<banked>/<quantity>)"`;
 3. an armed raid participant → `"Raid <raidName> (<phase>)"`;
 4. a world event being served → `"Événement <name>"`;
-5. the job's current pass → `"<role> : <pass label>"`, each job publishing its label;
+5. the job's current pass → its live first-person objective (`"Je fais une
+   tâche"`, `"Je récolte ash_wood pour fabriquer ash_plank"`), each job saying
+   what it actually does as the pass picks a branch;
 6. idle → `"Au repos"`.
 
 Shape:
@@ -1372,7 +1375,8 @@ Decisions:
 - **Derived, not stored** — no new Mongo collection: the objective is a view of
   live state, rebuilt with the loops after a restart.
 - **Pass-granular** — the label changes at pass boundaries, not per action:
-  enough for a dashboard, no per-action bookkeeping.
+  enough for a dashboard, no per-action bookkeeping. Within a pass it may
+  still be refined: the job says what branch it runs (one label, last wins).
 - **One endpoint for all characters** — the front renders the whole crew
   together, and the status endpoint already returns per-loop state.
 
@@ -1386,14 +1390,22 @@ requester, banked progress, its `createdAt` as the timestamp), or `Au repos`
 `CharacterObjectiveView`s in roster order and `GET /report/status` embeds the
 same label per loop. Publishers: the manual lane (`Ordre manuel : <order>
 <detail>` while an order runs), the raid run (`Raid <name> (<phase>)`), the
-event lane (`Événement <name>`), and the job engine (`<role> : <pass label>`)
-around the job pass and the group-up/endgame steps that replace it
-(`rassemblement`, `fin de partie`); each job carries a short `passLabel`
-(`extraction`, `bûcheronnage`, `alchimie`, `combat`, `artisanat`). The role
-display names live on `CharacterRole.label`.
+event lane (`Événement <name>`), and the job engine around the job pass and the
+group-up/endgame steps that replace it (`Je rassemble l'équipe`, `Je vise la
+fin de partie`).
 
-Open questions: none blocking. Per-job labels can start generic
-("Artisan : craft") and become precise as each job publishes more.
+Job objectives are **live, first person and branch-precise**: the engine hands
+each pass a `PassObjective` reporter, starts it on the job's `passLabel`
+(`Je mine`, `Je bûcheronne`, `Je combats`, `Je fabrique`, `Je prépare`,
+`Je travaille` by default) and the job calls `say(...)` whenever it picks a
+branch — `"Je fais une tâche"`, `"Je chasse <item> pour <requester>"`,
+`"Je récolte <resource> pour fabriquer <product>"`, `"Je fabrique <product>
+depuis la banque"`, `"Je pêche à <spot>"`, `"Je prépare <recipe>"`. The last
+label wins and is cleared at pass end.
+
+Open questions: none blocking. Jobs report their branch through
+`PassObjective`; a deeper service (the task cycle's fight/rest steps, the
+crafter's recipe choice) can refine its label further by saying more.
 
 
 

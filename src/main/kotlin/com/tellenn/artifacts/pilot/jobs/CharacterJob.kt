@@ -20,12 +20,16 @@ interface CharacterJob {
 	val role: CharacterRole
 
 	/**
-	 * A short label of what this job's pass works on, shown as the character's
-	 * objective (roadmap #23) while the pass runs. Generic by default; each job
-	 * makes it precise as it can.
+	 * The label the character's objective (roadmap #23) starts with while the
+	 * pass runs, before the job reports a precise one through the pass's
+	 * [PassObjective]. Generic by default; each job makes it its own.
 	 */
-	val passLabel: String get() = "travail"
+	val passLabel: String get() = "Je travaille"
 
-	/** One complete activity pass for the character [name]. */
-	suspend fun pass(name: String)
+	/**
+	 * One complete activity pass for the character [name]. [objective] is the
+	 * pass's live reporter: the job says what it is actually doing each time it
+	 * picks a branch, and the last label wins until the pass ends.
+	 */
+	suspend fun pass(name: String, objective: PassObjective = PassObjective.NONE)
 }

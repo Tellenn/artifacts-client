@@ -267,6 +267,38 @@ class CraftPlannerTest {
 		)
 	}
 
+	@Test
+	fun `the lowest crafting skill is ground first, whatever its xp per second`() = runTest {
+		val cheapSword = item(
+			code = "cheap_sword",
+			type = "weapon",
+			level = 5,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 5, items = listOf(SimpleItem("copper", 1))),
+		)
+		val costlyRing = item(
+			code = "costly_ring",
+			type = "ring",
+			level = 1,
+			craft = Craft(skill = CraftSkill.JEWELRYCRAFTING, level = 1, items = listOf(SimpleItem("copper", 10))),
+		)
+		val api = gameApi(
+			catalog = defaultCatalog + mapOf(
+				"weaponcrafting" to listOf(cheapSword),
+				"jewelrycrafting" to listOf(costlyRing),
+			),
+		)
+		val laggingJewelry = renoir.copy(weaponcraftingLevel = 5, jewelrycraftingLevel = 1)
+
+		val choices = planner(api).grindChoices(laggingJewelry)
+
+		assertEquals(
+			"costly_ring",
+			choices.first().code,
+			"jewelrycrafting lags: it is leveled before the much better weaponcrafting recipe",
+		)
+		assertTrue(choices.any { it.code == "cheap_sword" }, "the higher skill stays in the ranking as the fallback")
+	}
+
 	// --- fixtures ---
 
 	private fun item(

@@ -9,6 +9,7 @@ import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.achievements.EndgameService
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
+import com.tellenn.artifacts.pilot.jobs.PassObjective
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -37,7 +38,7 @@ class JobEngineTest {
 	) : CharacterJob {
 		val passes = AtomicInteger()
 
-		override suspend fun pass(name: String) {
+		override suspend fun pass(name: String, objective: PassObjective) {
 			behavior(passes.incrementAndGet())
 		}
 	}
@@ -186,7 +187,29 @@ class JobEngineTest {
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
 
-		assertEquals("Mineur : travail", seen.first(), "the label is live during the pass")
+		assertEquals("Je travaille", seen.first(), "the label is live during the pass")
+		assertNull(tracker.resolve("Tellenn"), "the label is cleared at pass end")
+	}
+
+	@Test
+	fun `a job replaces its initial objective with what it actually does`() = runTest {
+		val tracker = ObjectiveTracker()
+		var seen: String? = null
+		val job = object : CharacterJob {
+			override val role: CharacterRole = CharacterRole.MINER
+
+			override suspend fun pass(name: String, objective: PassObjective) {
+				objective.say("Je fais une tâche")
+				seen = tracker.resolve(name)?.label
+				throw CancellationException("stop")
+			}
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals("Je fais une tâche", seen, "the job's precise label replaced the initial one")
 		assertNull(tracker.resolve("Tellenn"), "the label is cleared at pass end")
 	}
 }

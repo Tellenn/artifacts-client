@@ -70,15 +70,22 @@ class ResourceProduction(
 	)
 
 	/** One pass for the character [name] on [spec], a work chunk, or a hunt; ends banked either way. */
-	suspend fun pass(name: String, spec: Spec) {
+	suspend fun pass(name: String, spec: Spec, objective: PassObjective = PassObjective.NONE) {
 		var current = gameApi.docs.characters.get(name)
 		current = taskGear.equipWisdomGear(current)
-		if (serveChunk(current, spec)) return
+		if (serveChunk(current, spec, objective)) return
 		if (shouldHunt(current, spec)) {
+			objective.say("Je fais une tâche pour rattraper mon niveau")
 			hunt.work(current)
 			return
 		}
-		if (refineFromBank(current, spec)) return
+		if (refineFromBank(current, spec, objective)) return
+		objective.say(
+			when (spec.product) {
+				null -> "Je récolte ${spec.resource}"
+				else -> "Je récolte ${spec.resource} pour fabriquer ${spec.product}"
+			},
+		)
 		val tile = movement.nearestTile(current, contentCode = spec.resource)
 		production.work(current, tile, spec.product?.let { ProductionService.CraftSpec(it) })
 	}
@@ -90,7 +97,7 @@ class ResourceProduction(
 	 * overflows; the next pass refines the rest. Returns whether the pass was
 	 * spent refining.
 	 */
-	private suspend fun refineFromBank(character: Character, spec: Spec): Boolean {
+	private suspend fun refineFromBank(character: Character, spec: Spec, objective: PassObjective): Boolean {
 		val product = spec.product ?: return false
 		val stock = bank.contents()
 		if (stock.isEmpty()) return false
@@ -107,6 +114,7 @@ class ResourceProduction(
 		if (byBag <= 0) return false
 		val quantity = minOf(covered, REFINE_BATCH, byBag)
 		log.info("{} refines {} ×\"{}\" from the bank before gathering.", character.name, quantity, product)
+		objective.say("Je fabrique $product depuis la banque")
 		production.craftFromBank(character, product, quantity)
 		return true
 	}
@@ -139,7 +147,7 @@ class ResourceProduction(
 	 * — so a covered chunk cannot be claimed in the first place, and a
 	 * chunk's supply is bounded by its own quantity.
 	 */
-	private suspend fun serveChunk(character: Character, fallback: Spec): Boolean {
+	private suspend fun serveChunk(character: Character, fallback: Spec, objective: PassObjective): Boolean {
 		val chunk = bus.lockedBy(character.name) ?: claimable(character) ?: return false
 
 		val spec = when {
@@ -159,6 +167,7 @@ class ResourceProduction(
 			"{} works {}'s chunk: {}/{} ×\"{}\" banked — this pass banks one bag.",
 			character.name, chunk.requester, chunk.banked, chunk.quantity, chunk.itemCode,
 		)
+		objective.say("Je récolte ${chunk.itemCode} pour ${chunk.requester}")
 		val before = bank.contents()[chunk.itemCode] ?: 0
 		val tile = movement.nearestTile(character, contentCode = spec.resource)
 		production.work(character, tile, spec.product?.let { ProductionService.CraftSpec(it) })

@@ -14,6 +14,7 @@ import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.ObjectiveKind
 import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
+import com.tellenn.artifacts.pilot.jobs.PassObjective
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
@@ -90,7 +91,7 @@ class JobEngine(
 				}
 				// A live group-up makes this pass a group-up step, not the job's.
 				if (timedStep(definition, "group_up") {
-						tracked(definition, "rassemblement") { groupUp?.step(definition.name) == true }
+						tracked(definition, "Je rassemble l'équipe") { groupUp?.step(definition.name) == true }
 					}
 				) {
 					attempt = 1
@@ -100,15 +101,15 @@ class JobEngine(
 				// but the crafter (whose own job keeps crafting). Material work for
 				// the crafter was checked there and falls through to the job.
 				if (timedStep(definition, "endgame") {
-						tracked(definition, "fin de partie") { endgame?.step(definition.name) == true }
+						tracked(definition, "Je vise la fin de partie") { endgame?.step(definition.name) == true }
 					}
 				) {
 					attempt = 1
 					continue
 				}
 				timedStep(definition, "job") {
-					tracked(definition, job.passLabel) {
-						job.pass(definition.name)
+					tracked(definition, job.passLabel) { objective ->
+						job.pass(definition.name, objective)
 						true
 					}
 				}
@@ -170,17 +171,21 @@ class JobEngine(
 
 	/**
 	 * Runs one pass step under the character's objective label (roadmap #23):
-	 * published for the duration of the step and cleared afterwards, so a
-	 * stale label never lingers past its pass.
+	 * the step starts on [label] and may replace it through the [PassObjective]
+	 * it receives; the label is cleared afterwards, so a stale objective never
+	 * lingers past its pass.
 	 */
 	private suspend fun tracked(
 		definition: CharacterDefinition,
 		label: String,
-		block: suspend () -> Boolean,
+		block: suspend (PassObjective) -> Boolean,
 	): Boolean {
-		objectives?.publish(definition.name, ObjectiveKind.JOB, "${definition.role.label} : $label")
+		val objective = PassObjective { said ->
+			objectives?.publish(definition.name, ObjectiveKind.JOB, said)
+		}
+		objective.say(label)
 		try {
-			return block()
+			return block(objective)
 		} finally {
 			objectives?.clear(definition.name, ObjectiveKind.JOB)
 		}

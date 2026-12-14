@@ -481,8 +481,12 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   lane, raid run, event lane, job engine; one entry per character and kind,
   cleared at pass end). `report/ObjectiveService` resolves them at read time
   and derives `WORK` from the bus's locked chunk (item, requester,
-  `banked/quantity`). `IDLE` is the `Au repos` fallback with a null
-  `updatedAt`. Nothing is persisted.
+  `banked/quantity`, labelled `Je récolte …`). The job engine hands each pass a
+  `PassObjective` reporter: the label starts at the job's `passLabel` and the
+  job replaces it with its branch's first-person intent (`Je fais une tâche`,
+  `Je récolte <resource> pour fabriquer <product>`, …), last label wins.
+  `IDLE` is the `Au repos` fallback with a null `updatedAt`. Nothing is
+  persisted.
 - **Status:** pinned for roadmap #23.
 
 ---

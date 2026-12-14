@@ -37,21 +37,24 @@ class CrafterJob(
 
 	override val role: CharacterRole = CharacterRole.CRAFTER
 
-	override val passLabel: String = "artisanat"
+	override val passLabel: String = "Je fabrique"
 
-	override suspend fun pass(name: String) {
+	override suspend fun pass(name: String, objective: PassObjective) {
 		var crafter = gameApi.docs.characters.get(name)
 		crafter = cleanInventory(crafter)
 		crafter = collectPending(crafter)
 		crafter = taskGear.equipWisdomGear(crafter)
 		val crew = gameApi.docs.account.myCharacters()
+		objective.say("Je prépare le prochain artisanat")
 		val outcome = progression.work(crafter, crew)
 		if (outcome.worked) return
 
 		// Nothing crafted: a need no craft can supply is a boss hunt; otherwise a task.
+		outcome.bossOnlyNeeds.firstOrNull()?.let { objective.say("Je cherche un boss pour $it") }
 		val bossRequested = outcome.bossOnlyNeeds.any { groupUp.requestBossFor(it, outcome.character) }
 		if (bossRequested) return
 		log.info("{} has nothing to craft this pass (waiting on materials?) — hunting a task instead.", name)
+		objective.say("Je fais une tâche faute de matériaux")
 		hunt.work(outcome.character)
 	}
 

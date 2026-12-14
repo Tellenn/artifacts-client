@@ -141,9 +141,11 @@ class CraftPlanner(
 
 	/**
 	 * The grind ranking (part 2): every recipe of the three skills the
-	 * crafter can make with positive XP, ranked by XP per estimated second —
-	 * the craft cooldown plus each material unit's acquisition time, so a
-	 * chicken wing is pricier than a copper bar, and the ranking knows it.
+	 * crafter can make with positive XP. The **lowest crafting skill comes
+	 * first** (it is the crew's bottleneck, the same level [CraftingBenchmark]
+	 * watches), then XP per estimated second within a skill decides: the craft
+	 * cooldown plus each material unit's acquisition time, so a chicken wing is
+	 * pricier than a copper bar, and the ranking knows it.
 	 */
 	suspend fun grindChoices(crafter: Character): List<GrindCandidate> = grindChoices(crafter, skills)
 
@@ -163,9 +165,14 @@ class CraftPlanner(
 				val seconds = CRAFT_SECONDS + recipe.items.sumOf {
 					it.quantity * costs.secondsPerUnit(it.code)
 				}
-				GrindCandidate(item.code, xp, seconds)
+				Ranked(GrindCandidate(item.code, xp, seconds), character.skillLevel(skill))
 			}
-			.sortedByDescending { it.xpPerSecond }
+			// The lowest skill is the bottleneck: level it before the richer ones.
+			.sortedWith(compareBy<Ranked> { it.skillLevel }.thenByDescending { it.candidate.xpPerSecond })
+			.map { it.candidate }
+
+	/** A grind candidate with the crafter's level in its skill, for the bottleneck-first ranking. */
+	private data class Ranked(val candidate: GrindCandidate, val skillLevel: Int)
 
 	/** The full craftable catalog of [skills], following pagination. */
 	private suspend fun catalog(skills: List<CraftSkill>): List<Item> = skills.flatMap { skill ->
