@@ -70,12 +70,14 @@ class CrafterJobTest {
 		hunts: MutableList<Character>,
 		bossOnly: List<String> = emptyList(),
 		groupUp: GroupUpService = mock(GroupUpService::class.java),
+		combatOutcome: CombatChunkWork.Outcome = CombatChunkWork.Outcome.NONE,
 	): CrafterJob {
 		val taskGear = mock(TaskGearService::class.java)
 		val progression = mock(CraftProgressionService::class.java)
 		val movement = mock(MovementService::class.java)
 		val bank = mock(BankService::class.java)
 		val pending = mock(PendingItemsService::class.java)
+		val combat = mock(CombatChunkWork::class.java)
 		val after = crafter.copy(gold = 42)
 		doReturn(crafter).`when`(movement).moveToNearest(crafter, MapContentType.BANK)
 		doReturn(crafter).`when`(bank).depositAll(crafter)
@@ -83,6 +85,7 @@ class CrafterJobTest {
 		doReturn(crafter).`when`(taskGear).equipWisdomGear(crafter)
 		doReturn(CraftProgressionService.CraftPassOutcome(after, worked, bossOnly))
 			.`when`(progression).work(crafter, crew)
+		doReturn(combatOutcome).`when`(combat).serve(after, PassObjective.NONE)
 		return CrafterJob(
 			gameApi(),
 			movement,
@@ -91,6 +94,7 @@ class CrafterJobTest {
 			taskGear,
 			progression,
 			groupUp,
+			combat,
 			HuntFallback { character -> hunts += character; character },
 		)
 	}
@@ -106,6 +110,15 @@ class CrafterJobTest {
 			hunts,
 			"nothing crafted → the task fallback runs on the post-pass character",
 		)
+	}
+
+	@Test
+	fun `a crafter with nothing to craft serves a combat chunk before hunting`() = runTest {
+		val hunts = mutableListOf<Character>()
+
+		job(worked = false, hunts, combatOutcome = CombatChunkWork.Outcome.WORKED).pass("Renoir")
+
+		assertTrue(hunts.isEmpty(), "the pool's combat work comes before the task fallback")
 	}
 
 	@Test
@@ -172,6 +185,7 @@ class CrafterJobTest {
 			taskGear,
 			progression,
 			mock(GroupUpService::class.java),
+			mock(CombatChunkWork::class.java),
 			HuntFallback { it },
 		).pass("Renoir")
 

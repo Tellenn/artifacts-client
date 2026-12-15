@@ -56,6 +56,26 @@ class InterCharacterBusTest {
 	}
 
 	@Test
+	fun `the goal labels the chunk and reconcile keeps one need per goal`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "egg", 10, goal = "fried_eggs")
+		bus.queueWork("Renoir", "egg", 5, goal = "cake")
+
+		assertEquals(
+			listOf("cake" to 5, "fried_eggs" to 10),
+			bus.queue().map { it.goal to it.quantity }.sortedBy { it.first },
+			"two goals needing the same material keep their own open shortfalls",
+		)
+
+		bus.queueWork("Renoir", "egg", 3, goal = "fried_eggs")
+		assertEquals(
+			listOf("cake" to 5, "fried_eggs" to 3),
+			bus.queue().map { it.goal to it.quantity }.sortedBy { it.first },
+			"a re-queued goal reconciles only its own chunks",
+		)
+	}
+
+	@Test
 	fun `claiming a specific chunk never steals another character's lock`() {
 		val bus = InterCharacterBus()
 		bus.queueWork("Renoir", "copper", 10)

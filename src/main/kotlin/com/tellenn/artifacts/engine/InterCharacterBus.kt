@@ -22,6 +22,8 @@ data class WorkChunk(
 	val requester: String,
 	val itemCode: String,
 	val quantity: Int,
+	/** The final item this material serves (the top-level craft), null when unknown. */
+	val goal: String? = null,
 	val state: ChunkState = ChunkState.OPEN,
 	/** The character working this chunk — the lock. */
 	val claimedBy: String? = null,
@@ -129,15 +131,24 @@ class InterCharacterBus(
 	 * pass (the one-shot interrupt the timegate consumes) unless it already
 	 * holds a chunk lock. The queued chunk itself stays free for anyone able
 	 * to serve it.
+	 *
+	 * [goal] is the final item this material serves: it labels the chunk (who
+	 * asked, and for what) without changing who may serve it. Reconcile is per
+	 * (requester, item, goal), so two goals needing the same material keep
+	 * their own open shortfalls instead of overwriting each other.
 	 */
-	fun queueWork(requester: String, itemCode: String, quantity: Int, wake: String? = null) {
+	fun queueWork(requester: String, itemCode: String, quantity: Int, wake: String? = null, goal: String? = null) {
 		if (quantity <= 0) return
 		var inFlight = 0
 		val wakeNeeded = synchronized(poolLock) {
 			pruneExpired()
-			val locked = chunks.filter { it.requester == requester && it.itemCode == itemCode && it.state == ChunkState.LOCKED }
+			val locked = chunks.filter {
+				it.requester == requester && it.itemCode == itemCode && it.goal == goal && it.state == ChunkState.LOCKED
+			}
 			inFlight = locked.sumOf { it.quantity - it.banked }
-			chunks.removeAll { it.requester == requester && it.itemCode == itemCode && it.state == ChunkState.OPEN }
+			chunks.removeAll {
+				it.requester == requester && it.itemCode == itemCode && it.goal == goal && it.state == ChunkState.OPEN
+			}
 
 			var open = quantity - inFlight
 			while (open > 0) {
@@ -148,6 +159,7 @@ class InterCharacterBus(
 						requester = requester,
 						itemCode = itemCode,
 						quantity = chunkSize,
+						goal = goal,
 						createdAt = clock.instant(),
 					),
 				)
@@ -158,7 +170,10 @@ class InterCharacterBus(
 				chunks.any { it.state == ChunkState.OPEN && it.itemCode == itemCode }
 		}
 		if (wakeNeeded) wake?.let { interrupts.request(it, WORK_INTERRUPT) }
-		log.info("{}: {} units of \"{}\" queued for the crew ({} already in flight).", requester, quantity, itemCode, inFlight)
+		log.info(
+			"{}: {} units of \"{}\" queued for the crew for \"{}\" ({} already in flight).",
+			requester, quantity, itemCode, goal ?: "?", inFlight,
+		)
 	}
 
 	/**

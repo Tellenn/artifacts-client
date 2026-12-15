@@ -71,7 +71,9 @@ class AlchemistCookJob(
 			}
 			is Activity.Craft -> {
 				objective.say("Je prépare ${activity.code}")
-				levelCraft(character, activity)
+				// Cooking only consumes the bank: with no ingredients there is
+				// nothing to craft, so the starter gathering takes the pass.
+				if (!levelCraft(character, activity)) work.pass(name, SPEC, objective)
 			}
 			null -> work.pass(name, SPEC, objective)
 		}
@@ -86,14 +88,16 @@ class AlchemistCookJob(
 	/**
 	 * Craft the leveling recipe through the material ladder, dressed for the
 	 * XP (wisdom gear), up to [LEVEL_CYCLES] times or until materials run out
-	 * (the next pass re-plans).
+	 * (the next pass re-plans). Returns whether at least one craft landed.
 	 */
-	private suspend fun levelCraft(character: Character, activity: Activity.Craft): Character {
+	private suspend fun levelCraft(character: Character, activity: Activity.Craft): Boolean {
 		var current = taskGear.equipWisdomGear(character)
+		var crafted = false
 		repeat(LEVEL_CYCLES) {
-			current = brewer.craft(current, activity.code, 1) ?: return current
+			current = brewer.craft(current, activity.code, 1) ?: return crafted
+			crafted = true
 		}
-		return current
+		return crafted
 	}
 
 	companion object {

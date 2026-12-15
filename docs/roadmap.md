@@ -145,8 +145,11 @@ this order, and the same rules give the other roles their fallback:
 1. **help the crew** — work a chunk of the shared material pool if one is
    open *and* this character's skill level covers the chunk's resource
    (`Character.gatheringLevel` vs the resource level). The pool is free: any
-   gatherer able to serve a chunk may take it. A chunk it cannot gather
-   stays OPEN for its expiry instead of being locked or dropped.
+   gatherer able to serve a chunk may take it, but it tries its role's own
+   trade first (`CharacterRole.affinity`: a miner ore before wood, the
+   alchemist her own brews before fishing) and only then the others — a
+   priority, never a restriction. A chunk it cannot gather stays OPEN for
+   its expiry instead of being locked or dropped.
 2. **hunt when too far behind** — `CraftingBenchmark` is the crafter's
    **lowest** crafting level (weapon/gear/jewelry: the bottleneck of what the
    crew can produce). A character 5+ levels under it (`HUNT_GAP`) gathers
@@ -160,7 +163,8 @@ when the crafter asked for one (fight-at-nearest, #8). The crafter crafts
 (gear then grind) and,
 when the pass crafted nothing (`CraftPassOutcome.worked == false` — no
 materials, everything delegated, nothing craftable), first asks for a boss
-group-up if an uncraftable need is boss-suppliable (#4), and hunts a task
+group-up if an uncraftable need is boss-suppliable (#4), then serves a combat
+chunk of the pool (his affinity, before hunting a task), and hunts a task
 otherwise. The long-term point: low-level gatherers stop flooding the bank
 with material the crafter cannot use, so the crafter can free bank space
 later.
@@ -205,10 +209,18 @@ completed by banking. Over-gathering stops by construction:
   chunk has no recipient. Any crew member able to serve it claims it
   (capability first): a gatherer whose skill level covers the chunk's
   resource, the fighter for monster drops (fight-at-nearest, #8).
+- **Role first, never only** — among the chunks it can serve, a character
+  tries its own trade first (`CharacterRole.affinity`: the miner ore, the
+  woodworker wood, the alchemist alchemy then fishing, the fighter and the
+  crafter combat) and falls back to any other servable chunk: a priority,
+  not an obligation. The in-flight chunk is always continued.
 - **Chunked** 80 units each; the requester *reconciles* every pass: the OPEN
   chunks always mirror its **current** shortfall (computed from the bank),
   so stale open work evaporates, and LOCKED chunks count as covered —
-  in-flight supply is bounded by one chunk.
+  in-flight supply is bounded by one chunk. Reconcile is per
+  (requester, item, **goal**): a chunk carries the final item it serves, so
+  two goals needing the same material keep their own shortfalls instead of
+  overwriting each other, and the pool reads as *who* asked for *what*.
 - **Locked on claim** — a character works one chunk at a time, one bag-pass
   per job pass, reporting banked units (a bank read before and after the
   pass — the delta is its work); the lock persists across passes and
@@ -233,7 +245,10 @@ Consumption: a gatherer's pass (`ResourceProduction`) claims/continues a
 chunk it can serve first — the chunk's item is served by the default spec
 when it IS the spec's product; a raw drop is gathered at its resource and
 banked as-is; a monster drop is left to the fighter. The fighter
-(`FighterJob`) claims the monster-drop chunks.
+(`FighterJob`) claims the monster-drop chunks. `CombatChunkWork` is that
+combat lane, shared: the fighter runs it before its task cycle, and the
+crafter runs it when nothing was craftable (after the boss trigger, before
+hunting a task).
 
 **Group-up v1 (call, pass and the crafter trigger landed).** A boss
 monster (`boss`/`raid_boss` upstream) is the only group target: up to 3 of
@@ -363,8 +378,8 @@ state plus fresh free game reads:
 
 - `GET /report/status` — the crew and its loops (roster roles, who runs);
 - `GET /report/queue` — **the work pool with its locks and progress** (#4:
-  chunk id, requester, item, quantity, banked units, OPEN/LOCKED,
-  claimer);
+  chunk id, requester, item, goal (the final item served), quantity, banked
+  units, OPEN/LOCKED, claimer);
 - `GET /report/raids` — **the raid run in progress** (#9), if any: raid and
   boss codes/names, phase, leader, participants, ready/rested sets, fight
   count, arming time, target map and the gate's potion plan; `run` is null
@@ -1285,6 +1300,19 @@ The stock policy (v1, the crew's reserve in the bank):
   gathers, gather or merchant-buy the rest. A delegated alchemy material is a
   chunk for Aerith herself; the pass then falls through to the starter
   gathering, which serves the chunk, and the next pass brews.
+- **Cooking only consumes the bank, alchemy acquires**: a cooking recipe (and
+  every intermediate that serves it) never delegates, gathers or merchant-buys
+  — it cooks only from ingredients already banked (eggs, meat, fish), so the
+  cook never queues work on the bus or wakes a gatherer; a missing ingredient
+  is simply retried next pass. Alchemy keeps the shared chunks and the
+  gather/buy fallback. The split lives in the ladder, keyed on the recipe's
+  skill, so the food stock and the cooking leveling both follow it; the job
+  hands the pass to the starter gathering when a leveling cook lands nothing.
+- **A shared ingredient is left alone**: when another, non-cooking recipe also
+  uses an ingredient of a cooking recipe (eggs that an alchemy potion needs
+  too), cooking ignores that recipe instead of consuming the material
+  (`CraftPlanner.usedOutside`). Ingredients only cooking uses are cooked
+  normally.
 
 Landed: `ConsumableCatalog.potions` (+ `Potion` / `PotionKind`),
 `PotionStockPlanner` (the pure policy), `ConsumableStockService.restockPotions`

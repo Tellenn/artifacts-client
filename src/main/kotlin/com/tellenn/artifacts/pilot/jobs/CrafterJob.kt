@@ -22,6 +22,11 @@ import org.springframework.stereotype.Service
  * possible — first the crew's current-tier gear, then the cheapest-in-time
  * grind recipe — all orchestrated in [CraftProgressionService]. Wears the
  * bank's best wisdom gear (crafting XP scales with wisdom).
+ *
+ * When the pass crafted nothing, the fallbacks run in order: a boss group-up
+ * for a need no craft can supply, then a combat chunk of the pool
+ * ([CombatChunkWork] — the crafter's pool specialty, before the task cycle),
+ * then a task.
  */
 @Service
 class CrafterJob(
@@ -32,6 +37,7 @@ class CrafterJob(
 	private val taskGear: TaskGearService,
 	private val progression: CraftProgressionService,
 	private val groupUp: GroupUpService,
+	private val combatChunks: CombatChunkWork,
 	private val hunt: HuntFallback,
 ) : CharacterJob {
 
@@ -49,10 +55,12 @@ class CrafterJob(
 		val outcome = progression.work(crafter, crew)
 		if (outcome.worked) return
 
-		// Nothing crafted: a need no craft can supply is a boss hunt; otherwise a task.
+		// Nothing crafted: a need no craft can supply is a boss hunt, then the
+		// crew's combat work (the crafter's pool specialty), then a task.
 		outcome.bossOnlyNeeds.firstOrNull()?.let { objective.say("Je cherche un boss pour $it") }
 		val bossRequested = outcome.bossOnlyNeeds.any { groupUp.requestBossFor(it, outcome.character) }
 		if (bossRequested) return
+		if (combatChunks.serve(outcome.character, objective) == CombatChunkWork.Outcome.WORKED) return
 		log.info("{} has nothing to craft this pass (waiting on materials?) — hunting a task instead.", name)
 		objective.say("Je fais une tâche faute de matériaux")
 		hunt.work(outcome.character)

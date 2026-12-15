@@ -51,6 +51,8 @@ import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CraftProgressionServiceTest {
@@ -109,12 +111,20 @@ class CraftProgressionServiceTest {
 			val body = (request.body as? TextContent)?.text
 			requests += path to body
 			when {
-				path == "items" -> respond(
-					json.encodeToString(
-						DataPage.serializer(Item.serializer()),
-						DataPage(data = catalog, total = catalog.size, page = 1, size = 100, pages = 1),
-					),
-				)
+				path == "items" -> {
+					// The catalog scan may filter by material (the cooking policy
+					// checks who else uses an ingredient); other filters are ignored.
+					val material = request.url.parameters["craft_material"]
+					val matching = catalog.filter { item ->
+						material == null || item.craft?.items?.any { it.code == material } == true
+					}
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Item.serializer()),
+							DataPage(data = matching, total = matching.size, page = 1, size = 100, pages = 1),
+						),
+					)
+				}
 
 				path.startsWith("items/") -> {
 					val code = path.removePrefix("items/")
@@ -469,11 +479,83 @@ class CraftProgressionServiceTest {
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/item" })
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
 
-		val queued = bus.queue().single()
-		assertEquals("Renoir", queued.requester)
-		assertEquals("copper", queued.itemCode)
-		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short — the latest reconciled need")
-		assertEquals(ChunkState.OPEN, queued.state, "no gatherer has claimed it yet — the lock shows up when one does")
+		val queued = bus.queue()
+		assertTrue(queued.isNotEmpty(), "the shortfall is in the pool")
+		assertTrue(queued.all { it.requester == "Renoir" && it.itemCode == "copper" }, "Renoir asked for copper")
+		assertTrue(queued.all { it.goal != null }, "every need says what the copper is for, not just who asked")
+		assertTrue(queued.any { it.goal == "copper_ring" }, "the grind's ring candidate is one of the goals")
+		assertTrue(queued.all { it.state == ChunkState.OPEN }, "no gatherer has claimed them yet — the lock shows up when one does")
+	}
+
+	@Test
+	fun `a cooking craft consumes banked ingredients and nothing else`() = runTest {
+		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
+		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked))
+
+		val after = flow.craft(renoir, "cooked_copper", 1)
+
+		assertNotNull(after, "the cooking craft completed from the bank")
+		assertEquals(emptyList(), bus.queue(), "cooking never asks the crew: the miner is not woken for it")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the cook never gathers")
+		assertTrue(
+			requests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"cooked_copper"}""" },
+			"the banked copper fed the cooking craft",
+		)
+	}
+
+	@Test
+	fun `a cooking craft is skipped when the bank lacks an ingredient`() = runTest {
+		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
+		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(cooked))
+
+		val after = flow.craft(renoir, "cooked_copper", 1)
+
+		assertNull(after, "no banked ingredient, no cook")
+		assertEquals(emptyList(), bus.queue(), "nothing is queued to fill the gap either")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the cook does not acquire ingredients")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing was cooked")
+	}
+
+	@Test
+	fun `a cooking recipe whose ingredient another trade needs is skipped`() = runTest {
+		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
+		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
+		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked, potion))
+
+		val after = flow.craft(renoir, "cooked_copper", 1)
+
+		assertNull(after, "the ingredient serves alchemy too: cooking ignores the recipe")
+		assertEquals(emptyList(), bus.queue())
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing was cooked")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" })
+	}
+
+	@Test
+	fun `an alchemy craft still delegates its materials to the crew`() = runTest {
+		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
+		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(potion))
+
+		val after = flow.craft(renoir, "health_potion", 1)
+
+		assertNull(after, "the brew waits for the delegated copper")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
+		val queued = bus.queue()
+		assertTrue(queued.isNotEmpty(), "alchemy keeps using the crew")
+		assertTrue(queued.all { it.itemCode == "copper" && it.goal == "health_potion" }, "the need names its goal")
+	}
+
+	@Test
+	fun `a cooking chain stays in the bank for its intermediates too`() = runTest {
+		val cookedBar = catalogItem("cooked_bar", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper_bar", 1))))
+		val barFromCopper = catalogItem("copper_bar", "resource", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 2))))
+		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(cookedBar, barFromCopper))
+
+		val after = flow.craft(renoir, "cooked_bar", 1)
+
+		assertNull(after, "the bank holds neither the bar nor the raw copper")
+		assertEquals(emptyList(), bus.queue(), "the intermediate's shortfall is not delegated either")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the intermediate does not gather either")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing is refined without banked raw material")
 	}
 
 	@Test

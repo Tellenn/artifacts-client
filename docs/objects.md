@@ -401,7 +401,11 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Notes:** cooked by the alchemist's food stock (#21): `FoodStockPlanner`
   keeps every cookable food at 100 in the bank (half trigger, banked
   ingredients first) and `ConsumableStockService.restockFood` cooks one food
-  per pass through the material ladder.
+  per pass through the material ladder. A cooking craft only consumes the
+  bank: no delegation, no gathering and no merchant buy for its ingredients,
+  so it is skipped (retried next pass) when the bank is short. It is also
+  skipped when another, non-cooking recipe uses one of its ingredients: a
+  shared material is never consumed by food.
 - **Status:** pinned for provisioning v1, recovery consumption and food stock
   (#22, #21).
 

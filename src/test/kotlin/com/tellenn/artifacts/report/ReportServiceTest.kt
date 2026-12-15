@@ -196,7 +196,7 @@ class ReportServiceTest {
 	@Test
 	fun `the queue view carries the locks and the live progress`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Renoir", "copper", 300)
+		bus.queueWork("Renoir", "copper", 300, goal = "copper_sword")
 		val claimed = bus.claim("Tellenn")!!
 
 		val views = service(gameApi(emptyMap(), emptyMap()), bus, CharacterManager()).queue()
@@ -209,6 +209,7 @@ class ReportServiceTest {
 		assertEquals(3, open.size)
 		assertTrue(open.all { it.state == ChunkState.OPEN.name && it.claimedBy == null })
 		assertEquals(300, views.sumOf { it.quantity })
+		assertTrue(views.all { it.goal == "copper_sword" }, "the view carries the origin's goal")
 	}
 
 	@Test

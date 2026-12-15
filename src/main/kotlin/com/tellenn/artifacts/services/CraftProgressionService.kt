@@ -209,6 +209,13 @@ class CraftProgressionService(
 	 *  2. **delegate** what the crew produces, in chunks;
 	 *  3. **gather or merchant-buy** the rest ([acquireOwn]).
 	 *
+	 * **Cooking only consumes the bank**: a cooking recipe (and the whole
+	 * chain that serves it) never delegates to the crew, gathers or buys from
+	 * a merchant — it cooks only from ingredients already banked (eggs, meat,
+	 * fish). A shortfall gives up (null) and the next pass retries once stock
+	 * is there. Alchemy and the other skills acquire as usual. [bankOnly]
+	 * carries that decision down the refinement chain.
+	 *
 	 * Otherwise it gives up (null). [resolving] is the recipe chain in
 	 * progress, so a cyclic recipe never recurses forever. The material check
 	 * is local, so the bank withdraw cannot fail as a game error.
@@ -220,15 +227,29 @@ class CraftProgressionService(
 		allowGather: Boolean,
 		recycle: Boolean = false,
 		resolving: MutableSet<String> = mutableSetOf(),
+		goal: String = itemCode,
+		bankOnly: Boolean = false,
 	): Character? {
 		val recipe = craft.recipe(itemCode)
+		// Cooking leaves the ingredients another trade also crafts with, so a
+		// shared material is never consumed by food.
+		if (recipe.skill == CraftSkill.COOKING &&
+			recipe.items.any { planner.usedOutside(it.code, CraftSkill.COOKING) }
+		) {
+			log.info(
+				"{}: \"{}\" needs an ingredient another trade uses too — cooking skips it.",
+				character.name, itemCode,
+			)
+			return null
+		}
+		val bankOnlyChain = bankOnly || recipe.skill == CraftSkill.COOKING
 		val needed = craft.materials(recipe, quantity)
 		var current = character
 		var missing = shortfalls(needed)
 		if (missing.any { it.first in abandonedMaterials }) return null
 
 		if (missing.isNotEmpty() && allowGather) {
-			refineMissing(current, missing, resolving)?.let {
+			refineMissing(current, missing, resolving, goal, bankOnlyChain)?.let {
 				current = it
 				missing = shortfalls(needed)
 			}
@@ -236,13 +257,22 @@ class CraftProgressionService(
 		}
 		if (missing.isNotEmpty()) {
 			if (!allowGather) return null
+			// Cooking never leaves the bank: no delegation, no gathering and no
+			// merchant buy for its ingredients.
+			if (bankOnlyChain) return null
 			val (mine, theirs) = missing.partition { producerOf(it.first) == null }
 
 			// The crew covers the delegatable shortfall in chunks — we do NOT
 			// also gather it ourselves: over-gathering stops here. The craft
 			// waits for the chunks to bank.
 			theirs.forEach { (code, quantity) ->
-				bus.queueWork(requester = current.name, itemCode = code, quantity = quantity, wake = producerOf(code))
+				bus.queueWork(
+					requester = current.name,
+					itemCode = code,
+					quantity = quantity,
+					wake = producerOf(code),
+					goal = goal,
+				)
 			}
 			if (theirs.isNotEmpty()) {
 				log.info(
@@ -252,7 +282,7 @@ class CraftProgressionService(
 				return null
 			}
 
-			current = acquireOwn(current, mine) ?: return null
+			current = acquireOwn(current, mine, goal) ?: return null
 		}
 		return production.craftFromBank(current, itemCode, quantity, recycle = recycle)
 	}
@@ -275,12 +305,15 @@ class CraftProgressionService(
 	 * Returns the post-bank character when at least one intermediate was
 	 * crafted, null when none was (nothing refinable, or all of it is waiting
 	 * on the crew): the outer craft then falls through to its usual
-	 * delegation/gathering.
+	 * delegation/gathering. [bankOnly] carries the outer craft's sourcing
+	 * decision into the intermediates, so a cooking chain stays bank-only too.
 	 */
 	private suspend fun refineMissing(
 		character: Character,
 		missing: List<Pair<String, Int>>,
 		resolving: MutableSet<String>,
+		goal: String,
+		bankOnly: Boolean,
 	): Character? {
 		var current = character
 		var refined = false
@@ -288,7 +321,10 @@ class CraftProgressionService(
 			if (code in resolving || !current.canCraft(code)) continue
 			resolving += code
 			val crafted = try {
-				craftWithMaterials(current, code, shortfall, allowGather = true, resolving = resolving)
+				craftWithMaterials(
+					current, code, shortfall,
+					allowGather = true, resolving = resolving, goal = goal, bankOnly = bankOnly,
+				)
 			} finally {
 				resolving -= code
 			}
@@ -306,7 +342,7 @@ class CraftProgressionService(
 	 * (grinding the merchant's currency first when that is a gatherable
 	 * item). Null when one material can be neither gathered nor bought.
 	 */
-	private suspend fun acquireOwn(character: Character, missing: List<Pair<String, Int>>): Character? {
+	private suspend fun acquireOwn(character: Character, missing: List<Pair<String, Int>>, goal: String): Character? {
 		var current = character
 		val toGather = mutableListOf<Pair<String, Int>>()
 		for ((code, quantity) in missing) {
@@ -315,7 +351,7 @@ class CraftProgressionService(
 				toGather += code to quantity
 				continue
 			}
-			current = buyFromMerchant(current, code, quantity) ?: return null
+			current = buyFromMerchant(current, code, quantity, goal) ?: return null
 		}
 		if (toGather.isEmpty()) return current
 		return gatherMaterials(current, toGather)
@@ -328,7 +364,7 @@ class CraftProgressionService(
 	 * purchase retried; a gold shortfall cannot be ground yet, so the pass
 	 * gives up on it.
 	 */
-	private suspend fun buyFromMerchant(character: Character, code: String, quantity: Int): Character? {
+	private suspend fun buyFromMerchant(character: Character, code: String, quantity: Int, goal: String): Character? {
 		val offer = merchant.offerFor(character, code, quantity) ?: return null
 		var current = character
 		val shortfall = merchant.currencyShortfall(current, offer, quantity)
@@ -344,7 +380,13 @@ class CraftProgressionService(
 			}
 			val producer = producerOf(currency)
 			if (producer != null) {
-				bus.queueWork(requester = current.name, itemCode = currency, quantity = amount, wake = producer)
+				bus.queueWork(
+					requester = current.name,
+					itemCode = currency,
+					quantity = amount,
+					wake = producer,
+					goal = goal,
+				)
 				log.info(
 					"{}: the merchant's currency \"{}\" is delegated to the crew ({} ×) before buying \"{}\".",
 					current.name, currency, amount, code,

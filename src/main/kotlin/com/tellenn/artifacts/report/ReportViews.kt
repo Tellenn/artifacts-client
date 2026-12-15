@@ -47,6 +47,8 @@ data class WorkChunkView(
 	val requester: String,
 	val itemCode: String,
 	val quantity: Int,
+	/** The final item this material serves (the top-level craft), null when unknown. */
+	val goal: String?,
 	/** Units the claimer banked so far — live progress. */
 	val banked: Int,
 	/** "OPEN" or "LOCKED". */

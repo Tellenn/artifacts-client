@@ -66,8 +66,9 @@ class FighterJobTest {
 		val bank = mock(BankService::class.java)
 		doReturn(emptyMap<String, Int>(), mapOf("chicken_wing" to 10)).`when`(bank).contents()
 		doReturn(cloud).`when`(roaming).grind(cloud, "chicken_wing", 10)
+		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
 
-		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
+		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
 		verify(roaming).grind(cloud, "chicken_wing", 10)
 		verify(taskManagement, never()).work(cloud)
@@ -85,8 +86,9 @@ class FighterJobTest {
 		doReturn(emptyMap<String, Int>()).`when`(bank).contents()
 		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
 		doReturn(cloud).`when`(taskManagement).work(cloud)
+		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
 
-		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
+		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
 		assertEquals(emptyList(), bus.queue(), "the unservable chunk is dropped, not retried forever")
 		verify(taskManagement).work(cloud)
@@ -101,7 +103,8 @@ class FighterJobTest {
 		doReturn(cloud).`when`(taskManagement).work(cloud)
 
 		val api = gameApi()
-		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
+		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
 		verify(taskManagement).work(cloud)
 	}

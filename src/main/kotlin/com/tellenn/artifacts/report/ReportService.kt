@@ -63,6 +63,7 @@ class ReportService(
 			requester = chunk.requester,
 			itemCode = chunk.itemCode,
 			quantity = chunk.quantity,
+			goal = chunk.goal,
 			banked = chunk.banked,
 			state = chunk.state.name,
 			claimedBy = chunk.claimedBy,

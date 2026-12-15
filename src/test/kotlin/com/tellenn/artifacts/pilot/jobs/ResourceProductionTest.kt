@@ -81,6 +81,14 @@ class ResourceProductionTest {
 		drops = listOf(DropRate(code = "ash_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
 	)
 
+	private val adamantiteRocks = Resource(
+		name = "Adamantite Rocks",
+		code = "adamantite_rocks",
+		skill = GatheringSkill.MINING,
+		level = 1,
+		drops = listOf(DropRate(code = "adamantite_ore", rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
 	/**
 	 * The scripted game with REAL state: the bank grows with every deposit,
 	 * so the chunk progress counting sees its own work land.
@@ -134,7 +142,7 @@ class ResourceProductionTest {
 
 				path == "resources" -> {
 					val drop = request.url.parameters["drop"]
-					val matching = listOf(treeResource).filter { resource ->
+					val matching = listOf(treeResource, adamantiteRocks).filter { resource ->
 						drop == null || resource.drops.any { it.code == drop }
 					}
 					respond(
@@ -161,6 +169,8 @@ class ResourceProductionTest {
 
 				path == "maps" -> when {
 					request.url.parameters["content_code"] == "ash_tree" -> respond(page(ashTree))
+					request.url.parameters["content_code"] == "adamantite_rocks" ->
+						respond(page(tile(6, 0, 7, "Adamantite rocks", "adamantite_rocks")))
 					request.url.parameters["content_type"] == "workshop" -> respond(page(workshop))
 					request.url.parameters["content_type"] == "bank" -> respond(page(bank))
 					else -> error("unexpected maps query: ${request.url.parameters}")
@@ -368,6 +378,20 @@ class ResourceProductionTest {
 		assertNull(bus.lockedBy("Kepo"), "8 units banked over two bags — the chunk completed and released")
 		assertEquals(emptyList(), bus.queue())
 		assertEquals(2, requests.count { it == "my/Kepo/action/crafting" }, "one craft per bag-pass")
+	}
+
+	@Test
+	fun `a gatherer tries its own trade before another skill's chunk`() = runTest {
+		val (production, bus, _) = script()
+		bus.queueWork("Renoir", "adamantite_ore", 2) // mining, first in pool order
+		bus.queueWork("Renoir", "ash_wood", 2) // woodcutting, Kepo's own trade
+
+		production.pass("Kepo", defaultSpec)
+
+		val left = bus.queue().single()
+		assertEquals("adamantite_ore", left.itemCode, "the other trade's chunk is still waiting")
+		assertEquals(ChunkState.OPEN, left.state)
+		assertNull(bus.lockedBy("Kepo"), "the wood worker served and completed the wood chunk first")
 	}
 
 	@Test

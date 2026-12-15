@@ -7,6 +7,7 @@ import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.CharacterRoster
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
 import kotlin.math.round
 import kotlin.math.sqrt
@@ -173,6 +174,30 @@ class CraftPlanner(
 
 	/** A grind candidate with the crafter's level in its skill, for the bottleneck-first ranking. */
 	private data class Ranked(val candidate: GrindCandidate, val skillLevel: Int)
+
+	/** Recipe skills per material code, cached: the catalog is static per process. */
+	private val skillsUsingMaterial = ConcurrentHashMap<String, Set<CraftSkill?>>()
+
+	/**
+	 * Whether [code] is an ingredient of at least one recipe whose skill is
+	 * not [skill] (a skill-less recipe counts as another trade). The cooking
+	 * policy uses it to leave ingredients another trade needs: no cooking
+	 * recipe consumes them.
+	 */
+	suspend fun usedOutside(code: String, skill: CraftSkill): Boolean =
+		recipeSkillsFor(code).any { it != skill }
+
+	private suspend fun recipeSkillsFor(code: String): Set<CraftSkill?> {
+		skillsUsingMaterial[code]?.let { return it }
+		val size = 100
+		val first = gameApi.docs.items.getAll(craftMaterial = code, page = 1, size = size)
+		val all = first.data + (2..first.pages).flatMap { page ->
+			gameApi.docs.items.getAll(craftMaterial = code, page = page, size = size).data
+		}
+		val skills = all.mapNotNull { it.craft }.map { it.skill }.toSet()
+		skillsUsingMaterial[code] = skills
+		return skills
+	}
 
 	/** The full craftable catalog of [skills], following pagination. */
 	private suspend fun catalog(skills: List<CraftSkill>): List<Item> = skills.flatMap { skill ->

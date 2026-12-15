@@ -1,5 +1,7 @@
 package com.tellenn.artifacts.pilot
 
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
+
 /**
  * A pilot role — our own concept, not an in-game one. It is what guides what a
  * character does: a character's control loop (its "thread" in the
@@ -22,4 +24,22 @@ enum class CharacterRole(val label: String) {
 	ALCHEMIST_COOK("Alchimiste"),
 	/** Tellenn — mining gathering, feeding ore to crafters. */
 	MINER("Mineur"),
+}
+
+/**
+ * How much this role prefers a kind of work-pool chunk: 0 is its specialty,
+ * higher is less preferred. A claim sorts by this rank and then falls back to
+ * any chunk the character can serve, so it is a priority, never a
+ * restriction. [skill] is the gathering skill of the chunk's item, null for
+ * combat work (a monster drop nobody gathers).
+ */
+fun CharacterRole.affinity(skill: GatheringSkill?): Int = when (this) {
+	CharacterRole.MINER -> if (skill == GatheringSkill.MINING) 0 else 1
+	CharacterRole.WOODWORKER -> if (skill == GatheringSkill.WOODCUTTING) 0 else 1
+	CharacterRole.ALCHEMIST_COOK -> when (skill) {
+		GatheringSkill.ALCHEMY -> 0
+		GatheringSkill.FISHING -> 1
+		else -> 2
+	}
+	CharacterRole.FIGHTER, CharacterRole.CRAFTER -> if (skill == null) 0 else 1
 }

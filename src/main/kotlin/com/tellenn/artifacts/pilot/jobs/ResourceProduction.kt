@@ -8,6 +8,9 @@ import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.WorkChunk
+import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.pilot.affinity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.BankStockShortfall
 import com.tellenn.artifacts.services.CraftService
@@ -28,8 +31,11 @@ import org.springframework.stereotype.Service
  *     live (#4) *and* the character's skill level covers the chunk's
  *     resource: the pool is free, so any gatherer able to serve a chunk may
  *     take it, and a chunk it cannot gather stays OPEN for its expiry
- *     instead of being locked. A chunk is claimed/locked on start and
- *     completed by banking its quantity, lock and progress observable;
+ *     instead of being locked. Its role's own trade comes first
+ *     ([CharacterRole.affinity]) — a miner takes ore before wood, but never
+ *     refuses the wood when no ore is open. A chunk is claimed/locked on
+ *     start and completed by banking its quantity, lock and progress
+ *     observable;
  *  2. **hunt when too far behind** — if the character's job skill is
  *     [HUNT_GAP] levels under the crafter's lowest crafting level
  *     ([CraftingBenchmark]), gathered material is unusable: run one task pass
@@ -191,36 +197,44 @@ class ResourceProduction(
 
 	/**
 	 * The next OPEN chunk this character can serve, claimed atomically by id.
-	 * The pool is shared: any gatherer takes any chunk its skill level covers.
-	 * An unservable chunk stays OPEN for its 30-minute expiry: dropping it
-	 * would just make the requester re-queue the same need.
+	 * The pool is shared: any gatherer may take any chunk its skill level
+	 * covers, but it tries its role's own trade first ([affinity]) and only
+	 * then the others, pool order as tie-break. A chunk an earlier claim lost
+	 * to another character is skipped, not fatal. An unservable chunk stays
+	 * OPEN for its 30-minute expiry: dropping it would just make the
+	 * requester re-queue the same need.
 	 */
 	private suspend fun claimable(character: Character, fallback: Spec): WorkChunk? {
-		for (chunk in bus.queue()) {
-			if (chunk.state != ChunkState.OPEN) continue
-			if (!canServe(character, fallback, chunk)) continue
-			return bus.claim(character.name, chunk.id)
+		val role = CharacterRoster.byName(character.name)?.role
+		val candidates = bus.queue().mapNotNull { chunk ->
+			if (chunk.state != ChunkState.OPEN) return@mapNotNull null
+			serveRank(character, fallback, chunk, role)?.let { chunk to it }
+		}
+		for ((chunk, _) in candidates.sortedBy { it.second }) {
+			bus.claim(character.name, chunk.id)?.let { return it }
 		}
 		return null
 	}
 
 	/**
-	 * Whether [character] can serve [chunk]: its own product (the fallback
-	 * spec gathers and crafts it), or an item dropped by a resource whose
-	 * skill level the character reaches. Monster drops are the fighter's, and
-	 * anything else is left for whoever can.
+	 * How much [character] wants to serve [chunk]: null when it cannot serve
+	 * it at all (its skill level is short, or the item is a monster drop the
+	 * fighter supplies), otherwise the rank [affinity] gives the chunk's kind
+	 * (0 = the role's own trade).
 	 */
-	private suspend fun canServe(character: Character, fallback: Spec, chunk: WorkChunk): Boolean {
-		if (chunk.itemCode == fallback.product) return true
-		val resource = costs.resourceDropping(chunk.itemCode) ?: return false
+	private suspend fun serveRank(character: Character, fallback: Spec, chunk: WorkChunk, role: CharacterRole?): Int? {
+		if (chunk.itemCode == fallback.product) return 0
+		val resource = costs.resourceDropping(chunk.itemCode) ?: return null
 		val level = character.gatheringLevel(resource.skill)
-		if (level >= resource.level) return true
-		log.info(
-			"{} leaves {} ×\"{}\" open: needs {} {} (has {}).",
-			character.name, chunk.quantity, chunk.itemCode,
-			resource.skill.name.lowercase(), resource.level, level,
-		)
-		return false
+		if (level < resource.level) {
+			log.info(
+				"{} leaves {} ×\"{}\" open: needs {} {} (has {}).",
+				character.name, chunk.quantity, chunk.itemCode,
+				resource.skill.name.lowercase(), resource.level, level,
+			)
+			return null
+		}
+		return role?.affinity(resource.skill) ?: 1
 	}
 
 	companion object {

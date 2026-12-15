@@ -22,6 +22,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
+import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableCatalog
 import com.tellenn.artifacts.services.ConsumableStockService
@@ -44,6 +45,7 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
+import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -340,6 +342,54 @@ class StarterJobsTest {
 			requests.map { it.first },
 			"no recipe lookup, no workshop walk, no crafting — straight from the field to the bank, " +
 				"after one gather (80% of the 2-slot bag rounds down to 1)",
+		)
+	}
+
+	@Test
+	fun `the alchemist-cook falls back to the starter gathering when the leveling craft has no banked materials`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith)
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			// The bank holds no cooking ingredient: the ladder gives up.
+			MaterialCrafter { _, _, _ -> null },
+			planner,
+			taskGear,
+		)
+
+		job.pass("Aerith")
+
+		assertEquals(
+			listOf(
+				"characters/Aerith",
+				"characters/Aerith",
+				"my/bank/items",
+				"maps",
+				"my/Aerith/action/move",
+				"my/Aerith/action/gathering",
+				"maps",
+				"my/Aerith/action/move",
+				"my/Aerith/action/bank/deposit/item",
+			),
+			requests.map { it.first },
+			"a leveling cook with no banked ingredient hands the pass to the starter gathering",
 		)
 	}
 
