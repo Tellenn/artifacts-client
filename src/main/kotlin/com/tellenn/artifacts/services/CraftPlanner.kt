@@ -128,6 +128,10 @@ class CraftPlanner(
 	 * is worn). Items whose recipe chain needs a task-only material are
 	 * marked [GearDemand.rare] and come last.
 	 *
+	 * Order: **weapons first** (a weapon is the fighter's damage, so arming
+	 * him unlocks the monster drops the rest of the stock waits on), then
+	 * highest level first.
+	 *
 	 * [bankStock] is the account bank; the crew's equipped pieces count as
 	 * owned too, so a worn item is never re-crafted.
 	 */
@@ -144,7 +148,7 @@ class CraftPlanner(
 			if (code.isNotBlank()) owned.merge(code, 1, Int::plus)
 		}
 
-		val demands = mutableListOf<GearDemand>()
+		val demands = mutableListOf<Pair<Item, GearDemand>>()
 		for (item in catalog.distinctBy { it.code }) {
 			if (item.type !in gearTypes) continue
 			val recipe = item.craft ?: continue
@@ -153,10 +157,26 @@ class CraftPlanner(
 			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.skillLevel(skill))) continue
 			val rare = requiresRareMaterial(item, items)
 			val missing = 1 - (owned[item.code] ?: 0)
-			if (missing > 0) demands += GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
+			if (missing > 0) demands += item to GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
 		}
-		return demands.sortedWith(compareBy<GearDemand> { it.rare }.thenByDescending { it.level }.thenBy { it.code })
+		return demands
+			.sortedWith(
+				compareBy<Pair<Item, GearDemand>> { it.second.rare }
+					.thenBy { stockRank(it.first) }
+					.thenByDescending { it.second.level }
+					.thenBy { it.second.code },
+			)
+			.map { it.second }
 	}
+
+	/**
+	 * The stock's ordering rank: combat weapons before every other gear
+	 * type. The fighter's damage comes from his weapon, so it is what lets
+	 * the crew farm the monster materials the rest of the stock needs.
+	 * Tools share the `weapon` type upstream (a pickaxe is a weapon with
+	 * subtype `tool`) but arm nobody: they keep the normal ordering.
+	 */
+	private fun stockRank(item: Item): Int = if (item.type == "weapon" && item.subtype != "tool") 0 else 1
 
 	/**
 	 * Whether [item]'s recipe chain needs a material only tasks hand out

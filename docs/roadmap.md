@@ -119,7 +119,9 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   1. **gear stock** — one copy of every equipment item the crafter can make
      around his craft level (the five levels below his five-level bracket plus
      its first level: skill 12 → item levels 5-10, skill 18 → 10-15), minus
-     what the crew owns (bank stock plus worn pieces), highest level first.
+     what the crew owns (bank stock plus worn pieces), **weapons first** (the
+     fighter's damage is what unlocks the monster materials the rest of the
+     stock waits on), then highest level first.
      Recipes whose chain needs a task-only material (`magical_cure`, …) are
      marked rare and come last, at most one per pass; ordinary pieces are
      capped at three crafts per pass. The products are banked; the crew

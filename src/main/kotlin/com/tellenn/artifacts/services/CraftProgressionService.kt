@@ -36,9 +36,9 @@ fun interface MaterialCrafter {
  *     materials banked: the stock and the grind then start from a clean
  *     cupboard;
  *  1. **Gear (part 1)** — the crew's current-tier gear needs
- *     ([CraftPlanner.gearNeeds]), highest level first: withdraw materials
- *     from the bank, craft at the workshop, bank the product — the crew
- *     equipping from the bank is a later feature;
+ *     ([CraftPlanner.gearNeeds]), weapons first then highest level first:
+ *     withdraw materials from the bank, craft at the workshop, bank the
+ *     product — the crew equipping from the bank is a later feature;
  *  2. **Grind (part 2)** — the cheapest-in-time recipe
  *     ([CraftPlanner.grindChoices]): craft from banked stock and recycle
  *     each crafted item so its materials come back (#16), up to
@@ -199,9 +199,9 @@ class CraftProgressionService(
 	/**
 	 * Part 1: fill the bank's gear stock ([CraftPlanner.gearNeeds]) with at
 	 * most [MAX_GEAR_CRAFTS] pieces per pass, ordinary recipes before
-	 * task-material ones (of which at most one is made), highest level first.
-	 * Unacquirable ones are skipped loudly; a need the crafter's skill cannot
-	 * make at all feeds the boss trigger.
+	 * task-material ones (of which at most one is made), weapons first then
+	 * highest level first. Unacquirable ones are skipped loudly; a need the
+	 * crafter's skill cannot make at all feeds the boss trigger.
 	 */
 	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Step {
 		var current = crafter

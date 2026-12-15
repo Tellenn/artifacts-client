@@ -180,6 +180,44 @@ class CraftPlannerTest {
 	}
 
 	@Test
+	fun `the stock plans weapons before the other gear`() = runTest {
+		val armor = item(
+			"aaa_armor",
+			type = "body_armor",
+			level = 1,
+			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val sword = item(
+			"zzz_sword",
+			type = "weapon",
+			level = 1,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val pickaxe = item(
+			"aaa_pickaxe",
+			type = "weapon",
+			level = 1,
+			subtype = "tool",
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(sword, pickaxe),
+				"gearcrafting" to listOf(armor),
+				"jewelrycrafting" to emptyList(),
+			),
+		)
+
+		val needs = planner(api).gearNeeds(renoir.copy(gearcraftingLevel = 1), crew = emptyList())
+
+		assertEquals(
+			listOf("zzz_sword", "aaa_armor", "aaa_pickaxe"),
+			needs.map { it.code },
+			"the weapon leads at equal level and worse code order; the tool is no weapon for the fighter",
+		)
+	}
+
+	@Test
 	fun `banked and worn copies count against the stock`() = runTest {
 		val sword = item(
 			"copper_sword",
