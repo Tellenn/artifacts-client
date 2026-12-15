@@ -47,6 +47,16 @@ class AlchemistLevelPlanner(
 			}
 		}
 
+	/**
+	 * The opportunistic cook: the simplest cooking recipe the bank can fully
+	 * pay for, with no ingredient another trade uses, or null when there is
+	 * nothing banked to cook. Unlike [next] it ignores the trade balance and
+	 * the food stock target: usable banked ingredients are cooked right away.
+	 */
+	suspend fun quickCook(character: Character, stock: Map<String, Int>): Activity.Craft? =
+		craftPlanner.bankCookChoices(character, stock).firstOrNull()
+			?.let { Activity.Craft(CraftSkill.COOKING, it.code) }
+
 	/** Level plus the fraction of the way to the next one: balance inside a level too. */
 	private fun Character.progress(trade: Trade): Double {
 		val (level, xp, maxXp) = when (trade) {

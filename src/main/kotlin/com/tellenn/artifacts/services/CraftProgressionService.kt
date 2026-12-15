@@ -3,6 +3,8 @@ package com.tellenn.artifacts.services
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.gatheringLevel
+import com.tellenn.artifacts.api.model.item.Craft
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.CraftSkill
@@ -10,6 +12,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
@@ -28,6 +31,10 @@ fun interface MaterialCrafter {
  * The crafter's progression cycle (roadmap #3, Renoir): he is the one that
  * unlocks the crew's progression, so his passes go, in order:
  *
+ *  0. **Bank cleanup** ([recycleObsoleteGear]) — the equipment banked far
+ *     below his craft level (the lowest of the three skills) is recycled, its
+ *     materials banked: the stock and the grind then start from a clean
+ *     cupboard;
  *  1. **Gear (part 1)** — the crew's current-tier gear needs
  *     ([CraftPlanner.gearNeeds]), highest level first: withdraw materials
  *     from the bank, craft at the workshop, bank the product — the crew
@@ -59,6 +66,7 @@ class CraftProgressionService(
 	private val craft: CraftService,
 	private val gathering: GatheringService,
 	private val production: ProductionService,
+	private val recycling: RecyclingService,
 	private val planner: CraftPlanner,
 	private val costs: MaterialCostEstimator,
 	private val bus: InterCharacterBus,
@@ -74,17 +82,23 @@ class CraftProgressionService(
 	 */
 	private val abandonedMaterials: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
-	/** One complete crafter pass; returns the post-bank character and whether anything was crafted. */
+	/** One complete crafter pass; returns the post-bank character and whether the pass did any work. */
 	suspend fun work(crafter: Character, crew: List<Character>): CraftPassOutcome {
-		val geared = craftGearNeeds(crafter, crew)
+		val cleared = recycleObsoleteGear(crafter)
+		val geared = craftGearNeeds(cleared.character, crew)
 		val ground = grind(geared.character)
-		return CraftPassOutcome(ground.character, geared.worked || ground.worked, geared.bossOnlyNeeds)
+		return CraftPassOutcome(
+			ground.character,
+			cleared.worked || geared.worked || ground.worked,
+			geared.bossOnlyNeeds,
+		)
 	}
 
 	/**
-	 * The outcome of one crafter pass: the character, whether a craft actually
-	 * happened, and the gear needs that are **not craftable at all** (no
-	 * recipe, or the crafter's skill is too low) — the boss trigger's input.
+	 * The outcome of one crafter pass: the character, whether the pass actually
+	 * did something (a craft or a recycle), and the gear needs that are **not
+	 * craftable at all** (no recipe, or the crafter's skill is too low) — the
+	 * boss trigger's input.
 	 */
 	data class CraftPassOutcome(
 		val character: Character,
@@ -92,7 +106,7 @@ class CraftProgressionService(
 		val bossOnlyNeeds: List<String> = emptyList(),
 	)
 
-	/** A pass step's result: the character, whether that step crafted anything, and uncraftable needs. */
+	/** A pass step's result: the character, whether that step did any work, and uncraftable needs. */
 	private data class Step(
 		val character: Character,
 		val worked: Boolean,
@@ -108,6 +122,79 @@ class CraftProgressionService(
 	 */
 	override suspend fun craft(character: Character, itemCode: String, quantity: Int): Character? =
 		craftWithMaterials(character, itemCode, quantity, allowGather = true)
+
+	/**
+	 * Part 0 (loop start): recycle the bank's obsolete equipment.
+	 *
+	 * The yardstick is the crafter's **craft level** — the lowest of weapon,
+	 * gear and jewelry crafting, the same bottleneck [CraftingBenchmark]
+	 * watches. A banked piece more than [OBSOLETE_GAP] levels below it can no
+	 * longer be worn usefully, so up to [MAX_GEAR_RECYCLES] units per pass are
+	 * recycled (lowest level first) at the workshop of their craft skill and
+	 * their materials banked. Only crafted, recyclable equipment qualifies:
+	 * the recipe is what gives the workshop and the recovered materials.
+	 */
+	private suspend fun recycleObsoleteGear(crafter: Character): Step {
+		val craftLevel = minOf(
+			crafter.weaponcraftingLevel,
+			crafter.gearcraftingLevel,
+			crafter.jewelrycraftingLevel,
+		)
+		val threshold = craftLevel - OBSOLETE_GAP
+		if (threshold <= 0) return Step(crafter, false)
+		val stock = bank.contents()
+		val candidates = stock.entries
+			.filter { it.value > 0 }
+			.mapNotNull { (code, _) -> catalogItem(code) }
+			.filter { item ->
+				item.recyclable &&
+					item.type in GEAR_TYPES &&
+					item.level < threshold &&
+					item.craft?.skill?.let { it in CRAFTER_SKILLS } == true
+			}
+			.sortedWith(compareBy({ it.level }, { it.code }))
+
+		var current = crafter
+		var worked = false
+		var budget = MAX_GEAR_RECYCLES
+		for (item in candidates) {
+			if (budget <= 0) break
+			// One code at a time, clamped to both the pass budget and the bag.
+			val quantity = minOf(stock[item.code] ?: 0, budget, InventoryFill.freeSlots(current))
+			if (quantity <= 0) continue
+			val recipe = item.craft ?: continue
+			log.info(
+				"{} recycles obsolete {} ×{} (level {} vs craft level {}).",
+				current.name, item.code, quantity, item.level, craftLevel,
+			)
+			current = recycleAtWorkshop(current, item.code, quantity, recipe)
+			budget -= quantity
+			worked = true
+		}
+		return Step(current, worked)
+	}
+
+	/** Withdraw [quantity] of [code], recycle it at its skill's workshop, bank the materials. */
+	private suspend fun recycleAtWorkshop(character: Character, code: String, quantity: Int, recipe: Craft): Character {
+		var current = movement.moveToNearest(character, MapContentType.BANK)
+		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
+		val plan = recycling.plan(current, code, quantity)
+		plan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
+		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
+		current = recycling.recycle(current, code, quantity, enhanced = plan?.enhanced ?: false)
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		return bank.depositAll(current)
+	}
+
+	/** One catalog entry by code, or null when the catalog does not know it. */
+	private suspend fun catalogItem(code: String): Item? = try {
+		gameApi.docs.items.get(code)
+	} catch (e: CancellationException) {
+		throw e
+	} catch (e: Exception) {
+		log.warn("Could not read the catalog entry of \"{}\" while cleaning the gear bank: {}", code, e.message)
+		null
+	}
 
 	/**
 	 * Part 1: fill the bank's gear stock ([CraftPlanner.gearNeeds]) with at
@@ -504,6 +591,26 @@ class CraftProgressionService(
 		 * does) — the pass is bounded here and the next pass continues.
 		 */
 		private const val GRIND_CYCLES = 10
+
+		/**
+		 * Levels below the craft level past which a banked piece is obsolete:
+		 * the craft XP formula already zeroes past ten levels above a recipe
+		 * ([CraftXp]), so such gear teaches nothing and serves nothing.
+		 */
+		private const val OBSOLETE_GAP = 10
+
+		/** Obsolete gear units recycled per pass: a cleanup at the loop start, not a job. */
+		private const val MAX_GEAR_RECYCLES = 10
+
+		/** The wearable gear types the cleanup considers (the slots the crew dresses). */
+		private val GEAR_TYPES = setOf(
+			"weapon", "shield", "helmet", "body_armor", "leg_armor", "boots", "ring", "amulet",
+		)
+
+		/** The three crafting skills whose workshops host the crafter's recycling. */
+		private val CRAFTER_SKILLS = setOf(
+			CraftSkill.WEAPONCRAFTING, CraftSkill.GEARCRAFTING, CraftSkill.JEWELRYCRAFTING,
+		)
 
 		/** Gear pieces crafted per pass: the stock builds up over passes, not in one. */
 		private const val MAX_GEAR_CRAFTS = 3

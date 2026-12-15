@@ -74,6 +74,7 @@ class StarterJobsTest {
 		product: String?,
 		drop: String,
 		recipe: Craft?,
+		bankStock: Map<String, Int> = emptyMap(),
 	): Pair<GameApi, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var moves = 0
@@ -110,12 +111,15 @@ class StarterJobsTest {
 				)
 
 				// Equip-for-task's cheap re-check: an empty bank, so no gear trip.
-				path == "my/bank/items" -> respond(
-					json.encodeToString(
-						DataPage.serializer(SimpleItem.serializer()),
-						DataPage(data = emptyList(), total = 0, page = 1, size = 100, pages = 1),
-					),
-				)
+				path == "my/bank/items" -> {
+					val stock = bankStock.map { (code, quantity) -> SimpleItem(code = code, quantity = quantity) }
+					respond(
+						json.encodeToString(
+							DataPage.serializer(SimpleItem.serializer()),
+							DataPage(data = stock, total = stock.size, page = 1, size = 100, pages = 1),
+						),
+					)
+				}
 
 				path == "my/$name/action/move" -> {
 					val target = moveTargets[moves]
@@ -319,6 +323,7 @@ class StarterJobsTest {
 			// No catalogs loaded: the level planner has nothing to say, the starter runs.
 			mock(AlchemistLevelPlanner::class.java),
 			mock(TaskGearService::class.java),
+			BankService(gameApi, PassthroughBankState(gameApi)),
 		)
 
 		assertEquals(CharacterRole.ALCHEMIST_COOK, job.role)
@@ -330,6 +335,7 @@ class StarterJobsTest {
 		assertEquals(
 			listOf(
 				"characters/Aerith",
+				"my/bank/items",
 				"characters/Aerith",
 				"my/bank/items",
 				"maps",
@@ -372,6 +378,7 @@ class StarterJobsTest {
 			MaterialCrafter { _, _, _ -> null },
 			planner,
 			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
 		)
 
 		job.pass("Aerith")
@@ -379,6 +386,7 @@ class StarterJobsTest {
 		assertEquals(
 			listOf(
 				"characters/Aerith",
+				"my/bank/items",
 				"characters/Aerith",
 				"my/bank/items",
 				"maps",
@@ -390,6 +398,55 @@ class StarterJobsTest {
 			),
 			requests.map { it.first },
 			"a leveling cook with no banked ingredient hands the pass to the starter gathering",
+		)
+	}
+
+	@Test
+	fun `the alchemist-cook cooks banked ingredients only cooking uses before anything else`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = mapOf("raw_chicken" to 3),
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_chicken"))
+			.`when`(planner).quickCook(aerith, mapOf("raw_chicken" to 3))
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val cooked = mutableListOf<Pair<String, Int>>()
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			MaterialCrafter { character, code, quantity ->
+				cooked += code to quantity
+				character
+			},
+			planner,
+			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
+		)
+
+		job.pass("Aerith")
+
+		assertEquals(
+			List(AlchemistCookJob.LEVEL_CYCLES) { "cooked_chicken" to 1 },
+			cooked,
+			"the banked chicken is cooked for XP and food, a bounded batch per pass",
+		)
+		assertEquals(
+			listOf("characters/Aerith", "my/bank/items"),
+			requests.map { it.first },
+			"the pass ends after cooking: no potion/food stock trip, no gathering",
 		)
 	}
 

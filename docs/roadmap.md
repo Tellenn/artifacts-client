@@ -111,6 +111,11 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   (new/cancel/complete, at a tasks master) and `CombatService` (fight/rest).
 - **Renoir/CRAFTER** — the progression cycle (`CraftProgressionService` +
   `CraftPlanner`), the crew's gear pipeline:
+  0. **bank cleanup** — obsolete banked equipment is recycled first: the
+     yardstick is his **craft level** (the lowest of weapon/gear/jewelry
+     crafting), and a crafted, recyclable equipment piece more than ten levels
+     below it is recycled (up to ten units per pass, lowest level first) at the
+     workshop of its craft skill, its materials banked (#16);
   1. **gear stock** — one copy of every equipment item the crafter can make
      around his craft level (the five levels below his five-level bracket plus
      its first level: skill 12 → item levels 5-10, skill 18 → 10-15), minus
@@ -1101,6 +1106,17 @@ Gear crafts are never recycled — the crew keeps what it wears.
   When the bank cannot pay, the one-shot self-gathered top-up still ends the
   grind (also recycled).
 
+**Loop-start cleanup (landed).** Before the gear stock and the grind, a
+crafter pass recycles the bank's obsolete equipment. The yardstick is his
+**craft level** — the lowest of weapon/gear/jewelry crafting, the same
+bottleneck #3 watches: a crafted, recyclable equipment piece (a gear-slot item
+with a recipe of those three skills) more than ten levels below it can no
+longer be worn usefully, so up to ten units per pass are recycled at the
+workshop of their craft skill (lowest level first, enhanced when it recovers
+more and the bank can pay) and the materials are banked. The bank stops
+silting up with gear nobody needs, and the recovered materials feed the same
+pass.
+
 Decided: recycling stays in the grind (a leveling mode), not the
 cheapest-in-time planner, and the planner deliberately does not price the
 recycle action's cooldown (it would only reorder the ranking). Open
@@ -1321,6 +1337,11 @@ The stock policy (v1, the crew's reserve in the bank):
   too), cooking ignores that recipe instead of consuming the material
   (`CraftPlanner.usedOutside`). Ingredients only cooking uses are cooked
   normally.
+- **Banked ingredients are cooked first**: at the start of her pass, Aerith
+  cooks the simplest cooking recipe the bank can fully pay for and whose
+  ingredients no other trade uses (`CraftPlanner.bankCookChoices`), even with
+  the food stock already at its target: it is quick XP and free food. The
+  stock policy above then runs as usual on the rest.
 
 Landed: `ConsumableCatalog.potions` (+ `Potion` / `PotionKind`),
 `PotionStockPlanner` (the pure policy), `ConsumableStockService.restockPotions`

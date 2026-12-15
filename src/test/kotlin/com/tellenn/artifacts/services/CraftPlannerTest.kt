@@ -72,18 +72,24 @@ class CraftPlannerTest {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			when {
-				path == "items" -> respond(
-					json.encodeToString(
-						DataPage.serializer(Item.serializer()),
-						DataPage(
-							data = catalog[request.url.parameters["craft_skill"]] ?: error("unexpected skill"),
-							total = catalog.size,
-							page = 1,
-							size = 100,
-							pages = 1,
+				path == "items" -> {
+					// Ingredients are queried by material (the cooking policy
+					// checks who else uses them), recipes by skill.
+					val material = request.url.parameters["craft_material"]
+					val data = if (material != null) {
+						catalog.values.flatten().filter { item ->
+							item.craft?.items?.any { it.code == material } == true
+						}
+					} else {
+						catalog[request.url.parameters["craft_skill"]] ?: error("unexpected skill")
+					}
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Item.serializer()),
+							DataPage(data = data, total = data.size, page = 1, size = 100, pages = 1),
 						),
-					),
-				)
+					)
+				}
 
 				path.startsWith("items/") -> {
 					val code = path.removePrefix("items/")
@@ -296,6 +302,56 @@ class CraftPlannerTest {
 			"jewelrycrafting lags: it is leveled before the much better weaponcrafting recipe",
 		)
 		assertTrue(choices.any { it.code == "cheap_sword" }, "the higher skill stays in the ranking as the fallback")
+	}
+
+	@Test
+	fun `the opportunistic cook takes the banked recipe whose ingredients nothing else uses`() = runTest {
+		val chicken = item(
+			"cooked_chicken",
+			type = "consumable",
+			level = 1,
+			subtype = "food",
+			craft = Craft(skill = CraftSkill.COOKING, level = 1, items = listOf(SimpleItem("raw_chicken", 1))),
+		)
+		val eggSoup = item(
+			"egg_soup",
+			type = "consumable",
+			level = 1,
+			subtype = "food",
+			craft = Craft(skill = CraftSkill.COOKING, level = 1, items = listOf(SimpleItem("egg", 1))),
+		)
+		val fishStew = item(
+			"fish_stew",
+			type = "consumable",
+			level = 1,
+			subtype = "food",
+			craft = Craft(skill = CraftSkill.COOKING, level = 1, items = listOf(SimpleItem("gudgeon", 1))),
+		)
+		val eggPotion = item(
+			"egg_potion",
+			type = "utility",
+			level = 1,
+			craft = Craft(skill = CraftSkill.ALCHEMY, level = 1, items = listOf(SimpleItem("egg", 1))),
+		)
+		val api = gameApi(
+			catalog = mapOf(
+				"cooking" to listOf(chicken, eggSoup, fishStew),
+				"alchemy" to listOf(eggPotion),
+			),
+		)
+		val aerith = sampleCharacter("Aerith").copy(cookingLevel = 1)
+
+		assertEquals(
+			listOf("cooked_chicken"),
+			planner(api).bankCookChoices(aerith, mapOf("raw_chicken" to 3, "egg" to 5)).map { it.code },
+			"the egg is left alone (an alchemy potion uses it too), the gudgeon is not banked, " +
+				"so the chicken is the only cookable recipe",
+		)
+		assertEquals(
+			emptyList(),
+			planner(api).bankCookChoices(aerith, emptyMap()).map { it.code },
+			"an empty bank cooks nothing",
+		)
 	}
 
 	// --- fixtures ---

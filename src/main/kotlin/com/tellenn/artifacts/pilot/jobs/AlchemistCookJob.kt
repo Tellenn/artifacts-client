@@ -6,6 +6,7 @@ import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
 import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
+import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableStockService
 import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.TaskGearService
@@ -15,6 +16,10 @@ import org.springframework.stereotype.Service
  * The job of the [CharacterRole.ALCHEMIST_COOK] (Aerith, skin `sorcerer`).
  *
  * Every pass, in order:
+ *  0. **cook what the bank offers** ([AlchemistLevelPlanner.quickCook]): a
+ *     cooking recipe the bank can fully pay for, with no ingredient another
+ *     trade uses, is cooked right away — even with the food stock at its
+ *     target, it is quick XP and free food;
  *  1. **keep the crew's potion reserve stocked** (#21,
  *     [ConsumableStockService.restockPotions]): a potion under half its target
  *     is brewed back up through the shared material ladder;
@@ -39,6 +44,7 @@ class AlchemistCookJob(
 	private val brewer: MaterialCrafter,
 	private val levelPlanner: AlchemistLevelPlanner,
 	private val taskGear: TaskGearService,
+	private val bank: BankService,
 ) : CharacterJob {
 
 	override val role: CharacterRole = CharacterRole.ALCHEMIST_COOK
@@ -48,6 +54,11 @@ class AlchemistCookJob(
 	override suspend fun pass(name: String, objective: PassObjective) {
 		val character = gameApi.docs.characters.get(name)
 		objective.say("Je ravitaille l'équipe")
+		val quick = levelPlanner.quickCook(character, bank.contents())
+		if (quick != null && levelCraft(character, quick)) {
+			objective.say("Je cuisine ${quick.code}")
+			return
+		}
 		val potions = stock.restockPotions(character, brewer)
 		if (potions?.brewed == true) {
 			objective.say("Je brasse des potions")

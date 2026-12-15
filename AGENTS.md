@@ -43,6 +43,21 @@ The Maven wrapper is script-only (`.mvn/wrapper/maven-wrapper.properties`); no s
 - **Renames are repo-wide.** After renaming anything a test or doc mentions,
   grep every reference and run `./mvnw test` before committing.
 
+### Recurring bug classes (check these first)
+
+- **Bag/bank space.** Count occupied slots through `isOccupied`/`InventoryFill`,
+  never `inventory.size` vs `inventoryMaxItems`; empty listed slots are not items.
+- **Bag full mid-gather.** Bank what was gathered before giving up: a full bag
+  must never become a retry loop or a stranded demand.
+- **Withdrawals.** Clamp every withdrawal to the character's free space; a
+  request bigger than the bag idles the character on 497.
+- **Retries and timegates.** Retry a 499 by waiting the seconds parsed from the
+  error, keep retries bounded, and avoid blind long sleeps.
+- **Mongo dates.** `api_errors.occurredAt` is a BSON Date: filter with
+  `ISODate(...)`, never a string (see the `server-mongo` skill).
+- **Time-dependent tests.** Drive the clock explicitly (virtual time); never
+  race real sleeps against the HTTP dispatcher or concurrent fetches.
+
 ## Simulation ground truth
 
 - **The game is the oracle.** When the `/effects` or item catalog leaves a

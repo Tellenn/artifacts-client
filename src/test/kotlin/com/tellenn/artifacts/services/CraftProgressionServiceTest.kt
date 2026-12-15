@@ -370,6 +370,7 @@ class CraftProgressionServiceTest {
 			CraftService(gameApi),
 			GatheringService(gameApi),
 			production,
+			RecyclingService(gameApi),
 			CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
 			MaterialCostEstimator(gameApi),
 			bus,
@@ -761,6 +762,73 @@ class CraftProgressionServiceTest {
 			requests.indexOfFirst { it.first == "my/Renoir/action/gathering" } <
 				requests.indexOfFirst { it.first == "my/Renoir/action/npc/buy" },
 			"grinding the prerequisite precedes the purchase it pays for",
+		)
+	}
+
+	@Test
+	fun `obsolete banked gear is recycled at the loop start, capped, and its materials banked`() = runTest {
+		// A ring far below the crafter's level, with a recipe above his skill so
+		// the rest of the pass (gear stock, grind) leaves it alone: only the
+		// cleanup acts here.
+		val oldRing = catalogItem(
+			"old_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 20, listOf(SimpleItem("copper", 2))),
+		).copy(level = 1)
+		val (flow, _, requests) = script(initialBank = mapOf("old_ring" to 12), catalog = listOf(oldRing))
+		val seasoned = renoir.copy(weaponcraftingLevel = 14, gearcraftingLevel = 14, jewelrycraftingLevel = 14)
+
+		val outcome = flow.work(seasoned, emptyList())
+
+		assertTrue(outcome.worked, "a recycle is work")
+		assertEquals(
+			listOf("""{"code":"old_ring","quantity":10}"""),
+			requests.filter { it.first == "my/Renoir/action/recycling" }.map { it.second },
+			"ten units per pass (the cap), not the twelve banked",
+		)
+		val withdrawn = json.decodeFromString(
+			ListSerializer(SimpleItem.serializer()),
+			requests.first { it.first == "my/Renoir/action/bank/withdraw/item" }.second!!,
+		)
+		assertEquals(listOf(SimpleItem("old_ring", 10)), withdrawn, "only the capped batch leaves the bank")
+		val recycleIndex = requests.indexOfFirst { it.first == "my/Renoir/action/recycling" }
+		val deposit = requests.drop(recycleIndex).first { it.first == "my/Renoir/action/bank/deposit/item" }
+		assertTrue(deposit.second!!.contains("copper"), "the recovered material is banked: ${deposit.second}")
+		assertEquals(
+			0,
+			requests.count { it.first == "my/Renoir/action/crafting" },
+			"the recipe is above his skill: nothing to craft",
+		)
+	}
+
+	@Test
+	fun `the craft level is the lowest of the three skills, so a piece within ten levels is kept`() = runTest {
+		val obsolete = catalogItem(
+			"obsolete_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 20, listOf(SimpleItem("copper", 2))),
+		).copy(level = 1)
+		val boundary = catalogItem(
+			"boundary_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 20, listOf(SimpleItem("copper", 2))),
+		).copy(level = 4)
+		val (flow, _, requests) = script(
+			initialBank = mapOf("obsolete_ring" to 1, "boundary_ring" to 1),
+			catalog = listOf(obsolete, boundary),
+		)
+		// The lowest skill (14) is the yardstick: level 4 is exactly ten below,
+		// kept. The other two skills are far above, so a max (or a single other)
+		// skill would recycle it too.
+		val seasoned = renoir.copy(weaponcraftingLevel = 30, gearcraftingLevel = 30, jewelrycraftingLevel = 14)
+
+		flow.work(seasoned, emptyList())
+
+		assertEquals(
+			listOf(RecyclingRequest(code = "obsolete_ring", quantity = 1)),
+			requests.filter { it.first == "my/Renoir/action/recycling" }
+				.map { json.decodeFromString(RecyclingRequest.serializer(), it.second!!) },
+			"only the piece strictly more than ten levels below the craft level",
 		)
 	}
 

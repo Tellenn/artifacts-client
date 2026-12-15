@@ -405,7 +405,10 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   bank: no delegation, no gathering and no merchant buy for its ingredients,
   so it is skipped (retried next pass) when the bank is short. It is also
   skipped when another, non-cooking recipe uses one of its ingredients: a
-  shared material is never consumed by food.
+  shared material is never consumed by food. At the start of her pass, before
+  the stock policy, Aerith also cooks what the bank fully pays for and nothing
+  else uses (`CraftPlanner.bankCookChoices` via
+  `AlchemistLevelPlanner.quickCook`), even when the stock is at its target.
 - **Status:** pinned for provisioning v1, recovery consumption and food stock
   (#22, #21).
 

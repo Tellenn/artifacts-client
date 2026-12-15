@@ -193,23 +193,46 @@ class CraftPlanner(
 	suspend fun grindChoices(character: Character, skills: List<CraftSkill>): List<GrindCandidate> =
 		catalog(skills)
 			.filter { craftableBy(character, it) }
-			.mapNotNull { item ->
-				val recipe = item.craft ?: return@mapNotNull null
-				val skill = recipe.skill ?: return@mapNotNull null
-				val units = recipe.items.sumOf { it.quantity }
-				val xp = CraftXp.perCraft(recipe.level ?: item.level, character.skillLevel(skill), units, character.wisdom)
-				if (xp <= 0) return@mapNotNull null
-				val seconds = CRAFT_SECONDS + recipe.items.sumOf {
-					it.quantity * costs.secondsPerUnit(it.code)
-				}
-				Ranked(GrindCandidate(item.code, xp, seconds), character.skillLevel(skill))
-			}
+			.mapNotNull { ranked(character, it) }
 			// The lowest skill is the bottleneck: level it before the richer ones.
 			.sortedWith(compareBy<Ranked> { it.skillLevel }.thenByDescending { it.candidate.xpPerSecond })
 			.map { it.candidate }
 
-	/** A grind candidate with the crafter's level in its skill, for the bottleneck-first ranking. */
+	/**
+	 * The cooking recipes [character] can cook entirely from [stock] and whose
+	 * ingredients no other trade uses, simplest first (the grind ranking's
+	 * XP per estimated second). The opportunistic cook uses it at the start of
+	 * the alchemist's pass: banked ingredients only cooking consumes (raw
+	 * chicken, dedicated fish) become food right away, whatever the stock
+	 * target.
+	 */
+	suspend fun bankCookChoices(character: Character, stock: Map<String, Int>): List<GrindCandidate> =
+		catalog(listOf(CraftSkill.COOKING))
+			.filter { craftableBy(character, it) }
+			.mapNotNull { item ->
+				val recipe = item.craft ?: return@mapNotNull null
+				if (!recipe.items.all { (stock[it.code] ?: 0) >= it.quantity }) return@mapNotNull null
+				if (recipe.items.any { usedOutside(it.code, CraftSkill.COOKING) }) return@mapNotNull null
+				ranked(character, item)
+			}
+			.sortedByDescending { it.candidate.xpPerSecond }
+			.map { it.candidate }
+
+	/** One recipe of the ranking: the candidate and the crafter's level in its skill. */
 	private data class Ranked(val candidate: GrindCandidate, val skillLevel: Int)
+
+	/** Rank one craftable recipe for [character], or null when it grants no XP. */
+	private suspend fun ranked(character: Character, item: Item): Ranked? {
+		val recipe = item.craft ?: return null
+		val skill = recipe.skill ?: return null
+		val units = recipe.items.sumOf { it.quantity }
+		val xp = CraftXp.perCraft(recipe.level ?: item.level, character.skillLevel(skill), units, character.wisdom)
+		if (xp <= 0) return null
+		val seconds = CRAFT_SECONDS + recipe.items.sumOf {
+			it.quantity * costs.secondsPerUnit(it.code)
+		}
+		return Ranked(GrindCandidate(item.code, xp, seconds), character.skillLevel(skill))
+	}
 
 	/** Recipe skills per material code, cached: the catalog is static per process. */
 	private val skillsUsingMaterial = ConcurrentHashMap<String, Set<CraftSkill?>>()
