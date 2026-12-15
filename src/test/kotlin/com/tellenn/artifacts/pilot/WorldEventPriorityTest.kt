@@ -240,7 +240,7 @@ class WorldEventPriorityTest {
 		val active = ActiveEventState().apply { replaceAll(listOf(activeEvent("ash_event", eventTile))) }
 		val service = service(api(listOf(kepo), listOf(ashEvent), resources = listOf(ashResource)), active, bus, interrupts)
 
-		bus.queueWork(recipient = "Kepo", requester = "Renoir", itemCode = "ash_tree", quantity = 10)
+		bus.queueWork(requester = "Renoir", itemCode = "ash_tree", quantity = 10)
 		val chunk = bus.claim("Kepo")!!
 		interrupts.request("Kepo", "event:ash_event")
 

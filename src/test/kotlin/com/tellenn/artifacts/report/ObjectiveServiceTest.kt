@@ -42,7 +42,7 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `a locked work chunk outranks the job label and carries its progress`() {
-		bus.queueWork("Tellenn", "Renoir", "copper", 100)
+		bus.queueWork("Renoir", "copper", 100)
 		val chunk = assertNotNull(bus.claim("Tellenn"))
 		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
 
@@ -55,7 +55,7 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `a manual order outranks a work chunk`() {
-		bus.queueWork("Tellenn", "Renoir", "copper", 80)
+		bus.queueWork("Renoir", "copper", 80)
 		bus.claim("Tellenn")
 		tracker.publish("Tellenn", ObjectiveKind.MANUAL, "Ordre manuel : gather copper_ore ×100")
 

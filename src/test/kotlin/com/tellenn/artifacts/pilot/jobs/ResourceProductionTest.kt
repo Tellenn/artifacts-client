@@ -43,6 +43,7 @@ import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
@@ -97,9 +98,11 @@ class ResourceProductionTest {
 		initialBank: Map<String, Int> = emptyMap(),
 		craftingLevel: Int = 1,
 		resourceLevel: Int = 1,
+		failNextWithdraw: Boolean = false,
 	): Scripted {
 		val requests = mutableListOf<String>()
 		val bankStock = initialBank.toMutableMap()
+		var withdrawFails = failNextWithdraw
 		val treeResource = ashTreeResource.copy(level = resourceLevel)
 		var harvested = 0
 		var carrying: List<InventorySlot> = emptyList()
@@ -173,23 +176,33 @@ class ResourceProductionTest {
 				)
 
 				path == "my/Kepo/action/bank/withdraw/item" -> {
-					json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
-						.forEach { withdrawn ->
-							bankStock.merge(withdrawn.code, -withdrawn.quantity, Int::plus)
-							carrying = carrying + InventorySlot(
-								slot = carrying.size,
-								code = withdrawn.code,
-								quantity = withdrawn.quantity,
-							)
-						}
-					respond(
-						json.encodeToString(
-							GameEnvelope.serializer(BankItemActionData.serializer()),
-							GameEnvelope(
-								BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(carrying)),
+					if (withdrawFails) {
+						// Another character consumed the stock between the read
+						// and this withdrawal: the game answers 478.
+						withdrawFails = false
+						respond(
+							"""{"error":{"code":478,"message":"Missing required item(s)."}}""",
+							HttpStatusCode(478, "Missing required item(s)."),
+						)
+					} else {
+						json.decodeFromString(ListSerializer(SimpleItem.serializer()), body!!)
+							.forEach { withdrawn ->
+								bankStock.merge(withdrawn.code, -withdrawn.quantity, Int::plus)
+								carrying = carrying + InventorySlot(
+									slot = carrying.size,
+									code = withdrawn.code,
+									quantity = withdrawn.quantity,
+								)
+							}
+						respond(
+							json.encodeToString(
+								GameEnvelope.serializer(BankItemActionData.serializer()),
+								GameEnvelope(
+									BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(carrying)),
+								),
 							),
-						),
-					)
+						)
+					}
 				}
 
 				path == "my/Kepo/action/gathering" -> {
@@ -278,7 +291,7 @@ class ResourceProductionTest {
 	@Test
 	fun `a claimed chunk is locked and worked one bag at a time`() = runTest {
 		val (production, bus, requests) = script()
-		bus.queueWork("Kepo", "Renoir", "ash_plank", 5)
+		bus.queueWork("Renoir", "ash_plank", 5)
 
 		production.pass("Kepo", defaultSpec)
 
@@ -286,7 +299,6 @@ class ResourceProductionTest {
 			listOf(
 				"characters/Kepo",
 				"my/bank/items", // the equip re-check
-				"resources", // the claim-time skill check (the chunk item resolves to no resource)
 				"my/bank/items", // the banked-units count, before the work
 				// the claim's spec is the default one — the requested item IS this gatherer's product
 				"maps",
@@ -315,7 +327,7 @@ class ResourceProductionTest {
 	@Test
 	fun `a pass reports the high-level objective it runs`() = runTest {
 		val (production, bus, _) = script()
-		bus.queueWork("Kepo", "Renoir", "ash_plank", 5)
+		bus.queueWork("Renoir", "ash_plank", 5)
 		val said = mutableListOf<String>()
 
 		production.pass("Kepo", defaultSpec, PassObjective { said += it })
@@ -346,7 +358,7 @@ class ResourceProductionTest {
 	@Test
 	fun `a chunk spans passes and completes when its quantity is banked`() = runTest {
 		val (production, bus, requests) = script()
-		bus.queueWork("Kepo", "Renoir", "ash_plank", 8)
+		bus.queueWork("Renoir", "ash_plank", 8)
 
 		production.pass("Kepo", defaultSpec)
 		assertEquals(4, bus.lockedBy("Kepo")?.banked)
@@ -359,9 +371,9 @@ class ResourceProductionTest {
 	}
 
 	@Test
-	fun `an unservable chunk is dropped and answered with the default pass`() = runTest {
+	fun `a monster-drop chunk is left to the fighter and answered with the default pass`() = runTest {
 		val (production, bus, requests) = script()
-		bus.queueWork("Kepo", "Renoir", "chicken_wing", 2)
+		bus.queueWork("Renoir", "chicken_wing", 2)
 
 		production.pass("Kepo", defaultSpec)
 
@@ -369,9 +381,8 @@ class ResourceProductionTest {
 			listOf(
 				"characters/Kepo",
 				"my/bank/items", // the equip re-check
-				"resources", // the claim-time skill check: nothing drops a chicken wing…
-				"resources", // …so the claimed chunk is dropped as unservable
-				// and the pass falls back to the default: nothing banked to refine
+				"resources", // the pool scan: nothing drops a chicken wing, so the fighter's chunk is left alone
+				// the pass falls back to the default: nothing banked to refine
 				"my/bank/items",
 				"maps",
 				"my/Kepo/action/move",
@@ -388,9 +399,9 @@ class ResourceProductionTest {
 				"my/Kepo/action/bank/deposit/item",
 			),
 			requests,
-			"the chunk is one-shot either way — the next pass finds nothing to claim",
 		)
-		assertEquals(emptyList(), bus.queue())
+		assertEquals(1, bus.queue().size, "the chunk stays OPEN for whoever can serve it")
+		assertEquals(ChunkState.OPEN, bus.queue().single().state)
 	}
 
 	@Test
@@ -419,9 +430,28 @@ class ResourceProductionTest {
 	}
 
 	@Test
+	fun `a withdrawal that lost a bank race falls back to gathering instead of failing the pass`() = runTest {
+		val scripted = script(initialBank = mapOf("ash_wood" to 3), failNextWithdraw = true)
+		val said = mutableListOf<String>()
+
+		scripted.production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertTrue(
+			scripted.requests.contains("my/Kepo/action/gathering"),
+			"the lost withdrawal must not idle the pass for 10 minutes",
+		)
+		assertEquals(
+			"Je récolte ash_tree pour fabriquer ash_plank",
+			said.last(),
+			"the pass recovers into its default gather",
+		)
+		assertEquals(3, scripted.bank["ash_wood"], "the failed withdrawal took nothing from the bank")
+	}
+
+	@Test
 	fun `a chunk the character cannot gather yet stays open`() = runTest {
 		val (production, bus, requests) = script(resourceLevel = 5)
-		bus.queueWork("Kepo", "Renoir", "ash_wood", 2)
+		bus.queueWork("Renoir", "ash_wood", 2)
 
 		production.pass("Kepo", defaultSpec)
 

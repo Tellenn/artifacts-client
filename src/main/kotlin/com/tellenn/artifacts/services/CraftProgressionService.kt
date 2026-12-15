@@ -242,7 +242,7 @@ class CraftProgressionService(
 			// also gather it ourselves: over-gathering stops here. The craft
 			// waits for the chunks to bank.
 			theirs.forEach { (code, quantity) ->
-				bus.queueWork(recipient = producerOf(code)!!, requester = current.name, itemCode = code, quantity = quantity)
+				bus.queueWork(requester = current.name, itemCode = code, quantity = quantity, wake = producerOf(code))
 			}
 			if (theirs.isNotEmpty()) {
 				log.info(
@@ -344,7 +344,7 @@ class CraftProgressionService(
 			}
 			val producer = producerOf(currency)
 			if (producer != null) {
-				bus.queueWork(recipient = producer, requester = current.name, itemCode = currency, quantity = amount)
+				bus.queueWork(requester = current.name, itemCode = currency, quantity = amount, wake = producer)
 				log.info(
 					"{}: the merchant's currency \"{}\" is delegated to the crew ({} ×) before buying \"{}\".",
 					current.name, currency, amount, code,
@@ -359,10 +359,13 @@ class CraftProgressionService(
 	}
 
 	/**
-	 * The roster member that produces a material — who a delegatable
-	 * shortfall is queued to: the gatherer of its resource, the fighter when
-	 * only monsters drop it ([RoamingCombatService] grinds it), null when
-	 * nobody does (fishing today): those stay the crafter's own to gather.
+	 * The roster member best placed to produce a material: the gatherer of
+	 * its resource, the fighter when only monsters drop it
+	 * ([RoamingCombatService] grinds it), null when nobody does (fishing
+	 * today): those stay the crafter's own to gather.
+	 *
+	 * It is only the **wake hint** of queued work now: the chunk itself is a
+	 * free pool entry that any character able to serve it may claim.
 	 */
 	private suspend fun producerOf(code: String): String? {
 		val skill = costs.resourceDropping(code)?.skill

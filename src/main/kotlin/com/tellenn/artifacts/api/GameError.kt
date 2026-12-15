@@ -27,6 +27,9 @@ class GameApiException(
 /** The game's "character is in cooldown" status. */
 const val COOLDOWN_STATUS: Int = 499
 
+/** The game's "missing required item(s)" status: an action asked for stock that is not there. */
+const val MISSING_ITEMS_STATUS: Int = 478
+
 /**
  * The pending cooldown of a 499 rejection, parsed from the game's
  * "The character is in cooldown: N seconds remaining." message; null for any

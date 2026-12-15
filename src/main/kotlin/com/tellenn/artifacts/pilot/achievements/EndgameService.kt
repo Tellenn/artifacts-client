@@ -68,7 +68,7 @@ class EndgameService(
 		}
 		if (crafter.level < maxLevel()) return false
 		if (definition.role == CharacterRole.CRAFTER) return false
-		if (bus.hasWorkFor(name)) return false
+		if (bus.hasWork(name)) return false
 
 		if (tracker.allComplete(character)) {
 			stopped.set(true)

@@ -470,7 +470,6 @@ class CraftProgressionServiceTest {
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
 
 		val queued = bus.queue().single()
-		assertEquals("Tellenn", queued.recipient, "copper is the miner's to gather")
 		assertEquals("Renoir", queued.requester)
 		assertEquals("copper", queued.itemCode)
 		assertEquals(1, queued.quantity, "the grind's ring candidate: one copper short — the latest reconciled need")

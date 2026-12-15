@@ -1,12 +1,31 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.MISSING_ITEMS_STATUS
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.bank.BankState
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+
+/**
+ * The bank no longer holds the stock a [BankService.withdraw] asked for: a
+ * concurrent bank action (another character's withdrawal) consumed it between
+ * the caller's read and the call. The local bank state was already resynced
+ * from the game when this is thrown, so callers can recover instead of
+ * retrying the same impossible withdrawal.
+ */
+class BankStockShortfall(
+	val requested: List<SimpleItem>,
+	cause: GameApiException,
+) : RuntimeException(
+	"Bank stock shortfall: requested " +
+		requested.joinToString { "${it.quantity} ×\"${it.code}\"" } +
+		" (${cause.message})",
+	cause,
+)
 
 /**
  * Bank operations — **at-bank only**: every call assumes the character stands
@@ -76,7 +95,15 @@ class BankService(
 	 */
 	suspend fun withdraw(character: Character, items: List<SimpleItem>, keep: Set<String> = emptySet()): Character {
 		val ready = makeRoom(character, items, keep)
-		val withdraw = guarded { gameApi.actions.bank.withdrawItem(ready.name, items) }
+		val withdraw = try {
+			guarded { gameApi.actions.bank.withdrawItem(ready.name, items) }
+		} catch (failure: GameApiException) {
+			// The game says the bank lacks the stock: another character withdrew
+			// it since the caller's read. guarded already resynced the local
+			// state, so the caller can decide with fresh numbers.
+			if (failure.statusCode == MISSING_ITEMS_STATUS) throw BankStockShortfall(items, failure)
+			throw failure
+		}
 		state.withdrawn(withdraw.items)
 		return withdraw.character
 	}

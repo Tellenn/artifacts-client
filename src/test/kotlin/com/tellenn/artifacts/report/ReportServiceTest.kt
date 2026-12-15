@@ -196,7 +196,7 @@ class ReportServiceTest {
 	@Test
 	fun `the queue view carries the locks and the live progress`() {
 		val bus = InterCharacterBus()
-		bus.queueWork("Tellenn", "Renoir", "copper", 300)
+		bus.queueWork("Renoir", "copper", 300)
 		val claimed = bus.claim("Tellenn")!!
 
 		val views = service(gameApi(emptyMap(), emptyMap()), bus, CharacterManager()).queue()

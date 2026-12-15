@@ -9,6 +9,7 @@ import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.WorkChunk
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.BankStockShortfall
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.HuntFallback
@@ -23,10 +24,11 @@ import org.springframework.stereotype.Service
 /**
  * The starter activity a gatherer role runs, in priority order (roadmap #3):
  *
- *  1. **help the crew** — work a chunk of the shared material queue if one is
- *     live for this character (#4) *and* the character's skill level covers
- *     the chunk's resource: a chunk it cannot gather stays OPEN for its
- *     expiry instead of being locked. A chunk is claimed/locked on start and
+ *  1. **help the crew** — work a chunk of the shared material pool if one is
+ *     live (#4) *and* the character's skill level covers the chunk's
+ *     resource: the pool is free, so any gatherer able to serve a chunk may
+ *     take it, and a chunk it cannot gather stays OPEN for its expiry
+ *     instead of being locked. A chunk is claimed/locked on start and
  *     completed by banking its quantity, lock and progress observable;
  *  2. **hunt when too far behind** — if the character's job skill is
  *     [HUNT_GAP] levels under the crafter's lowest crafting level
@@ -79,7 +81,18 @@ class ResourceProduction(
 			hunt.work(current)
 			return
 		}
-		if (refineFromBank(current, spec, objective)) return
+		val refined = try {
+			refineFromBank(current, spec, objective)
+		} catch (shortfall: BankStockShortfall) {
+			// The bank changed between the stock read and the withdrawal (the
+			// crafter withdraws from the same bank): gather this pass instead of
+			// failing into the 10-minute retry. The bank trip moved the
+			// character, so refresh its snapshot before planning the gather.
+			log.info("{}: {} — gathering instead.", name, shortfall.message)
+			current = gameApi.docs.characters.get(name)
+			false
+		}
+		if (refined) return
 		objective.say(
 			when (spec.product) {
 				null -> "Je récolte ${spec.resource}"
@@ -137,9 +150,9 @@ class ResourceProduction(
 	}
 
 	/**
-	 * Work the character's chunk — the locked one (a chunk spans several
-	 * bag-passes, the lock persists across passes), or the next OPEN one it
-	 * can actually gather ([claimable]).
+	 * Work a pool chunk — the one already locked by this character (a chunk
+	 * spans several bag-passes, the lock persists across passes), or the next
+	 * OPEN one it can actually gather ([claimable]).
 	 *
 	 * No claim-time bank check: the open work already mirrors the
 	 * requester's *current* shortfall (reconciled from the bank at queue
@@ -148,7 +161,7 @@ class ResourceProduction(
 	 * chunk's supply is bounded by its own quantity.
 	 */
 	private suspend fun serveChunk(character: Character, fallback: Spec, objective: PassObjective): Boolean {
-		val chunk = bus.lockedBy(character.name) ?: claimable(character) ?: return false
+		val chunk = bus.lockedBy(character.name) ?: claimable(character, fallback) ?: return false
 
 		val spec = when {
 			chunk.itemCode == fallback.product -> fallback
@@ -177,28 +190,37 @@ class ResourceProduction(
 	}
 
 	/**
-	 * The next OPEN chunk for this character, claimed only when the character's
-	 * skill level covers the chunk's resource. An unservable chunk stays OPEN
-	 * for its 30-minute expiry: dropping it would just make the requester
-	 * re-queue the same need.
+	 * The next OPEN chunk this character can serve, claimed atomically by id.
+	 * The pool is shared: any gatherer takes any chunk its skill level covers.
+	 * An unservable chunk stays OPEN for its 30-minute expiry: dropping it
+	 * would just make the requester re-queue the same need.
 	 */
-	private suspend fun claimable(character: Character): WorkChunk? {
-		val open = bus.queue()
-			.firstOrNull { it.recipient == character.name && it.state == ChunkState.OPEN }
-			?: return null
-		val resource = costs.resourceDropping(open.itemCode)
-		if (resource != null) {
-			val level = character.gatheringLevel(resource.skill)
-			if (level < resource.level) {
-				log.info(
-					"{} leaves {} ×\"{}\" open: needs {} {} (has {}).",
-					character.name, open.quantity, open.itemCode,
-					resource.skill.name.lowercase(), resource.level, level,
-				)
-				return null
-			}
+	private suspend fun claimable(character: Character, fallback: Spec): WorkChunk? {
+		for (chunk in bus.queue()) {
+			if (chunk.state != ChunkState.OPEN) continue
+			if (!canServe(character, fallback, chunk)) continue
+			return bus.claim(character.name, chunk.id)
 		}
-		return bus.claim(character.name)
+		return null
+	}
+
+	/**
+	 * Whether [character] can serve [chunk]: its own product (the fallback
+	 * spec gathers and crafts it), or an item dropped by a resource whose
+	 * skill level the character reaches. Monster drops are the fighter's, and
+	 * anything else is left for whoever can.
+	 */
+	private suspend fun canServe(character: Character, fallback: Spec, chunk: WorkChunk): Boolean {
+		if (chunk.itemCode == fallback.product) return true
+		val resource = costs.resourceDropping(chunk.itemCode) ?: return false
+		val level = character.gatheringLevel(resource.skill)
+		if (level >= resource.level) return true
+		log.info(
+			"{} leaves {} ×\"{}\" open: needs {} {} (has {}).",
+			character.name, chunk.quantity, chunk.itemCode,
+			resource.skill.name.lowercase(), resource.level, level,
+		)
+		return false
 	}
 
 	companion object {

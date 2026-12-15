@@ -187,7 +187,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 - Crafter progression: crew gear needs first, then cheapest-in-time grind; bank-first
   materials; delegatable shortfalls queued as chunks; task fallback when nothing was
   crafted.
-- Work-chunk queue: bag-sized chunks (the recipient's unload threshold) reconciled to the current shortfall, locks that
+- Work-chunk pool: free chunks reconciled to the current shortfall, claimed by whoever can serve them, locks that
   persist across passes, observable banked progress, 30-minute lazy expiry, release
   with progress.
 - Group-up: call state machine (REQUESTED → READY → FIGHTING, 30-minute TTL),

@@ -142,10 +142,11 @@ then one `ProductionService` pass. The craft quantity auto-sizes to the bag
 **Pass priority (the crew's work order):** every gatherer pass decides in
 this order, and the same rules give the other roles their fallback:
 
-1. **help the crew** — work a chunk of the material queue if one is open for
-   this character *and* its skill level covers the chunk's resource
-   (`Character.gatheringLevel` vs the resource level). A chunk it cannot
-   gather stays OPEN for its expiry instead of being locked or dropped.
+1. **help the crew** — work a chunk of the shared material pool if one is
+   open *and* this character's skill level covers the chunk's resource
+   (`Character.gatheringLevel` vs the resource level). The pool is free: any
+   gatherer able to serve a chunk may take it. A chunk it cannot gather
+   stays OPEN for its expiry instead of being locked or dropped.
 2. **hunt when too far behind** — `CraftingBenchmark` is the crafter's
    **lowest** crafting level (weapon/gear/jewelry: the bottleneck of what the
    crew can produce). A character 5+ levels under it (`HUNT_GAP`) gathers
@@ -196,29 +197,29 @@ Open questions: none blocking. World-event reactions landed v1
 **Status:** done (v1) — work queue, group-up (call, pass, crafter trigger) landed; raids moved to #9
 
 `engine/InterCharacterBus` — the only cross-character coordination point,
-now a **chunked work queue** instead of one-shot messages: a material need
-becomes `WorkChunk`s of at most one bag each, claimed (locked) by a gatherer,
+now a **shared work pool** instead of one-shot messages: a material need
+becomes free `WorkChunk`s, claimed (locked) by whoever can serve them,
 completed by banking. Over-gathering stops by construction:
 
-- **Chunked** — a need of N units becomes chunks sized to the recipient's bag
-  (its unload threshold from the character snapshot, 80 units until one is
-  known), so one chunk is one gather pass; the requester *reconciles* every
-  pass: the OPEN chunks always mirror its **current** shortfall (computed
-  from the bank), so stale open work evaporates, and LOCKED chunks count as
-  covered — in-flight supply is bounded by one chunk.
-- **Directed** — the requester resolves a missing material's resource to
-  the roster role that gathers it (mining → Tellenn, woodcutting → Kepo,
-  alchemy → Aerith); a material nobody gathers but a monster drops goes to
-  the fighter, who grinds it (fight-at-nearest, #8).
-- **Locked on claim** — a gatherer works one chunk at a time, one bag-pass
+- **Free pool** — a need is queued for the crew, not for a character: a
+  chunk has no recipient. Any crew member able to serve it claims it
+  (capability first): a gatherer whose skill level covers the chunk's
+  resource, the fighter for monster drops (fight-at-nearest, #8).
+- **Chunked** 80 units each; the requester *reconciles* every pass: the OPEN
+  chunks always mirror its **current** shortfall (computed from the bank),
+  so stale open work evaporates, and LOCKED chunks count as covered —
+  in-flight supply is bounded by one chunk.
+- **Locked on claim** — a character works one chunk at a time, one bag-pass
   per job pass, reporting banked units (a bank read before and after the
   pass — the delta is its work); the lock persists across passes and
   releases when the quantity is banked. **The lock and the banked progress
   are observable** on the chunk.
-- **Request preempts** — queueing a chunk flags the recipient's one-shot
-  interrupt (the timegate consumes it before the next action) unless it
-  already holds a chunk lock: the current pass unwinds and the next pass
-  serves the queue first. A chunk in flight is never preempted.
+- **A hint may preempt** — queueing a chunk may name a wake candidate (the
+  role best placed to produce it): its one-shot interrupt is flagged (the
+  timegate consumes it before the next action) unless it already holds a
+  chunk lock, so the current pass unwinds and the next pass checks the pool
+  first. The hint owns nothing: the chunk stays free, and a chunk in flight
+  is never preempted.
 - **No dual supply** — the crafter does NOT self-gather what it delegates:
   a delegatable shortfall queues chunks and the craft waits for the bank.
   Materials no roster member gathers (fishing today) keep the self-gather
@@ -226,13 +227,13 @@ completed by banking. Over-gathering stops by construction:
 - **Expiry** — chunks live 30 minutes, pruned lazily: a requester that
   moved on (or a dead loop) leaves no ghosts.
 - **Observable** — `queue()` is a pure read of every live chunk (state,
-  owner, progress), what the report API (#6) will expose to the front-end.
+  owner, progress), what the report API (#6) exposes to the front-end.
 
-Consumption: a gatherer's pass (`ResourceProduction`) claims/continues its
-chunk first — the chunk's item is served by the default spec when it IS
-the spec's product; a raw drop is gathered at its resource and banked
-as-is; anything else is dropped, logged, and answered with the default
-pass.
+Consumption: a gatherer's pass (`ResourceProduction`) claims/continues a
+chunk it can serve first — the chunk's item is served by the default spec
+when it IS the spec's product; a raw drop is gathered at its resource and
+banked as-is; a monster drop is left to the fighter. The fighter
+(`FighterJob`) claims the monster-drop chunks.
 
 **Group-up v1 (call, pass and the crafter trigger landed).** A boss
 monster (`boss`/`raid_boss` upstream) is the only group target: up to 3 of
@@ -361,8 +362,8 @@ report front-end — read-only views (`report/ReportViews`) over in-process
 state plus fresh free game reads:
 
 - `GET /report/status` — the crew and its loops (roster roles, who runs);
-- `GET /report/queue` — **the work queue with its locks and progress** (#4:
-  chunk id, recipient/requester, item, quantity, banked units, OPEN/LOCKED,
+- `GET /report/queue` — **the work pool with its locks and progress** (#4:
+  chunk id, requester, item, quantity, banked units, OPEN/LOCKED,
   claimer);
 - `GET /report/raids` — **the raid run in progress** (#9), if any: raid and
   boss codes/names, phase, leader, participants, ready/rested sets, fight

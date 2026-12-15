@@ -211,7 +211,7 @@ class GroupUpServiceTest {
 	@Test
 	fun `the first group-up step releases the work-chunk lock the pass held`() = runTest {
 		val (groupUp, bus, _) = script()
-		bus.queueWork("Renoir", "Cloud", "copper", 40)
+		bus.queueWork("Cloud", "copper", 40)
 		bus.claim("Renoir")
 		bus.call()
 

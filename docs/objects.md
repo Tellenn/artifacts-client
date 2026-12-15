@@ -236,15 +236,15 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Represents:** the work units on the internal queue between the 5
   character loops (`engine/InterCharacterBus`). Local-only object, no
   upstream.
-- **Shape (v2):** `WorkChunk` — `recipient` (the producer, resolved by the
-  requester from the material: its resource's gatherer, or the fighter when
-  only monsters drop it), `requester`, `itemCode`,
-  `quantity` (chunks hold at most one bag: the recipient's unload threshold, 80 units before its first snapshot), `state` (`OPEN` / `LOCKED`),
-  `claimedBy` (the lock: the producer working it), `banked` (live progress),
-  `createdAt` (30-minute TTL, pruned lazily). The requester reconciles the
-  OPEN chunks to its current shortfall every pass; a chunk completes (lock
-  releases) when its quantity is banked. The bank is the hand-off — there
-  is no ack message.
+- **Shape (v2):** `WorkChunk` — `requester`, `itemCode`,
+  `quantity` (chunks hold 80 units), `state` (`OPEN` / `LOCKED`),
+  `claimedBy` (the lock: the crew member working it), `banked` (live
+  progress), `createdAt` (30-minute TTL, pruned lazily). The pool is
+  **free**: a chunk is not addressed to a character, any crew member able to
+  serve it claims it (a gatherer whose skill level covers the resource, the
+  fighter for monster drops). The requester reconciles the OPEN chunks to its
+  current shortfall every pass; a chunk completes (lock releases) when its
+  quantity is banked. The bank is the hand-off — there is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
   observable via `InterCharacterBus.queue()` (the read the report API, #6,
   will expose).

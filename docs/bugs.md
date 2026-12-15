@@ -6,6 +6,29 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-14 — A bank race idled the woodworker for 10 minutes on a 478 withdrawal
+
+- **Symptom:** right after each restart, Kepo (WOODWORKER) failed its first
+  pass with `Game API call failed [status=478, code=478, message='Missing
+  required item(s).']` on `POST my/Kepo/action/bank/withdraw/item`
+  (`[{"code":"ash_wood","quantity":80}]`), then sat IDLE ("Au repos") for the
+  10-minute retry while two OPEN `ash_wood` chunks for Renoir waited in the
+  work queue.
+- **Root cause:** `ResourceProduction.refineFromBank` read the shared bank
+  state, decided a refinement batch was affordable, and
+  `ProductionService.craftFromBank` withdrew it later. The crafter withdraws
+  from the same bank concurrently, so the stock could disappear between the
+  read and the withdrawal: the game answered 478, the exception failed the
+  whole pass, and `JobEngine` slept 10 minutes. The bank held 32 `ash_wood`
+  when the client had planned a withdrawal of 80.
+- **Fix:** `BankService.withdraw` turns a 478 into `BankStockShortfall`
+  after the existing resync of the local bank state;
+  `ResourceProduction.pass` catches it, refreshes the character snapshot
+  (the failed bank trip moved it) and falls through to its default gather
+  instead of failing the pass. No retry delay.
+- **Regression test:** `ResourceProductionTest` "a withdrawal that lost a
+  bank race falls back to gathering instead of failing the pass".
+
 ## 2026-12-14 — A finished monster task was never handed in: the bot parked at the wrong tasks master
 
 - **Symptom:** Cloud (FIGHTER) and Renoir (CRAFTER) looped for days on the

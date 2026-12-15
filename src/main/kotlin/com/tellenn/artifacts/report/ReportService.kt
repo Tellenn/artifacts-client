@@ -60,7 +60,6 @@ class ReportService(
 	fun queue(): List<WorkChunkView> = bus.queue().map { chunk ->
 		WorkChunkView(
 			id = chunk.id,
-			recipient = chunk.recipient,
 			requester = chunk.requester,
 			itemCode = chunk.itemCode,
 			quantity = chunk.quantity,

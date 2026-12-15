@@ -41,11 +41,9 @@ data class CharacterObjectiveView(
 	val updatedAt: Instant?,
 )
 
-/** `GET /report/queue` — the shared work queue (#4): chunks, locks and progress. */
+/** `GET /report/queue` — the shared work pool (#4): chunks, locks and progress. */
 data class WorkChunkView(
 	val id: Long,
-	/** The gatherer that banks this chunk. */
-	val recipient: String,
 	val requester: String,
 	val itemCode: String,
 	val quantity: Int,

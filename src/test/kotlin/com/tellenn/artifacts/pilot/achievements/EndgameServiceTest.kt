@@ -115,7 +115,7 @@ class EndgameServiceTest {
 	@Test
 	fun `material work queued for the crafter pre-empts achievements`() = runTest {
 		val endgame = endgame(crafterLevel = 50)
-		doReturn(true).`when`(bus).hasWorkFor("Kepo")
+		doReturn(true).`when`(bus).hasWork("Kepo")
 
 		assertFalse(endgame.step("Kepo"))
 

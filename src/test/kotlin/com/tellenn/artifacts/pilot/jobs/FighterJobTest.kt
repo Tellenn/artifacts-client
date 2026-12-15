@@ -5,8 +5,11 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.resource.Resource
+import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskManagementService
 import com.tellenn.artifacts.support.sampleCharacter
@@ -39,6 +42,14 @@ class FighterJobTest {
 					),
 				)
 
+				// No resource drops the chunk items: they are monster drops, the fighter's work.
+				"resources" -> respond(
+					json.encodeToString(
+						DataPage.serializer(Resource.serializer()),
+						DataPage(data = emptyList(), total = 0, page = 1, size = 1, pages = 0),
+					),
+				)
+
 				else -> error("unexpected path: $path")
 			}
 		}
@@ -47,15 +58,16 @@ class FighterJobTest {
 
 	@Test
 	fun `a monster-drop chunk is ground first and its banked progress reported`() = runTest {
+		val api = gameApi()
 		val bus = InterCharacterBus()
-		bus.queueWork(recipient = "Cloud", requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+		bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
 		val bank = mock(BankService::class.java)
 		doReturn(emptyMap<String, Int>(), mapOf("chicken_wing" to 10)).`when`(bank).contents()
 		doReturn(cloud).`when`(roaming).grind(cloud, "chicken_wing", 10)
 
-		FighterJob(gameApi(), taskManagement, roaming, bus, bank).pass("Cloud")
+		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
 
 		verify(roaming).grind(cloud, "chicken_wing", 10)
 		verify(taskManagement, never()).work(cloud)
@@ -64,8 +76,9 @@ class FighterJobTest {
 
 	@Test
 	fun `an unservable chunk is dropped and the task cycle runs instead`() = runTest {
+		val api = gameApi()
 		val bus = InterCharacterBus()
-		bus.queueWork(recipient = "Cloud", requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
+		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
 		val bank = mock(BankService::class.java)
@@ -73,7 +86,7 @@ class FighterJobTest {
 		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
 		doReturn(cloud).`when`(taskManagement).work(cloud)
 
-		FighterJob(gameApi(), taskManagement, roaming, bus, bank).pass("Cloud")
+		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
 
 		assertEquals(emptyList(), bus.queue(), "the unservable chunk is dropped, not retried forever")
 		verify(taskManagement).work(cloud)
@@ -87,7 +100,8 @@ class FighterJobTest {
 		val bank = mock(BankService::class.java)
 		doReturn(cloud).`when`(taskManagement).work(cloud)
 
-		FighterJob(gameApi(), taskManagement, roaming, bus, bank).pass("Cloud")
+		val api = gameApi()
+		FighterJob(api, taskManagement, roaming, bus, bank, MaterialCostEstimator(api)).pass("Cloud")
 
 		verify(taskManagement).work(cloud)
 	}
