@@ -156,9 +156,20 @@ class ResourceProduction(
 	}
 
 	/**
+	 * Serve one chunk of the shared pool for [character] with no default spec
+	 * of its own: the chunk's own resource is the work. The crafter's fallback
+	 * runs it after its combat lane, so any role helps with the pool's
+	 * gathering through the same code path as a gatherer's pass.
+	 */
+	suspend fun servePool(character: Character, objective: PassObjective = PassObjective.NONE): Boolean =
+		serveChunk(character, fallback = null, objective)
+
+	/**
 	 * Work a pool chunk — the one already locked by this character (a chunk
 	 * spans several bag-passes, the lock persists across passes), or the next
-	 * OPEN one it can actually gather ([claimable]).
+	 * OPEN one it can actually gather ([claimable]). [fallback] is the pass's
+	 * own spec when it has one: a chunk asking for its product is served by
+	 * it.
 	 *
 	 * No claim-time bank check: the open work already mirrors the
 	 * requester's *current* shortfall (reconciled from the bank at queue
@@ -166,11 +177,11 @@ class ResourceProduction(
 	 * — so a covered chunk cannot be claimed in the first place, and a
 	 * chunk's supply is bounded by its own quantity.
 	 */
-	private suspend fun serveChunk(character: Character, fallback: Spec, objective: PassObjective): Boolean {
-		val chunk = bus.lockedBy(character.name) ?: claimable(character, fallback) ?: return false
+	private suspend fun serveChunk(character: Character, fallback: Spec?, objective: PassObjective): Boolean {
+		val chunk = bus.lockedBy(character.name) ?: claimable(character, fallback?.product) ?: return false
 
 		val spec = when {
-			chunk.itemCode == fallback.product -> fallback
+			fallback != null && chunk.itemCode == fallback.product -> fallback
 			else -> costs.resourceDropping(chunk.itemCode)?.let { Spec(resource = it.code, skill = it.skill) }
 				?: run {
 					log.info(
@@ -204,11 +215,11 @@ class ResourceProduction(
 	 * OPEN for its 30-minute expiry: dropping it would just make the
 	 * requester re-queue the same need.
 	 */
-	private suspend fun claimable(character: Character, fallback: Spec): WorkChunk? {
+	private suspend fun claimable(character: Character, ownProduct: String?): WorkChunk? {
 		val role = CharacterRoster.byName(character.name)?.role
 		val candidates = bus.queue().mapNotNull { chunk ->
 			if (chunk.state != ChunkState.OPEN) return@mapNotNull null
-			serveRank(character, fallback, chunk, role)?.let { chunk to it }
+			serveRank(character, ownProduct, chunk, role)?.let { chunk to it }
 		}
 		for ((chunk, _) in candidates.sortedBy { it.second }) {
 			bus.claim(character.name, chunk.id)?.let { return it }
@@ -222,8 +233,8 @@ class ResourceProduction(
 	 * fighter supplies), otherwise the rank [affinity] gives the chunk's kind
 	 * (0 = the role's own trade).
 	 */
-	private suspend fun serveRank(character: Character, fallback: Spec, chunk: WorkChunk, role: CharacterRole?): Int? {
-		if (chunk.itemCode == fallback.product) return 0
+	private suspend fun serveRank(character: Character, ownProduct: String?, chunk: WorkChunk, role: CharacterRole?): Int? {
+		if (chunk.itemCode == ownProduct) return 0
 		val resource = costs.resourceDropping(chunk.itemCode) ?: return null
 		val level = character.gatheringLevel(resource.skill)
 		if (level < resource.level) {

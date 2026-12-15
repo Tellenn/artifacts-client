@@ -65,6 +65,7 @@ class TaskGearService(
 
 	private val log = LoggerFactory.getLogger(TaskGearService::class.java)
 	private val simulator = BattleSimulator(gameApi)
+	private val monsters = gameApi.docs.monsters
 
 	/** One equipment slot: its equip name, the item type that fills it, and the worn item's code. */
 	private data class GearSlot(
@@ -101,11 +102,15 @@ class TaskGearService(
 	/**
 	 * Dress the fighter against [monsterCode]: the wisdom set when the
 	 * simulator says it still wins fast enough — ≥[WIN_RATE_FLOOR] and mean
-	 * turns to win no worse than the combat set — else the combat set.
+	 * turns to win no worse than the combat set — else the combat set. The
+	 * combat set is ranked **against that monster** ([GearScoring.combatAgainst]):
+	 * a weapon of the element it resists loses to one it is weak to, even
+	 * when its raw stats look better.
 	 */
 	suspend fun equipFightGear(character: Character, monsterCode: String): Character {
+		val monster = monsters.get(monsterCode)
 		val wisdomSet = bestGear(character, GearScoring::wisdom)
-		val combatSet = bestGear(character, GearScoring::combat)
+		val combatSet = bestGear(character) { GearScoring.combatAgainst(it, monster) }
 		if (wisdomSet.isEmpty() && combatSet.isEmpty()) return character
 
 		val chosen = when {

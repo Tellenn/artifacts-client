@@ -50,6 +50,7 @@ class TaskGearServiceTest {
 		stock: Map<String, Int>,
 		items: Map<String, Item>,
 		character: Character,
+		monster: Monster = chicken,
 	): Pair<TaskGearService, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val engine = MockEngine { request ->
@@ -84,8 +85,8 @@ class TaskGearServiceTest {
 					envelope(Character.serializer(), character),
 				)
 
-				path == "monsters/chicken" -> respond(
-					envelope(Monster.serializer(), chicken),
+				path == "monsters/${monster.code}" -> respond(
+					envelope(Monster.serializer(), monster),
 				)
 
 				path == "maps" -> respond(page(bankTile))
@@ -233,6 +234,29 @@ class TaskGearServiceTest {
 	}
 
 	@Test
+	fun `the fighter ranks combat gear against the monster's resistances`() = runTest {
+		val items = mapOf(
+			"fire_sword" to gear("fire_sword", "weapon", effects = listOf(SimpleEffect("attack_fire", 30, "Blazing."))),
+			"earth_sword" to gear("earth_sword", "weapon", effects = listOf(SimpleEffect("attack_earth", 20, "Earthy."))),
+		)
+		val stoneChicken = monster(hp = 10, attackFire = 1, resFire = 100)
+		val (service, requests) = script(
+			stock = mapOf("fire_sword" to 1, "earth_sword" to 1),
+			items = items,
+			character = cloud,
+			monster = stoneChicken,
+		)
+
+		service.equipFightGear(cloud, "chicken")
+
+		assertEquals(
+			"""[{"code":"earth_sword","slot":"weapon"}]""",
+			requests.first { it.first.endsWith("/equip") }.second,
+			"the fire sword has the higher raw score, but the monster is immune to fire",
+		)
+	}
+
+	@Test
 	fun `the report's mean turns to win is one per one-shot kill and zero on losses`() = runTest {
 		val oneShot = BattleEngine.runSimulation(
 			character = sampleCharacter(name = "Cloud").copy(attackFire = 100, initiative = 10),
@@ -264,7 +288,7 @@ class TaskGearServiceTest {
 		effects = effects,
 	)
 
-	private fun monster(hp: Int, attackFire: Int, resFire: Int = 0) = Monster(
+	private fun monster(hp: Int, attackFire: Int, resFire: Int = 0, resEarth: Int = 0, resWater: Int = 0, resAir: Int = 0) = Monster(
 		name = "Chicken",
 		code = "chicken",
 		level = 1,
@@ -275,9 +299,9 @@ class TaskGearServiceTest {
 		attackWater = 0,
 		attackAir = 0,
 		resFire = resFire,
-		resEarth = 0,
-		resWater = 0,
-		resAir = 0,
+		resEarth = resEarth,
+		resWater = resWater,
+		resAir = resAir,
 		criticalStrike = 0,
 		initiative = 0,
 		minGold = 1,

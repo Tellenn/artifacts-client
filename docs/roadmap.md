@@ -111,11 +111,14 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   (new/cancel/complete, at a tasks master) and `CombatService` (fight/rest).
 - **Renoir/CRAFTER** — the progression cycle (`CraftProgressionService` +
   `CraftPlanner`), the crew's gear pipeline:
-  1. **current-tier gear** — for every crew member and slot, the best
-     craftable item of their level bracket (1-4, 5-9, 10-14, …) that beats
-     what they wear, ranked by the member's effects (combat for the fighter,
-     wisdom for everyone else, level as tie-break) and crafted highest level
-     first (banked; the crew equips from the bank in equip-for-task, #8);
+  1. **gear stock** — one copy of every equipment item the crafter can make
+     around his craft level (the five levels below his five-level bracket plus
+     its first level: skill 12 → item levels 5-10, skill 18 → 10-15), minus
+     what the crew owns (bank stock plus worn pieces), highest level first.
+     Recipes whose chain needs a task-only material (`magical_cure`, …) are
+     marked rare and come last, at most one per pass; ordinary pieces are
+     capped at three crafts per pass. The products are banked; the crew
+     equips from the bank in equip-for-task, #8;
   2. **cheapest-in-time grind** — every craftable recipe of the three
      skills, the **lowest crafting skill first** (the crew's bottleneck)
      and ranked by `CraftXp` (the Season 9 formula, ingredient-count
@@ -163,8 +166,9 @@ when the crafter asked for one (fight-at-nearest, #8). The crafter crafts
 (gear then grind) and,
 when the pass crafted nothing (`CraftPassOutcome.worked == false` — no
 materials, everything delegated, nothing craftable), first asks for a boss
-group-up if an uncraftable need is boss-suppliable (#4), then serves a combat
-chunk of the pool (his affinity, before hunting a task), and hunts a task
+group-up if an uncraftable need is boss-suppliable (#4), then serves the
+pool's work (a combat chunk first, his affinity, then any gathering chunk it
+can serve through `ResourceProduction.servePool`), and hunts a task
 otherwise. The long-term point: low-level gatherers stop flooding the bank
 with material the crafter cannot use, so the crafter can free bank space
 later.
@@ -247,8 +251,10 @@ when it IS the spec's product; a raw drop is gathered at its resource and
 banked as-is; a monster drop is left to the fighter. The fighter
 (`FighterJob`) claims the monster-drop chunks. `CombatChunkWork` is that
 combat lane, shared: the fighter runs it before its task cycle, and the
-crafter runs it when nothing was craftable (after the boss trigger, before
-hunting a task).
+crafter runs it when nothing was craftable (after the boss trigger). The
+crafter then runs the gather lane (`ResourceProduction.servePool`, the same
+claim code as a gatherer's pass) and only hunts a task when the pool has
+nothing it can serve.
 
 **Group-up v1 (call, pass and the crafter trigger landed).** A boss
 monster (`boss`/`raid_boss` upstream) is the only group target: up to 3 of
@@ -598,7 +604,9 @@ AND gathering XP scale with wisdom), and the fighter's wisdom-vs-combat
 choice is arbitrated by the battle simulator against the task monster:
 **wisdom only when it still wins ≥90% and the mean turns to win does not
 increase** (the report's new `turnsToWinMean`) — killing faster beats
-winning marginally more often. One bank trip per upgrade: withdraw, one
+winning marginally more often. The fighter's combat set is ranked **against
+that monster's resistances** (`GearScoring.combatAgainst`), so a resisted
+element never wins on raw stats. One bank trip per upgrade: withdraw, one
 equip call, bank the replaced pieces; a full no-op when nothing beats what
 is worn.
 

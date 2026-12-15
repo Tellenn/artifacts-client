@@ -109,17 +109,33 @@ class CraftProgressionService(
 	override suspend fun craft(character: Character, itemCode: String, quantity: Int): Character? =
 		craftWithMaterials(character, itemCode, quantity, allowGather = true)
 
-	/** Part 1: craft every needed gear item, highest level first; unacquirable ones are skipped loudly. */
+	/**
+	 * Part 1: fill the bank's gear stock ([CraftPlanner.gearNeeds]) with at
+	 * most [MAX_GEAR_CRAFTS] pieces per pass, ordinary recipes before
+	 * task-material ones (of which at most one is made), highest level first.
+	 * Unacquirable ones are skipped loudly; a need the crafter's skill cannot
+	 * make at all feeds the boss trigger.
+	 */
 	private suspend fun craftGearNeeds(crafter: Character, crew: List<Character>): Step {
 		var current = crafter
 		var worked = false
 		val bossOnly = mutableListOf<String>()
-		for (demand in planner.gearNeeds(current, crew)) {
+		val stock = bank.contents()
+		var attempts = 0
+		var plainCrafts = 0
+		var rareCrafts = 0
+		for (demand in planner.gearNeeds(current, crew, stock)) {
+			if (attempts >= MAX_GEAR_ATTEMPTS) break
+			if (demand.rare) {
+				if (rareCrafts >= MAX_RARE_CRAFTS) continue
+			} else if (plainCrafts >= MAX_GEAR_CRAFTS) continue
+			attempts++
 			val crafted = craftWithMaterials(current, demand.code, demand.quantity, allowGather = true)
 			if (crafted != null) {
 				current = crafted
 				worked = true
-				log.info("{} crafted {} ×{} — the crew's tier-{} gear.", current.name, demand.code, demand.quantity, demand.level)
+				if (demand.rare) rareCrafts++ else plainCrafts++
+				log.info("{} crafted {} ×{} (level {}) for the bank stock.", current.name, demand.code, demand.quantity, demand.level)
 			} else {
 				log.info(
 					"{}: cannot acquire the materials for \"{}\" — skipped this pass.",
@@ -488,5 +504,14 @@ class CraftProgressionService(
 		 * does) — the pass is bounded here and the next pass continues.
 		 */
 		private const val GRIND_CYCLES = 10
+
+		/** Gear pieces crafted per pass: the stock builds up over passes, not in one. */
+		private const val MAX_GEAR_CRAFTS = 3
+
+		/** Task-material gear is scarce: at most one such piece per pass. */
+		private const val MAX_RARE_CRAFTS = 1
+
+		/** Gear crafts attempted per pass, so a pass cannot probe the whole stock when materials are short. */
+		private const val MAX_GEAR_ATTEMPTS = 6
 	}
 }

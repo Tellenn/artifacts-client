@@ -25,8 +25,8 @@ import org.springframework.stereotype.Service
  *
  * When the pass crafted nothing, the fallbacks run in order: a boss group-up
  * for a need no craft can supply, then a combat chunk of the pool
- * ([CombatChunkWork] — the crafter's pool specialty, before the task cycle),
- * then a task.
+ * ([CombatChunkWork] — the crafter's pool specialty), then any gathering
+ * chunk it can serve ([ResourceProduction.servePool]), then a task.
  */
 @Service
 class CrafterJob(
@@ -38,6 +38,7 @@ class CrafterJob(
 	private val progression: CraftProgressionService,
 	private val groupUp: GroupUpService,
 	private val combatChunks: CombatChunkWork,
+	private val gatherChunks: ResourceProduction,
 	private val hunt: HuntFallback,
 ) : CharacterJob {
 
@@ -56,11 +57,13 @@ class CrafterJob(
 		if (outcome.worked) return
 
 		// Nothing crafted: a need no craft can supply is a boss hunt, then the
-		// crew's combat work (the crafter's pool specialty), then a task.
+		// pool's work (combat first, the crafter's specialty, then any chunk it
+		// can gather), then a task.
 		outcome.bossOnlyNeeds.firstOrNull()?.let { objective.say("Je cherche un boss pour $it") }
 		val bossRequested = outcome.bossOnlyNeeds.any { groupUp.requestBossFor(it, outcome.character) }
 		if (bossRequested) return
 		if (combatChunks.serve(outcome.character, objective) == CombatChunkWork.Outcome.WORKED) return
+		if (gatherChunks.servePool(outcome.character, objective)) return
 		log.info("{} has nothing to craft this pass (waiting on materials?) — hunting a task instead.", name)
 		objective.say("Je fais une tâche faute de matériaux")
 		hunt.work(outcome.character)

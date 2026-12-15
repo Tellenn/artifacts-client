@@ -270,7 +270,8 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/task/new",
-				// the fight-gear re-checks: an empty bank dresses nobody
+				// the fight-gear re-check reads the task monster, then the bank
+				"monsters/chicken",
 				"my/bank/items",
 				"my/bank/items",
 				// the sim gate: fresh character data + the task monster, no fight yet
@@ -312,6 +313,7 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/task/new",
+				"monsters/chicken",
 				"my/bank/items",
 				"my/bank/items",
 				"characters/Cloud",
@@ -360,7 +362,8 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/task/cancel",
 				"my/Cloud/action/task/new",
-				// the redrawn monsters task triggers the fight-gear re-checks
+				// the redrawn monsters task triggers the fight-gear re-check
+				"monsters/chicken",
 				"my/bank/items",
 				"my/bank/items",
 				// the redrawn task passes the sim gate and is fought

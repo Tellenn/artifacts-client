@@ -4,8 +4,6 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.CraftSkill
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.max
@@ -48,12 +46,29 @@ object CraftXp {
 	}
 }
 
-/** One piece of gear the crew needs: craft [quantity] × [code] (highest [level] first). */
+/**
+ * One piece of gear the bank's stock is missing: craft [quantity] × [code]
+ * (highest [level] first, [rare]-material recipes last).
+ */
 data class GearDemand(
 	val code: String,
 	val quantity: Int,
 	val level: Int,
+	/** The recipe chain needs a task-only material: the stock never holds more than one. */
+	val rare: Boolean = false,
 )
+
+/**
+ * The item-level window a skill's gear stock targets: the five levels below
+ * the skill's current five-level bracket plus the bracket's first level. The
+ * examples are the owner's own rule: skill 12 → item levels 5-10, skill 18 →
+ * 10-15. Below level 5 the whole reachable ladder is the window.
+ */
+fun craftLevelWindow(skillLevel: Int): IntRange {
+	if (skillLevel < 5) return 1..skillLevel
+	val bracketStart = skillLevel / 5 * 5
+	return (bracketStart - 5).coerceAtLeast(1)..bracketStart
+}
 
 /**
  * A grind candidate: one craft of [code] grants [xpPerCraft] XP and costs
@@ -71,9 +86,9 @@ data class GrindCandidate(
 
 /**
  * The crafter's brain (roadmap #3, Renoir): decides WHAT to craft — the
- * crew's current-tier gear, and the cheapest-in-time grind — from the item
- * catalog, the crafter's skill levels and the [MaterialCostEstimator]. Pure
- * planning: it never moves or crafts anything.
+ * bank's gear stock and the cheapest-in-time grind — from the item catalog,
+ * the crafter's skill levels and the [MaterialCostEstimator]. Pure planning:
+ * it never moves or crafts anything.
  */
 @Service
 class CraftPlanner(
@@ -96,6 +111,9 @@ class CraftPlanner(
 		Slot("amulet") { it.amuletSlot },
 	)
 
+	/** The item types the gear stock covers (tools are weapons too). */
+	private val gearTypes = slots.map { it.type }.toSet()
+
 	/** The crafter's three progression skills. */
 	private val skills = listOf(
 		CraftSkill.WEAPONCRAFTING,
@@ -104,40 +122,58 @@ class CraftPlanner(
 	)
 
 	/**
-	 * The crew's gear needs (part 1): for every crew character and every
-	 * equipment slot, the best craftable item of the character's **current
-	 * level bracket** (1-4, 5-9, 10-14, …) that beats what is equipped
-	 * there. "Best" is for the member: the fighter ranks by combat effects,
-	 * everyone else by wisdom (crafting AND gathering XP scale with it),
-	 * with item level as the tie-break. Demands are deduped per code (two
-	 * crew members needing the same item → one demand ×2), highest level
-	 * first.
+	 * The bank's gear stock (part 1): one copy of every equipment item the
+	 * crafter can make **around his craft level** ([craftLevelWindow] on the
+	 * recipe's skill), minus what the crew already owns (bank stock plus what
+	 * is worn). Items whose recipe chain needs a task-only material are
+	 * marked [GearDemand.rare] and come last.
+	 *
+	 * [bankStock] is the account bank; the crew's equipped pieces count as
+	 * owned too, so a worn item is never re-crafted.
 	 */
-	suspend fun gearNeeds(crafter: Character, crew: List<Character>): List<GearDemand> {
+	suspend fun gearNeeds(
+		crafter: Character,
+		crew: List<Character>,
+		bankStock: Map<String, Int> = emptyMap(),
+	): List<GearDemand> {
 		val catalog = catalog(skills)
 		val items = mutableMapOf<String, Item>()
-		val demands = mutableListOf<GearDemand>()
-
-		for (member in crew) {
-			val bracket = bracket(member.level)
-			val score = scorer(member)
-			for (slot in slots) {
-				val equippedCode = slot.equipped(member)
-				val equipped = equippedCode.takeIf { it.isNotBlank() }?.let { item(it, items) }
-				val best = catalog
-					.filter { it.type == slot.type && it.level in bracket && craftableBy(crafter, it) }
-					.maxWithOrNull(compareBy<Item> { score(it) }.thenBy { it.level })
-					?: continue
-				if (equipped == null || beats(best, equipped, score)) {
-					demands += GearDemand(best.code, quantity = 1, level = best.level)
-				}
-			}
+		val owned = bankStock.toMutableMap()
+		for (member in crew) for (slot in slots) {
+			val code = slot.equipped(member)
+			if (code.isNotBlank()) owned.merge(code, 1, Int::plus)
 		}
 
-		return demands
-			.groupBy { it.code }
-			.map { (code, same) -> GearDemand(code, same.size, same.first().level) }
-			.sortedByDescending { it.level }
+		val demands = mutableListOf<GearDemand>()
+		for (item in catalog.distinctBy { it.code }) {
+			if (item.type !in gearTypes) continue
+			val recipe = item.craft ?: continue
+			val skill = recipe.skill ?: continue
+			if (!craftableBy(crafter, item)) continue
+			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.skillLevel(skill))) continue
+			val rare = requiresRareMaterial(item, items)
+			val missing = 1 - (owned[item.code] ?: 0)
+			if (missing > 0) demands += GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
+		}
+		return demands.sortedWith(compareBy<GearDemand> { it.rare }.thenByDescending { it.level }.thenBy { it.code })
+	}
+
+	/**
+	 * Whether [item]'s recipe chain needs a material only tasks hand out
+	 * (subtype `task`, e.g. `magical_cure`): those are never ground for, so
+	 * the stock keeps at most one of the items that need them.
+	 */
+	private suspend fun requiresRareMaterial(
+		item: Item,
+		cache: MutableMap<String, Item>,
+		seen: Set<String> = emptySet(),
+	): Boolean {
+		if (item.code in seen) return false
+		val recipe = item.craft ?: return false
+		return recipe.items.any { material ->
+			val details = cache.getOrPut(material.code) { gameApi.docs.items.get(material.code) }
+			details.subtype in RARE_SUBTYPES || requiresRareMaterial(details, cache, seen + item.code)
+		}
 	}
 
 	/**
@@ -216,25 +252,6 @@ class CraftPlanner(
 		return (recipe.level ?: 0) <= crafter.skillLevel(skill)
 	}
 
-	/**
-	 * What a crew member values in gear: combat effects for the fighter,
-	 * wisdom for everyone else (crafting and gathering XP scale with it).
-	 */
-	private fun scorer(member: Character): (Item) -> Int =
-		if (CharacterRoster.byName(member.name)?.role == CharacterRole.FIGHTER) GearScoring::combat else GearScoring::wisdom
-
-	/** True when [candidate] is better for the wearer than [equipped]: more of what they value, then the higher level. */
-	private fun beats(candidate: Item, equipped: Item, score: (Item) -> Int): Boolean =
-		score(candidate) > score(equipped) ||
-			(score(candidate) == score(equipped) && candidate.level > equipped.level)
-
-	private suspend fun item(code: String, cache: MutableMap<String, Item>): Item =
-		cache.getOrPut(code) { gameApi.docs.items.get(code) }
-
-	/** A character's current gear tier: 1-4, 5-9, 10-14, … (the XP brackets). */
-	private fun bracket(level: Int): IntRange =
-		if (level < 5) 1..4 else level / 5 * 5..level / 5 * 5 + 4
-
 	private fun Character.skillLevel(skill: CraftSkill): Int = when (skill) {
 		CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
 		CraftSkill.GEARCRAFTING -> gearcraftingLevel
@@ -248,5 +265,8 @@ class CraftPlanner(
 	companion object {
 		/** "Crafting: about 5s per craft." */
 		private const val CRAFT_SECONDS = 5.0
+
+		/** Material subtypes only tasks hand out: their recipes get one copy, never a grind. */
+		private val RARE_SUBTYPES = setOf("task")
 	}
 }

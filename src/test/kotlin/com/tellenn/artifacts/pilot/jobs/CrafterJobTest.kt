@@ -71,6 +71,7 @@ class CrafterJobTest {
 		bossOnly: List<String> = emptyList(),
 		groupUp: GroupUpService = mock(GroupUpService::class.java),
 		combatOutcome: CombatChunkWork.Outcome = CombatChunkWork.Outcome.NONE,
+		gathers: Boolean = false,
 	): CrafterJob {
 		val taskGear = mock(TaskGearService::class.java)
 		val progression = mock(CraftProgressionService::class.java)
@@ -78,6 +79,7 @@ class CrafterJobTest {
 		val bank = mock(BankService::class.java)
 		val pending = mock(PendingItemsService::class.java)
 		val combat = mock(CombatChunkWork::class.java)
+		val gather = mock(ResourceProduction::class.java)
 		val after = crafter.copy(gold = 42)
 		doReturn(crafter).`when`(movement).moveToNearest(crafter, MapContentType.BANK)
 		doReturn(crafter).`when`(bank).depositAll(crafter)
@@ -86,6 +88,7 @@ class CrafterJobTest {
 		doReturn(CraftProgressionService.CraftPassOutcome(after, worked, bossOnly))
 			.`when`(progression).work(crafter, crew)
 		doReturn(combatOutcome).`when`(combat).serve(after, PassObjective.NONE)
+		doReturn(gathers).`when`(gather).servePool(after, PassObjective.NONE)
 		return CrafterJob(
 			gameApi(),
 			movement,
@@ -95,6 +98,7 @@ class CrafterJobTest {
 			progression,
 			groupUp,
 			combat,
+			gather,
 			HuntFallback { character -> hunts += character; character },
 		)
 	}
@@ -119,6 +123,15 @@ class CrafterJobTest {
 		job(worked = false, hunts, combatOutcome = CombatChunkWork.Outcome.WORKED).pass("Renoir")
 
 		assertTrue(hunts.isEmpty(), "the pool's combat work comes before the task fallback")
+	}
+
+	@Test
+	fun `a crafter with no combat work gathers a pool chunk before hunting`() = runTest {
+		val hunts = mutableListOf<Character>()
+
+		job(worked = false, hunts, gathers = true).pass("Renoir")
+
+		assertTrue(hunts.isEmpty(), "an open gathering chunk is served before the task fallback")
 	}
 
 	@Test
@@ -186,6 +199,7 @@ class CrafterJobTest {
 			progression,
 			mock(GroupUpService::class.java),
 			mock(CombatChunkWork::class.java),
+			mock(ResourceProduction::class.java),
 			HuntFallback { it },
 		).pass("Renoir")
 

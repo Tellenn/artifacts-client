@@ -20,7 +20,6 @@ import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class CraftPlannerTest {
@@ -60,9 +59,10 @@ class CraftPlannerTest {
 	)
 
 	private val woodenStick = item("wooden_stick", type = "weapon", level = 1)
+	private val copper = item("copper", type = "resource", level = 1)
 
 	/** Non-craftable items the crew may wear, served by code. */
-	private val defaultExtraItems = mapOf(woodenStick.code to woodenStick)
+	private val defaultExtraItems = mapOf(woodenStick.code to woodenStick, copper.code to copper)
 
 	/** A [GameApi] serving the scripted [catalog] plus [extraItems] by code (worn gear reads). */
 	private fun gameApi(
@@ -134,120 +134,119 @@ class CraftPlannerTest {
 	private fun planner(api: GameApi) = CraftPlanner(api, MaterialCostEstimator(api))
 
 	@Test
-	fun `gear needs are the best craftable item of each crew member's current tier`() = runTest {
-		val crew = listOf(
-			sampleCharacter(name = "Cloud"), // level 1, blank weapon: needs the copper sword
-			sampleCharacter(name = "Kepo").copy(weaponSlot = "wooden_stick"), // already level 1 gear
-			sampleCharacter(name = "Aerith").copy(level = 7), // tier 5-9: nothing craftable there yet
+	fun `the level window follows the owner's rule`() {
+		assertEquals(5..10, craftLevelWindow(12), "skill 12 targets item levels 5-10")
+		assertEquals(10..15, craftLevelWindow(18), "skill 18 targets item levels 10-15")
+		assertEquals(1..4, craftLevelWindow(4), "below 5 the whole reachable ladder is the window")
+	}
+
+	@Test
+	fun `the stock targets one copy of every craftable gear in the level window`() = runTest {
+		fun weapon(code: String, level: Int) = item(
+			code,
+			type = "weapon",
+			level = level,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = level, items = listOf(SimpleItem("copper", 1))),
+		)
+		val belowWindow = weapon("below_window", 4)
+		val low = weapon("low_sword", 5)
+		val high = weapon("high_sword", 10)
+		val aboveWindow = weapon("above_window", 11)
+		val tooHigh = weapon("too_high", 12) // craftable at 12, but outside the 5-10 window
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(belowWindow, low, high, aboveWindow, tooHigh),
+				"gearcrafting" to emptyList(),
+				"jewelrycrafting" to emptyList(),
+			),
 		)
 
-		val needs = planner(gameApi()).gearNeeds(renoir, crew)
+		val needs = planner(api).gearNeeds(renoir.copy(weaponcraftingLevel = 12), crew = emptyList())
 
 		assertEquals(
 			listOf(
-				// Cloud's blank weapon; both ring slots of the two level-1 members.
-				GearDemand(code = "copper_sword", quantity = 1, level = 1),
-				GearDemand(code = "copper_ring", quantity = 4, level = 1),
+				GearDemand(code = "high_sword", quantity = 1, level = 10),
+				GearDemand(code = "low_sword", quantity = 1, level = 5),
 			),
 			needs,
-			"blank weapon slots of the 1-4 tier need the copper sword; the two members' two ring slots each need a ring; " +
-				"the wooden stick (level 1) and the level-7 member's tier need nothing",
+			"only the 5-10 window is stocked, highest level first",
 		)
 	}
 
 	@Test
-	fun `the fighter's gear need ranks combat effects over level`() = runTest {
-		val sharpSword = item(
-			code = "sharp_sword",
+	fun `banked and worn copies count against the stock`() = runTest {
+		val sword = item(
+			"copper_sword",
 			type = "weapon",
 			level = 1,
 			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
-			effects = listOf(SimpleEffect("attack_fire", 5, "Sharp.")),
-		)
-		val plainSword = item(
-			code = "plain_sword",
-			type = "weapon",
-			level = 4,
-			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
-		)
-		val api = gameApi(catalog = defaultCatalog + ("weaponcrafting" to listOf(sharpSword, plainSword)))
-
-		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Cloud")))
-
-		assertTrue(needs.any { it.code == "sharp_sword" }, "the fighter wants the stronger blade, not the higher-level one")
-		assertFalse(needs.any { it.code == "plain_sword" })
-	}
-
-	@Test
-	fun `non-fighters rank wisdom over level`() = runTest {
-		val wiseHelmet = item(
-			code = "wise_helmet",
-			type = "helmet",
-			level = 1,
-			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
-			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
-		)
-		val heavyHelmet = item(
-			code = "heavy_helmet",
-			type = "helmet",
-			level = 4,
-			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
-		)
-		val api = gameApi(catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet, heavyHelmet)))
-
-		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo")))
-
-		assertTrue(needs.any { it.code == "wise_helmet" }, "gatherers live on wisdom XP, whatever the level")
-		assertFalse(needs.any { it.code == "heavy_helmet" })
-	}
-
-	@Test
-	fun `equal effects keep the higher level`() = runTest {
-		val wiseHelmet = item(
-			code = "wise_helmet",
-			type = "helmet",
-			level = 1,
-			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
-			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
-		)
-		val sawHelmet = item(
-			code = "saw_helmet",
-			type = "helmet",
-			level = 4,
-			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
-			effects = listOf(SimpleEffect("wisdom", 3, "Wise, and saw-edged.")),
-		)
-		val api = gameApi(catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet, sawHelmet)))
-
-		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo")))
-
-		assertTrue(needs.any { it.code == "saw_helmet" }, "same effects: the higher level breaks the tie")
-		assertFalse(needs.any { it.code == "wise_helmet" })
-	}
-
-	@Test
-	fun `worn gear that already has more of the effect is not re-crafted`() = runTest {
-		val wornHelmet = item(
-			code = "worn_helmet",
-			type = "helmet",
-			level = 1,
-			effects = listOf(SimpleEffect("wisdom", 9, "Worn.")),
-		)
-		val wiseHelmet = item(
-			code = "wise_helmet",
-			type = "helmet",
-			level = 4,
-			craft = Craft(skill = CraftSkill.GEARCRAFTING, level = 0, items = listOf(SimpleItem("copper", 1))),
-			effects = listOf(SimpleEffect("wisdom", 3, "Wise.")),
 		)
 		val api = gameApi(
-			catalog = defaultCatalog + ("gearcrafting" to listOf(wiseHelmet)),
-			extraItems = defaultExtraItems + ("worn_helmet" to wornHelmet),
+			catalog = mapOf(
+				"weaponcrafting" to listOf(sword),
+				"gearcrafting" to emptyList(),
+				"jewelrycrafting" to emptyList(),
+			),
 		)
+		val planner = planner(api)
 
-		val needs = planner(api).gearNeeds(renoir, listOf(sampleCharacter(name = "Kepo").copy(helmetSlot = "worn_helmet")))
+		assertEquals(
+			emptyList(),
+			planner.gearNeeds(renoir, emptyList(), bankStock = mapOf("copper_sword" to 1)),
+			"one copy in the bank is the stock",
+		)
+		assertEquals(
+			emptyList(),
+			planner.gearNeeds(renoir, listOf(sampleCharacter(name = "Cloud").copy(weaponSlot = "copper_sword"))),
+			"a worn copy is owned too",
+		)
+		assertEquals(
+			listOf(GearDemand("copper_sword", quantity = 1, level = 1)),
+			planner.gearNeeds(renoir, emptyList()),
+			"nothing owned: the stock asks for the missing copy",
+		)
+	}
 
-		assertFalse(needs.any { it.code == "wise_helmet" }, "more wisdom already worn beats a higher level with less of it")
+	@Test
+	fun `task-material recipes are marked rare and planned after the plain ones`() = runTest {
+		val plain = item(
+			"iron_sword",
+			type = "weapon",
+			level = 10,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 10, items = listOf(SimpleItem("copper", 1))),
+		)
+		val rare = item(
+			"cursed_sword",
+			type = "weapon",
+			level = 10,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 10, items = listOf(SimpleItem("magical_cure", 1))),
+		)
+		val cure = item("magical_cure", type = "resource", level = 10, subtype = "task")
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(plain, rare),
+				"gearcrafting" to emptyList(),
+				"jewelrycrafting" to emptyList(),
+			),
+			extraItems = defaultExtraItems + ("magical_cure" to cure),
+		)
+		val seasoned = renoir.copy(weaponcraftingLevel = 10)
+
+		val needs = planner(api).gearNeeds(seasoned, emptyList())
+
+		assertEquals(
+			listOf(
+				GearDemand(code = "iron_sword", quantity = 1, level = 10),
+				GearDemand(code = "cursed_sword", quantity = 1, level = 10, rare = true),
+			),
+			needs,
+			"the task-material recipe is marked rare and comes last",
+		)
+		assertEquals(
+			listOf(GearDemand(code = "iron_sword", quantity = 1, level = 10)),
+			planner(api).gearNeeds(seasoned, emptyList(), bankStock = mapOf("cursed_sword" to 1)),
+			"the task-material item is kept at one copy",
+		)
 	}
 
 	@Test
@@ -307,12 +306,13 @@ class CraftPlannerTest {
 		level: Int,
 		craft: Craft? = null,
 		effects: List<SimpleEffect> = emptyList(),
+		subtype: String = "",
 	) = Item(
 		name = code,
 		code = code,
 		level = level,
 		type = type,
-		subtype = "",
+		subtype = subtype,
 		description = "A scripted item.",
 		tradeable = true,
 		craft = craft,

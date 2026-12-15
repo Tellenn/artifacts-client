@@ -97,7 +97,7 @@ class CraftProgressionServiceTest {
 		val bag = initialBag.toMutableMap()
 		var bankGold = initialGold
 		var carriedGold = 0
-		val recipes = catalog.associate { it.code to it.craft!!.items }
+		val recipes = catalog.filter { it.craft != null }.associate { it.code to it.craft!!.items }
 		val copperRocks = Resource(
 			name = "Copper rocks",
 			code = "copper_rocks",
@@ -403,6 +403,65 @@ class CraftProgressionServiceTest {
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: recycling keeps the recipe fed")
 		assertEquals(emptyList(), bus.queue(), "nothing delegated: the materials never ran out")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: enhanced buys nothing on a 1-unit recipe")
+	}
+
+	@Test
+	fun `the pass crafts at most three gear pieces, then grinds`() = runTest {
+		val weapons = (1..5).map { n ->
+			catalogItem("stock_sword_$n", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 1))))
+		}
+		val (flow, _, requests) = script(initialBank = mapOf("copper" to 100), catalog = weapons)
+
+		flow.work(renoir, emptyList())
+
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
+		assertEquals(13, crafts.size, "3 gear pieces (the per-pass cap) + 10 grind cycles")
+		assertEquals(
+			3,
+			crafts.take(3).map { it.second }.distinct().size,
+			"three different stock pieces, not the same one thrice",
+		)
+	}
+
+	@Test
+	fun `task-material gear is crafted at most once per pass`() = runTest {
+		val cure = Item(
+			name = "Magical Cure",
+			code = "magical_cure",
+			level = 1,
+			type = "resource",
+			subtype = "task",
+			description = "A task reward.",
+			tradeable = true,
+		)
+		val plain = (1..2).map { n ->
+			catalogItem("plain_sword_$n", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 1))))
+		}
+		val rare = (1..2).map { n ->
+			catalogItem("rare_sword_$n", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("magical_cure", 1))))
+		}
+		val (flow, _, requests) = script(
+			initialBank = mapOf("copper" to 100, "magical_cure" to 100),
+			catalog = plain + rare + cure,
+		)
+
+		flow.work(renoir, emptyList())
+
+		val gearCrafts = requests
+			.map { it.first to it.second }
+			.takeWhile { (path, _) -> path != "my/Renoir/action/recycling" }
+			.filter { (path, _) -> path == "my/Renoir/action/crafting" }
+			.map { (_, body) -> body }
+		assertEquals(
+			listOf("""{"code":"plain_sword_1"}""", """{"code":"plain_sword_2"}""", """{"code":"rare_sword_1"}"""),
+			gearCrafts.take(3),
+			"the plain pieces go first, then the single task-material piece",
+		)
+		assertEquals(
+			1,
+			gearCrafts.count { it!!.contains("rare_sword") },
+			"one task-material piece, never two: $gearCrafts",
+		)
 	}
 
 	@Test

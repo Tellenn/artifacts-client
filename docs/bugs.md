@@ -6,6 +6,40 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-15 — The gear planner re-crafted gear forever while the crew never wore it
+
+- **Symptom:** the bank held **172 `wooden_shield`, 130 `copper_helmet`, 21
+  `copper_axe`** while Cloud (level 16) fought with a level-5 `water_bow` and
+  lost every simulated cow fight (0% wins over 318 gate runs). Renoir kept
+  logging the same `wooden_shield ×3` / `copper_helmet ×3` crafts every pass,
+  and no iron-tier gear ever appeared in the bank.
+- **Root cause:** three holes in `CraftPlanner.gearNeeds`:
+  1. it compared only against what each member **wore**, never against the
+     bank, so an item already banked was demanded again every pass;
+  2. for non-fighters it ranked gear by wisdom but broke every tie by level,
+     so it demanded combat pieces with no wisdom that `equipWisdomGear`
+     (which only upgrades on a strictly higher wisdom score) would never
+     wear — an endless craft-and-bank loop;
+  3. it only looked at the member's 5-level bracket, so Cloud's (15-19)
+     had nothing craftable at Renoir's skill 12: the level-10 iron gear he
+     could wear and that would have beaten the cow was never planned.
+- **Fix:** the gear step is now a **bank stock**: one copy of every
+  equipment item craftable in the skill's level window (the five levels
+  below the current bracket plus its first level), minus bank + worn copies;
+  recipes needing a task-only material are rare, planned last and capped at
+  one per pass; ordinary stock is capped at three crafts per pass. The
+  fighter's combat set is ranked against the monster's resistances
+  (`GearScoring.combatAgainst`), so the cow fight picks an unresisted
+  element instead of the raw-stat best.
+- **Regression tests:** `CraftPlannerTest` "the level window follows the
+  owner's rule", "the stock targets one copy of every craftable gear in the
+  level window", "banked and worn copies count against the stock",
+  "task-material recipes are marked rare and planned after the plain ones";
+  `CraftProgressionServiceTest` "the pass crafts at most three gear pieces,
+  then grinds" and "task-material gear is crafted at most once per pass";
+  `TaskGearServiceTest` "the fighter ranks combat gear against the monster's
+  resistances".
+
 ## 2026-12-14 — A bank race idled the woodworker for 10 minutes on a 478 withdrawal
 
 - **Symptom:** right after each restart, Kepo (WOODWORKER) failed its first

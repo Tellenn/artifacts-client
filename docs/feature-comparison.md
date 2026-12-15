@@ -225,13 +225,14 @@ report API, and a local battle simulator shared by gates and gear decisions.
 
 ### Progression
 
-- Gear planner: best craftable item per crew member and slot in their level bracket.
+- Gear planner: one copy of every craftable equipment item in the craft-level window,
+  kept as a bank stock (rare task-material recipes capped at one).
 - Cheapest-in-time grind planner: every recipe ranked by XP over estimated seconds
   (Season 9 XP formula).
 - Material cost estimator: gather cooldown, recursive recipe cost, fight estimate,
   pessimistic unknown.
 - Equip-for-task: wisdom gear for non-fighters; the fighter's wisdom-vs-combat choice
-  arbitrated by the simulator.
+  arbitrated by the simulator, the combat set ranked against the monster's resistances.
 - Crew crafting benchmark driving the gatherers' hunt fallback.
 - Task-pass progression available to any role.
 
