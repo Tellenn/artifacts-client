@@ -7,6 +7,7 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
@@ -21,6 +22,7 @@ import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
+import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -76,7 +78,7 @@ class FighterJobTest {
 	}
 
 	@Test
-	fun `an unservable chunk is dropped and the task cycle runs instead`() = runTest {
+	fun `an unservable chunk is released for someone who can serve it, and the task cycle runs`() = runTest {
 		val api = gameApi()
 		val bus = InterCharacterBus()
 		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
@@ -90,8 +92,26 @@ class FighterJobTest {
 
 		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
-		assertEquals(emptyList(), bus.queue(), "the unservable chunk is dropped, not retried forever")
+		assertEquals(listOf("blue_slimeball"), bus.queue().map { it.itemCode }, "the crew's need stays in the pool")
+		assertEquals(ChunkState.OPEN, bus.queue().single().state, "released, not locked to the failed character")
 		verify(taskManagement).work(cloud)
+	}
+
+	@Test
+	fun `a character never retries a chunk it already failed to serve`() = runTest {
+		val api = gameApi()
+		val bus = InterCharacterBus()
+		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
+		val roaming = mock(RoamingCombatService::class.java)
+		val bank = mock(BankService::class.java)
+		doReturn(emptyMap<String, Int>()).`when`(bank).contents()
+		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
+		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+
+		combatChunks.serve(cloud)
+		combatChunks.serve(cloud)
+
+		verify(roaming, times(1)).grind(cloud, "blue_slimeball", 2)
 	}
 
 	@Test

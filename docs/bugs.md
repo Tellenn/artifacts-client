@@ -6,6 +6,36 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-16 — The crafter hunted a task for hours labelled "faute de matériaux" while the work pool was empty
+
+- **Symptom:** Renoir (CRAFTER) showed `Je fais une tâche faute de
+  matériaux` for hours while `GET /report/queue` was empty, and the crafting
+  cycle never resumed: a 230-kill `red_slime` task monopolized him, resting
+  most of the time at ~100/285 HP.
+- **Root cause:** two holes around the crafter's task fallback:
+  1. `CrafterJob` labelled **every** no-craft pass "faute de matériaux" and
+     always fell back to a whole task pass, even with nothing in the pool or
+     while the crew was already working the delegated materials. A hunt runs
+     for hours, far past the next bank delivery, so the crafter left the
+     crafting cycle long after its materials could have arrived.
+  2. `CombatChunkWork` **dropped** a monster-drop chunk its character could
+     not grind (the cow at 0% for Renoir), destroying the crew's shared need
+     instead of leaving it to the fighter who can serve it.
+- **Fix:** `CraftPassOutcome` now carries `pendingMaterials` (the crafter's
+  live pool chunks). While the pool still holds them the crafter waits for
+  the bank (30 s pass, bounded to 20 waits per pending set) and says
+  `J'attends les matériaux de l'équipe`; otherwise it hunts with the truthful
+  `Je fais une tâche pour m'entraîner`. `CombatChunkWork` releases an
+  unservable chunk back to the pool (banked progress kept) and remembers the
+  item as unservable for that character until restart, so someone able still
+  serves it and the failed one stops retrying it every pass.
+- **Regression tests:** `CrafterJobTest` "a crafter waiting on the crew's
+  materials does not hunt", "the wait for the crew's materials is bounded",
+  "a crafter with nothing pending hunts to level up, not for materials";
+  `FighterJobTest` "an unservable chunk is released for someone who can
+  serve it, and the task cycle runs", "a character never retries a chunk it
+  already failed to serve".
+
 ## 2026-12-15 — The gear planner re-crafted gear forever while the crew never wore it
 
 - **Symptom:** the bank held **172 `wooden_shield`, 130 `copper_helmet`, 21

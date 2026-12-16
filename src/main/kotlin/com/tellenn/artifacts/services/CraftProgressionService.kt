@@ -91,20 +91,27 @@ class CraftProgressionService(
 			ground.character,
 			cleared.worked || geared.worked || ground.worked,
 			geared.bossOnlyNeeds,
+			pendingMaterials(crafter.name),
 		)
 	}
 
 	/**
 	 * The outcome of one crafter pass: the character, whether the pass actually
-	 * did something (a craft or a recycle), and the gear needs that are **not
+	 * did something (a craft or a recycle), the gear needs that are **not
 	 * craftable at all** (no recipe, or the crafter's skill is too low) — the
-	 * boss trigger's input.
+	 * boss trigger's input — and the items the crew still owes the crafter
+	 * (live pool chunks), i.e. what a craft is waiting on.
 	 */
 	data class CraftPassOutcome(
 		val character: Character,
 		val worked: Boolean,
 		val bossOnlyNeeds: List<String> = emptyList(),
+		val pendingMaterials: Set<String> = emptySet(),
 	)
+
+	/** The item codes still pending in the shared pool on behalf of [requester]. */
+	private fun pendingMaterials(requester: String): Set<String> =
+		bus.queue().filter { it.requester == requester }.map { it.itemCode }.toSet()
 
 	/** A pass step's result: the character, whether that step did any work, and uncraftable needs. */
 	private data class Step(

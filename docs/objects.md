@@ -244,7 +244,10 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   serve it claims it (a gatherer whose skill level covers the resource, the
   fighter for monster drops). The requester reconciles the OPEN chunks to its
   current shortfall every pass; a chunk completes (lock releases) when its
-  quantity is banked. The bank is the hand-off — there is no ack message.
+  quantity is banked. A character that cannot serve a chunk **releases** it
+  (lock cleared, progress kept) and remembers the item until restart instead of
+  dropping the crew's need; whoever can still serves it. The bank is the
+  hand-off — there is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
   observable via `InterCharacterBus.queue()` (the read the report API, #6,
   will expose).

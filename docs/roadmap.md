@@ -175,8 +175,11 @@ when the pass crafted nothing (`CraftPassOutcome.worked == false` — no
 materials, everything delegated, nothing craftable), first asks for a boss
 group-up if an uncraftable need is boss-suppliable (#4), then serves the
 pool's work (a combat chunk first, his affinity, then any gathering chunk it
-can serve through `ResourceProduction.servePool`), and hunts a task
-otherwise. The long-term point: low-level gatherers stop flooding the bank
+can serve through `ResourceProduction.servePool`). While the pool still holds
+its material needs (`CraftPassOutcome.pendingMaterials`) it waits for the
+bank instead of leaving the crafting cycle: a 30 s pass, bounded per pending
+set. With nothing pending it hunts a task to level up. The long-term point:
+low-level gatherers stop flooding the bank
 with material the crafter cannot use, so the crafter can free bank space
 later.
 
@@ -261,7 +264,10 @@ combat lane, shared: the fighter runs it before its task cycle, and the
 crafter runs it when nothing was craftable (after the boss trigger). The
 crafter then runs the gather lane (`ResourceProduction.servePool`, the same
 claim code as a gatherer's pass) and only hunts a task when the pool has
-nothing it can serve.
+nothing left for it: while its material needs are still pending it waits for
+the bank instead (bounded), and `CombatChunkWork` releases a chunk it cannot
+serve back to the pool (remembering the item per character) instead of
+dropping the crew's need.
 
 **Group-up v1 (call, pass and the crafter trigger landed).** A boss
 monster (`boss`/`raid_boss` upstream) is the only group target: up to 3 of

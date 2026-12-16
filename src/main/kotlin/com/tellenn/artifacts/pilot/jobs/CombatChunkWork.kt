@@ -10,12 +10,18 @@ import com.tellenn.artifacts.services.RoamingCombatService
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Serves one combat chunk of the shared work pool (roadmap #4): the chunk the
  * character already locked (a chunk spans passes) or the first OPEN chunk only
  * combat can supply (a monster drop). The material is ground with
  * [RoamingCombatService] and the banked progress reported on the chunk.
+ *
+ * A character that cannot serve a chunk (no winnable monster, a dry bag…)
+ * hands it **back to the pool** instead of destroying it, and never claims
+ * that item again until restart: the crew member who can fight it still
+ * serves it, and the failed one stops retrying the impossible every pass.
  *
  * Shared by the roles whose pool specialty is combat ([com.tellenn.artifacts.pilot.CharacterRole.affinity]):
  * the fighter (its first lane, before the task cycle) and the crafter (when
@@ -29,12 +35,19 @@ class CombatChunkWork(
 	private val roaming: RoamingCombatService,
 ) {
 
+	/**
+	 * Item codes a character already failed to serve, keyed by character name:
+	 * the chunk stays in the pool for whoever can, but this one never retries
+	 * it until restart (same policy as the crafter's abandoned materials).
+	 */
+	private val unservable: MutableMap<String, MutableSet<String>> = ConcurrentHashMap()
+
 	/** How one serve attempt ended. */
 	enum class Outcome {
 		/** A chunk was worked and its banked progress reported. */
 		WORKED,
 
-		/** The grind failed: the chunk was dropped so it cannot monopolize every pass. */
+		/** The grind failed: the chunk was released and no other lane ran. */
 		FAILED,
 
 		/** No combat chunk to serve. */
@@ -57,11 +70,15 @@ class CombatChunkWork(
 		} catch (cancelled: CancellationException) {
 			throw cancelled
 		} catch (failure: Exception) {
-			// Unservable by this character (no winnable monster, a transient
-			// fight error…): drop the chunk and let the caller fall back.
-			bus.drop(chunk.id)
+			// The need is the crew's, not this character's: release it (banked
+			// progress kept) so someone able can serve it, never drop it.
+			bus.release(chunk.id)
+			// A gate/dry-bag failure is permanent for this character: remember it
+			// so the next pass does not claim it again. A transient fight error is
+			// retried on the next pass.
+			if (failure is IllegalStateException) markUnservable(character.name, chunk.itemCode)
 			log.warn(
-				"{} dropped {} ×\"{}\" for {}: {}",
+				"{} released {} ×\"{}\" for {}: {}",
 				character.name, chunk.quantity, chunk.itemCode, chunk.requester, failure.message,
 			)
 			Outcome.FAILED
@@ -70,14 +87,21 @@ class CombatChunkWork(
 
 	/**
 	 * Claim the first OPEN chunk only combat can supply: an item no resource
-	 * drops (a monster drop). Gatherable chunks are left to the gatherers.
+	 * drops (a monster drop) that this character has not already failed.
+	 * Gatherable chunks are left to the gatherers.
 	 */
 	private suspend fun claimMonsterDrop(name: String): WorkChunk? {
 		for (chunk in bus.queue()) {
 			if (chunk.state != ChunkState.OPEN) continue
-			if (costs.resourceDropping(chunk.itemCode) == null) return bus.claim(name, chunk.id)
+			if (costs.resourceDropping(chunk.itemCode) != null) continue
+			if (unservable[name]?.contains(chunk.itemCode) == true) continue
+			return bus.claim(name, chunk.id)
 		}
 		return null
+	}
+
+	private fun markUnservable(name: String, itemCode: String) {
+		unservable.computeIfAbsent(name) { ConcurrentHashMap.newKeySet() }.add(itemCode)
 	}
 
 	companion object {
