@@ -45,8 +45,11 @@ import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -91,6 +94,7 @@ class CraftProgressionServiceTest {
 		initialGold: Int = 0,
 		catalog: List<Item> = listOf(copperSword, copperRing),
 		initialBag: Map<String, Int> = emptyMap(),
+		refuseMoveTo: GameMap? = null,
 	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
@@ -198,12 +202,22 @@ class CraftProgressionServiceTest {
 					else -> error("unexpected maps query: ${request.url.parameters}")
 				}
 
-				path == "my/Renoir/action/move" -> respond(
-					envelope(
-						MoveActionData.serializer(),
-						MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = renoirAt(bag, carriedGold)),
-					),
-				)
+				path == "my/Renoir/action/move" -> {
+					val target = json.decodeFromString(MoveProbe.serializer(), body!!)
+					if (refuseMoveTo != null && target.x == refuseMoveTo.x && target.y == refuseMoveTo.y) {
+						respond(
+							"""{"error":{"code":496,"message":"Condition not met (tasks_farmer achievement_unlocked 1)"}}""",
+							HttpStatusCode(496, "Condition not met"),
+						)
+					} else {
+						respond(
+							envelope(
+								MoveActionData.serializer(),
+								MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = renoirAt(bag, carriedGold)),
+							),
+						)
+					}
+				}
 
 				path == "my/Renoir/action/gathering" -> {
 					bag.merge("copper", 1, Int::plus)
@@ -766,6 +780,34 @@ class CraftProgressionServiceTest {
 	}
 
 	@Test
+	fun `a merchant tile the game refuses with 496 is skipped, not a failed pass`() = runTest {
+		val dustSword = catalogItem(
+			"dust_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("merchant_dust", 3))),
+		)
+		val (flow, _, requests) = script(
+			initialBank = emptyMap(),
+			merchantListings = listOf(
+				NPCItem(code = "merchant_dust", npc = "merchant", currency = MerchantService.GOLD, buyPrice = 2),
+			),
+			initialGold = 10,
+			catalog = listOf(dustSword),
+			refuseMoveTo = merchantTile,
+		)
+
+		val outcome = flow.work(renoir, listOf(sampleCharacter(name = "Cloud")))
+
+		assertFalse(outcome.worked, "nothing could be crafted: the merchant is locked")
+		val merchantMoves = requests
+			.filter { it.first == "my/Renoir/action/move" }
+			.map { json.decodeFromString(MoveProbe.serializer(), it.second!!) }
+			.filter { it.x == merchantTile.x && it.y == merchantTile.y }
+		assertEquals(1, merchantMoves.size, "the locked merchant is walked to once, then remembered: no retry")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/npc/buy" }, "no purchase at a locked merchant")
+	}
+
+	@Test
 	fun `obsolete banked gear is recycled at the loop start, capped, and its materials banked`() = runTest {
 		// A ring far below the crafter's level, with a recipe above his skill so
 		// the rest of the pass (gear stock, grind) leaves it alone: only the
@@ -833,6 +875,14 @@ class CraftProgressionServiceTest {
 	}
 
 	// --- fixtures ---
+
+	/** Minimal mirror of the move request body, for asserting where the service sent the character. */
+	@Serializable
+	private data class MoveProbe(
+		val x: Int,
+		val y: Int,
+		@SerialName("map_id") val mapId: Int? = null,
+	)
 
 	private fun renoirAt(bag: Map<String, Int>, gold: Int = 0): Character = renoir.copy(
 		gold = gold,

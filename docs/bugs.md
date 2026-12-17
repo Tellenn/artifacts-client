@@ -6,6 +6,27 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-17 — The crafter looped on a 496 move to the achievement-gated tasks trader, task empty
+
+- **Symptom:** Renoir (CRAFTER) showed an empty task and idled 10 minutes at a
+  time for hours, retrying identically: `POST my/Renoir/action/move
+  {"x":5,"y":11}` → `496 Condition not met (tasks_farmer achievement_unlocked
+  1)` (58 times in a day in `api_errors`). The (5,11) tile is the
+  `tasks_trader` NPC, whose access is gated behind the `tasks_farmer`
+  achievement.
+- **Root cause:** a craft needed a merchant-only material the tasks trader
+  sells, and `MerchantService.buy` walked to the NPC tile without considering
+  access conditions: the game's 496 refusal propagated as a pass failure.
+  `JobEngine` slept 10 minutes and retried the same pass forever, so the
+  crafter never reached its task cycle (empty task).
+- **Fix:** `MerchantService` resolves the merchant tile and turns a 496
+  refusal into "merchant unavailable": the purchase returns null and the
+  merchant is remembered as refused for the process (its offers are skipped),
+  instead of failing the pass. The craft gives up on that material and the
+  pass carries on (other gear, grind, training).
+- **Regression test:** `CraftProgressionServiceTest` "a merchant tile the
+  game refuses with 496 is skipped, not a failed pass".
+
 ## 2026-12-16 — The crafter hunted a task for hours labelled "faute de matériaux" while the work pool was empty
 
 - **Symptom:** Renoir (CRAFTER) showed `Je fais une tâche faute de
