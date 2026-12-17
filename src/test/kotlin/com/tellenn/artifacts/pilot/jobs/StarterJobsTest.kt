@@ -26,6 +26,7 @@ import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableCatalog
 import com.tellenn.artifacts.services.ConsumableStockService
+import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
@@ -246,6 +247,7 @@ class StarterJobsTest {
 		BankService(gameApi, PassthroughBankState(gameApi)),
 		CraftingBenchmark { 1 },
 		HuntFallback { it },
+		CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
 	)
 
 	@Test
@@ -277,6 +279,8 @@ class StarterJobsTest {
 				"my/bank/items",
 				// the bank-first refinement check: nothing banked, so gather as usual
 				"my/bank/items",
+				// the level check: the bar recipe still teaches at level 1
+				"items/copper_bar",
 				"maps",
 				"my/Tellenn/action/move",
 				// 80% of the 2-slot bag is 1 slot, rounded down: one gather, one free slot
@@ -290,7 +294,7 @@ class StarterJobsTest {
 				"my/Tellenn/action/bank/deposit/item",
 			),
 			requests.map { it.first },
-			"fetch, dress (no-op on an empty bank), find the rocks by content code, walk, fill the bag, " +
+			"fetch, dress (no-op on an empty bank), check the product still teaches, find the rocks by content code, walk, fill the bag, " +
 				"resolve the bar recipe, walk to the mining workshop, smelt, bank",
 		)
 		assertEquals(

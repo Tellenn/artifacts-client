@@ -4,7 +4,9 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.action.CraftingRequest
 import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.MoveRequest
 import com.tellenn.artifacts.api.model.action.SkillActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.character.Character
@@ -27,6 +29,7 @@ import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
@@ -73,12 +76,60 @@ class ResourceProductionTest {
 		craft = Craft(skill = CraftSkill.WOODCUTTING, level = 1, items = listOf(SimpleItem("ash_wood", 1))),
 	)
 
+	private val ashWood = ashPlank.copy(name = "Ash Wood", code = "ash_wood", subtype = "wood", craft = null)
+
+	private val sprucePlank = Item(
+		name = "Spruce Plank",
+		code = "spruce_plank",
+		level = 10,
+		type = "resource",
+		subtype = "plank",
+		description = "A scripted product.",
+		tradeable = true,
+		craft = Craft(skill = CraftSkill.WOODCUTTING, level = 10, items = listOf(SimpleItem("spruce_wood", 1))),
+	)
+
+	private val spruceWood = sprucePlank.copy(name = "Spruce Wood", code = "spruce_wood", subtype = "wood", craft = null)
+
+	private val hardwoodPlank = Item(
+		name = "Hardwood Plank",
+		code = "hardwood_plank",
+		level = 20,
+		type = "resource",
+		subtype = "plank",
+		description = "A scripted product.",
+		tradeable = true,
+		craft = Craft(
+			skill = CraftSkill.WOODCUTTING,
+			level = 20,
+			items = listOf(SimpleItem("ash_wood", 1), SimpleItem("birch_wood", 1)),
+		),
+	)
+
+	private val birchWood = hardwoodPlank.copy(name = "Birch Wood", code = "birch_wood", subtype = "wood", craft = null)
+
 	private val ashTreeResource = Resource(
 		name = "Ash Tree",
 		code = "ash_tree",
 		skill = GatheringSkill.WOODCUTTING,
 		level = 1,
 		drops = listOf(DropRate(code = "ash_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
+	private val spruceTree = Resource(
+		name = "Spruce Tree",
+		code = "spruce_tree",
+		skill = GatheringSkill.WOODCUTTING,
+		level = 10,
+		drops = listOf(DropRate(code = "spruce_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
+	private val birchTree = Resource(
+		name = "Birch Tree",
+		code = "birch_tree",
+		skill = GatheringSkill.WOODCUTTING,
+		level = 20,
+		drops = listOf(DropRate(code = "birch_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
 	)
 
 	private val adamantiteRocks = Resource(
@@ -100,6 +151,8 @@ class ResourceProductionTest {
 		val bus: InterCharacterBus,
 		val requests: MutableList<String>,
 		val bank: MutableMap<String, Int>,
+		val crafts: MutableList<String>,
+		val visited: MutableList<String>,
 	)
 
 	private fun script(
@@ -107,12 +160,25 @@ class ResourceProductionTest {
 		craftingLevel: Int = 1,
 		resourceLevel: Int = 1,
 		failNextWithdraw: Boolean = false,
+		woodcuttingLevel: Int = 1,
+		characterLevel: Int = 1,
+		extraTrees: List<Resource> = emptyList(),
+		extraItems: List<Item> = emptyList(),
 	): Scripted {
 		val requests = mutableListOf<String>()
+		val crafts = mutableListOf<String>()
+		val visited = mutableListOf<String>()
 		val bankStock = initialBank.toMutableMap()
 		var withdrawFails = failNextWithdraw
 		val treeResource = ashTreeResource.copy(level = resourceLevel)
-		var harvested = 0
+		val treeResources = listOf(treeResource) + extraTrees
+		val treeTiles = listOf(ashTree) +
+			extraTrees.mapIndexed { i, tree -> tile(20 + i * 10, 0, 100 + i, tree.name, tree.code) }
+		val knownTiles = treeTiles + listOf(workshop, bank)
+		val dropAt = treeResources.zip(treeTiles).associate { (tree, tile) -> tile to tree.drops.first().code }
+		val catalog = listOf(ashPlank) + extraItems
+		val itemsByCode = (catalog + ashWood).associateBy { it.code }
+		var at: GameMap = ashTree
 		var carrying: List<InventorySlot> = emptyList()
 		val bus = InterCharacterBus()
 		val engine = MockEngine { request ->
@@ -123,7 +189,7 @@ class ResourceProductionTest {
 				path == "characters/Kepo" -> respond(
 					json.encodeToString(
 						GameEnvelope.serializer(Character.serializer()),
-						GameEnvelope(kepo(emptyList())),
+						GameEnvelope(kepo(emptyList(), woodcuttingLevel, characterLevel)),
 					),
 				)
 
@@ -142,7 +208,7 @@ class ResourceProductionTest {
 
 				path == "resources" -> {
 					val drop = request.url.parameters["drop"]
-					val matching = listOf(treeResource, adamantiteRocks).filter { resource ->
+					val matching = (treeResources + adamantiteRocks).filter { resource ->
 						drop == null || resource.drops.any { it.code == drop }
 					}
 					respond(
@@ -153,37 +219,52 @@ class ResourceProductionTest {
 					)
 				}
 
-				path == "items/ash_plank" -> respond(
+				path == "items" -> respond(
 					json.encodeToString(
-						GameEnvelope.serializer(Item.serializer()),
-						GameEnvelope(ashPlank),
+						DataPage.serializer(Item.serializer()),
+						DataPage(data = catalog, total = catalog.size, page = 1, size = 100, pages = 1),
 					),
 				)
 
-				path == "items/ash_wood" -> respond(
-					json.encodeToString(
-						GameEnvelope.serializer(Item.serializer()),
-						GameEnvelope(ashPlank.copy(name = "Ash Wood", code = "ash_wood", subtype = "wood", craft = null)),
-					),
-				)
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					val found = itemsByCode[code] ?: error("unexpected item: $code")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Item.serializer()),
+							GameEnvelope(found),
+						),
+					)
+				}
 
 				path == "maps" -> when {
-					request.url.parameters["content_code"] == "ash_tree" -> respond(page(ashTree))
-					request.url.parameters["content_code"] == "adamantite_rocks" ->
-						respond(page(tile(6, 0, 7, "Adamantite rocks", "adamantite_rocks")))
 					request.url.parameters["content_type"] == "workshop" -> respond(page(workshop))
 					request.url.parameters["content_type"] == "bank" -> respond(page(bank))
+					request.url.parameters["content_code"] != null ->
+						respond(
+							page(
+								knownTiles.firstOrNull { it.skin == request.url.parameters["content_code"] }
+									?: error("no tile hosts ${request.url.parameters["content_code"]}"),
+							),
+						)
 					else -> error("unexpected maps query: ${request.url.parameters}")
 				}
 
-				path == "my/Kepo/action/move" -> respond(
-					json.encodeToString(
-						GameEnvelope.serializer(MoveActionData.serializer()),
-						GameEnvelope(
-							MoveActionData(cooldown(), destination = ashTree, path = emptyList(), character = kepo(carrying)),
+				path == "my/Kepo/action/move" -> {
+					val moved = json.decodeFromString(MoveRequest.serializer(), body!!)
+					at = knownTiles.firstOrNull {
+						it.x == moved.x && it.y == moved.y && (moved.mapId == null || it.mapId == moved.mapId)
+					} ?: at
+					visited += at.skin
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(MoveActionData.serializer()),
+							GameEnvelope(
+								MoveActionData(cooldown(), destination = at, path = emptyList(), character = kepo(carrying, woodcuttingLevel, characterLevel)),
+							),
 						),
-					),
-				)
+					)
+				}
 
 				path == "my/Kepo/action/bank/withdraw/item" -> {
 					if (withdrawFails) {
@@ -208,7 +289,7 @@ class ResourceProductionTest {
 							json.encodeToString(
 								GameEnvelope.serializer(BankItemActionData.serializer()),
 								GameEnvelope(
-									BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(carrying)),
+									BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(carrying, woodcuttingLevel, characterLevel)),
 								),
 							),
 						)
@@ -216,16 +297,16 @@ class ResourceProductionTest {
 				}
 
 				path == "my/Kepo/action/gathering" -> {
-					harvested++
-					carrying = (0 until harvested).map { InventorySlot(slot = it, code = "ash_wood", quantity = 1) }
+					val drop = dropAt[at] ?: error("gathering off a tile that drops nothing: ${at.skin}")
+					carrying = carrying + InventorySlot(slot = carrying.size, code = drop, quantity = 1)
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(SkillActionData.serializer()),
 							GameEnvelope(
 								SkillActionData(
 									cooldown = cooldown(),
-									details = SkillDetails(xp = 1, items = listOf(Drop(code = "ash_wood", quantity = 1))),
-									character = kepo(carrying),
+									details = SkillDetails(xp = 1, items = listOf(Drop(code = drop, quantity = 1))),
+									character = kepo(carrying, woodcuttingLevel, characterLevel),
 								),
 							),
 						),
@@ -233,16 +314,18 @@ class ResourceProductionTest {
 				}
 
 				path == "my/Kepo/action/crafting" -> {
-					// The bag holds this pass's wood slots; the craft auto-sizes to them.
-					carrying = listOf(InventorySlot(slot = 0, code = "ash_plank", quantity = carrying.sumOf { it.quantity }))
+					val crafted = json.decodeFromString(CraftingRequest.serializer(), body!!)
+					crafts += crafted.code
+					// The craft consumes the materials and yields the product.
+					carrying = listOf(InventorySlot(slot = 0, code = crafted.code, quantity = crafted.quantity))
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(SkillActionData.serializer()),
 							GameEnvelope(
 								SkillActionData(
 									cooldown = cooldown(),
-									details = SkillDetails(xp = 1, items = listOf(Drop(code = "ash_plank", quantity = 1))),
-									character = kepo(carrying),
+									details = SkillDetails(xp = 1, items = listOf(Drop(code = crafted.code, quantity = crafted.quantity))),
+									character = kepo(carrying, woodcuttingLevel, characterLevel),
 								),
 							),
 						),
@@ -257,7 +340,7 @@ class ResourceProductionTest {
 						json.encodeToString(
 							GameEnvelope.serializer(BankItemActionData.serializer()),
 							GameEnvelope(
-								BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(emptyList())),
+								BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = kepo(emptyList(), woodcuttingLevel, characterLevel)),
 							),
 						),
 					)
@@ -277,19 +360,21 @@ class ResourceProductionTest {
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
+		val costs = MaterialCostEstimator(gameApi)
 		val resourceProduction = ResourceProduction(
 			gameApi,
 			movement,
 			production,
 			CraftService(gameApi),
 			TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi)),
-			MaterialCostEstimator(gameApi),
+			costs,
 			bus,
 			bankService,
 			CraftingBenchmark { craftingLevel },
 			HuntFallback { character -> hunts += character.name; character },
+			CraftPlanner(gameApi, costs),
 		)
-		return Scripted(resourceProduction, bus, requests, bankStock)
+		return Scripted(resourceProduction, bus, requests, bankStock, crafts, visited)
 	}
 
 	private val defaultSpec = ResourceProduction.Spec(
@@ -408,6 +493,7 @@ class ResourceProductionTest {
 				"resources", // the pool scan: nothing drops a chicken wing, so the fighter's chunk is left alone
 				// the pass falls back to the default: nothing banked to refine
 				"my/bank/items",
+				"items/ash_plank", // the level check: still teaches at level 1
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/gathering",
@@ -497,7 +583,7 @@ class ResourceProductionTest {
 
 	@Test
 	fun `the hunt rule needs a full five-level gap`() = runTest {
-		val (fourUnder, _, requests) = script(craftingLevel = 5) // woodcutting 1 vs benchmark 5
+		val (fourUnder, _, requests) = script(craftingLevel = 5) // character level 1 vs benchmark 5
 		fourUnder.pass("Kepo", defaultSpec)
 		assertTrue(hunts.isEmpty(), "a four-level gap still levels the job")
 		assertTrue(requests.contains("my/Kepo/action/gathering"))
@@ -507,10 +593,74 @@ class ResourceProductionTest {
 		assertEquals(listOf("Kepo"), hunts, "exactly five levels under hunts")
 	}
 
+	@Test
+	fun `the hunt gap reads the character level, not the job skill`() = runTest {
+		val (trained, _, _) = script(craftingLevel = 13, woodcuttingLevel = 1, characterLevel = 10)
+		trained.pass("Kepo", defaultSpec)
+		assertTrue(hunts.isEmpty(), "three levels behind the crafter: no hunt, whatever the job skill")
+
+		val (green, _, _) = script(craftingLevel = 13, woodcuttingLevel = 1, characterLevel = 5)
+		green.pass("Kepo", defaultSpec)
+		assertEquals(listOf("Kepo"), hunts, "eight levels behind: one task pass levels the character")
+	}
+
+	@Test
+	fun `past the teaching window the woodworker crafts the next plank instead of the dead loop`() = runTest {
+		val scripted = script(
+			woodcuttingLevel = 12,
+			extraTrees = listOf(spruceTree),
+			extraItems = listOf(sprucePlank, spruceWood),
+		)
+		val said = mutableListOf<String>()
+
+		scripted.production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je fabrique spruce_plank pour monter de niveau", said.first())
+		assertEquals(listOf("spruce_plank"), scripted.crafts, "ash_plank teaches nothing at 12: spruce is sawed")
+		assertEquals(4, scripted.bank["spruce_plank"], "the batch is crafted and banked")
+		assertTrue(scripted.visited.contains("spruce_tree"), "the wood comes from the spruce tree")
+	}
+
+	@Test
+	fun `a multi-material leveling recipe gathers every wood it needs`() = runTest {
+		val scripted = script(
+			woodcuttingLevel = 21,
+			extraTrees = listOf(spruceTree, birchTree),
+			extraItems = listOf(sprucePlank, spruceWood, hardwoodPlank, birchWood),
+		)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(listOf("hardwood_plank"), scripted.crafts, "spruce is dead at 21: the birch-and-ash recipe is next")
+		assertEquals(2, scripted.bank["hardwood_plank"], "two crafts fit the bag")
+		assertTrue(
+			scripted.visited.containsAll(listOf("ash_tree", "birch_tree")),
+			"both woods are gathered at their own trees before the craft",
+		)
+	}
+
+	@Test
+	fun `with no gatherable upgrade the default product still runs`() = runTest {
+		val scripted = script(
+			woodcuttingLevel = 12,
+			extraTrees = listOf(spruceTree.copy(level = 50)),
+			extraItems = listOf(sprucePlank, spruceWood),
+		)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(
+			listOf("ash_plank"),
+			scripted.crafts,
+			"nothing better is reachable: the default pass keeps the crew's planks coming",
+		)
+	}
+
 	// --- fixtures ---
 
-	private fun kepo(inventory: List<InventorySlot>) =
-		sampleCharacter(name = "Kepo", inventory = inventory).copy(inventoryMaxItems = capacity)
+	private fun kepo(inventory: List<InventorySlot>, woodcuttingLevel: Int = 1, characterLevel: Int = 1) =
+		sampleCharacter(name = "Kepo", inventory = inventory)
+			.copy(inventoryMaxItems = capacity, woodcuttingLevel = woodcuttingLevel, level = characterLevel)
 
 	private fun tile(x: Int, y: Int, mapId: Int, name: String, skin: String) = GameMap(
 		mapId = mapId,

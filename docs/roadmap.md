@@ -97,7 +97,8 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
 - **Tellenn/MINER** — `copper_rocks` → `copper_bar` (smelted at the mining
   workshop);
 - **Kepo/WOODWORKER** — `ash_tree` → `ash_plank` (sawn at the woodcutting
-  workshop);
+  workshop); past the recipe's teaching window the pass climbs the skill's
+  recipe ladder instead (see the gatherer shape below);
 - **Aerith/ALCHEMIST_COOK** — potion and food stock first, then leveling the
   lowest of her fishing/cooking/alchemy, `sunflower_field` as the fallback;
 - **Cloud/FIGHTER** — the task cycle (`services/TaskManagementService`): no
@@ -148,6 +149,15 @@ holds (a character with covered materials crafts instead of gathering);
 otherwise find the nearest tile hosting the resource (by content code),
 then one `ProductionService` pass. The craft quantity auto-sizes to the bag
 — a continuous loop with a fixed count would strand materials in the bank.
+A product that no longer teaches at the character's level (its recipe more
+than ten levels below the skill zeroes the XP) is traded for the best
+XP-per-second recipe of the same skill whose every material is a guaranteed
+resource drop the character can gather (`CraftPlanner.gatherLevelChoices`):
+the pass gathers one quota per material at its own resource tile (banking as
+the bag fills), crafts the batch bank-first and banks it. A level-12
+woodcutter saws spruce planks instead of looping zero-XP ash ones, and at 21
+moves to the birch-and-ash recipe. When nothing better is reachable the
+default spec runs as before.
 
 **Pass priority (the crew's work order):** every gatherer pass decides in
 this order, and the same rules give the other roles their fallback:
@@ -162,11 +172,13 @@ this order, and the same rules give the other roles their fallback:
    its expiry instead of being locked or dropped.
 2. **hunt when too far behind** — `CraftingBenchmark` is the crafter's
    **lowest** crafting level (weapon/gear/jewelry: the bottleneck of what the
-   crew can produce). A character 5+ levels under it (`HUNT_GAP`) gathers
-   material nobody can use yet, so it runs one task pass (`HuntFallback`,
+   crew can produce). A character whose **own level** (the combat
+   equivalent) is 5+ under it (`HUNT_GAP`) runs one task pass (`HuntFallback`,
    implemented by `TaskManagementService`) to level up instead.
 3. **level the job** — otherwise the role's default spec, refining banked
-   materials of its product before gathering more.
+   materials of its product before gathering more, and switching to the
+   skill's best teachable recipe when the product is past its teaching
+   window.
 
 The fighter does its task, and serves a queued monster-drop material first
 when the crafter asked for one (fight-at-nearest, #8). The crafter crafts

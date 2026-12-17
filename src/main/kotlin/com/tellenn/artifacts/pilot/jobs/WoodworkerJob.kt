@@ -8,8 +8,11 @@ import org.springframework.stereotype.Service
  * The job of the [CharacterRole.WOODWORKER] (Kepo, skin `robin_hood`).
  *
  * Starter: work the nearest ash tree — fill the bag with ash wood, saw it
- * all into ash planks at the woodcutting workshop, bank the planks. Later:
- * feed craft materials to the crafters when they call for them.
+ * all into ash planks at the woodcutting workshop, bank the planks. Past the
+ * plank's teaching window the shared pass trades it for the best XP-giving
+ * woodcutting recipe it can gather (spruce at level 12): the loop levels
+ * instead of repeating a dead craft. Later: feed craft materials to the
+ * crafters when they call for them.
  */
 @Service
 class WoodworkerJob(

@@ -68,6 +68,15 @@ class CraftPlannerTest {
 	private fun gameApi(
 		catalog: Map<String, List<Item>> = defaultCatalog,
 		extraItems: Map<String, Item> = defaultExtraItems,
+		resources: List<Resource> = listOf(
+			Resource(
+				name = "Copper rocks",
+				code = "copper_rocks",
+				skill = GatheringSkill.MINING,
+				level = 1,
+				drops = listOf(DropRate(code = "copper", rate = 1, minQuantity = 1, maxQuantity = 1)),
+			),
+		),
 	): GameApi {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
@@ -103,26 +112,16 @@ class CraftPlannerTest {
 					)
 				}
 
-				path == "resources" -> respond(
-					json.encodeToString(
-						DataPage.serializer(Resource.serializer()),
-						DataPage(
-							data = listOf(
-								Resource(
-									name = "Copper rocks",
-									code = "copper_rocks",
-									skill = GatheringSkill.MINING,
-									level = 1,
-									drops = listOf(DropRate(code = "copper", rate = 1, minQuantity = 1, maxQuantity = 1)),
-								),
-							),
-							total = 1,
-							page = 1,
-							size = 100,
-							pages = 1,
+				path == "resources" -> {
+					val drop = request.url.parameters["drop"]
+					val data = resources.filter { resource -> drop == null || resource.drops.any { it.code == drop } }
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Resource.serializer()),
+							DataPage(data = data, total = data.size, page = 1, size = 100, pages = 1),
 						),
-					),
-				)
+					)
+				}
 
 				path == "monsters" -> respond(
 					json.encodeToString(
@@ -376,6 +375,10 @@ class CraftPlannerTest {
 				"cooking" to listOf(chicken, eggSoup, fishStew),
 				"alchemy" to listOf(eggPotion),
 			),
+			// The ingredient costs resolve the items when no resource drops them.
+			extraItems = defaultExtraItems + listOf("raw_chicken", "egg", "gudgeon").associateWith {
+				item(it, type = "resource", level = 1)
+			},
 		)
 		val aerith = sampleCharacter("Aerith").copy(cookingLevel = 1)
 
@@ -389,6 +392,48 @@ class CraftPlannerTest {
 			emptyList(),
 			planner(api).bankCookChoices(aerith, emptyMap()).map { it.code },
 			"an empty bank cooks nothing",
+		)
+	}
+
+	@Test
+	fun `gather leveling keeps only recipes whose materials are reliably gatherable`() = runTest {
+		fun plank(code: String, level: Int, material: String) = item(
+			code,
+			type = "resource",
+			level = level,
+			craft = Craft(skill = CraftSkill.WOODCUTTING, level = level, items = listOf(SimpleItem(material, 10))),
+		)
+		val ash = plank("ash_plank", 1, "ash_wood")
+		val spruce = plank("spruce_plank", 10, "spruce_wood")
+		val sapPlank = plank("sap_plank", 5, "sap_drop")
+		val catalog = mapOf("woodcutting" to listOf(ash, spruce, sapPlank))
+		val kepo = sampleCharacter(name = "Kepo").copy(woodcuttingLevel = 12)
+		val ashTree = Resource(
+			name = "Ash tree", code = "ash_tree", skill = GatheringSkill.WOODCUTTING, level = 1,
+			drops = listOf(
+				DropRate(code = "ash_wood", rate = 1, minQuantity = 1, maxQuantity = 1),
+				DropRate(code = "sap_drop", rate = 10, minQuantity = 1, maxQuantity = 1),
+			),
+		)
+		val spruceTree = Resource(
+			name = "Spruce tree", code = "spruce_tree", skill = GatheringSkill.WOODCUTTING, level = 10,
+			drops = listOf(DropRate(code = "spruce_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
+		)
+
+		val choices = planner(gameApi(catalog = catalog, resources = listOf(ashTree, spruceTree)))
+			.gatherLevelChoices(kepo, CraftSkill.WOODCUTTING)
+
+		assertEquals(
+			listOf("spruce_plank"),
+			choices.map { it.code },
+			"ash is past its teaching window and the sap drop is too rare to level on: spruce is the target",
+		)
+		assertEquals(
+			emptyList(),
+			planner(
+				gameApi(catalog = catalog, resources = listOf(ashTree, spruceTree.copy(level = 20))),
+			).gatherLevelChoices(kepo, CraftSkill.WOODCUTTING).map { it.code },
+			"a tree above the character's level is no leveling target",
 		)
 	}
 

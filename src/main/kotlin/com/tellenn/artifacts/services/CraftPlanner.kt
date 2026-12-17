@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import org.springframework.stereotype.Service
@@ -217,6 +218,32 @@ class CraftPlanner(
 			// The lowest skill is the bottleneck: level it before the richer ones.
 			.sortedWith(compareBy<Ranked> { it.skillLevel }.thenByDescending { it.candidate.xpPerSecond })
 			.map { it.candidate }
+
+	/**
+	 * The leveling recipes of [skill] for [character]: the [grindChoices]
+	 * ranking, kept to recipes whose every material a resource drops at a
+	 * guaranteed rate and at a level the character's gathering covers. A
+	 * gatherer job whose default product no longer teaches (the level
+	 * penalty zeroes its XP) works the first one instead of looping a dead
+	 * craft.
+	 */
+	suspend fun gatherLevelChoices(character: Character, skill: CraftSkill): List<GrindCandidate> =
+		grindChoices(character, listOf(skill)).filter { candidate ->
+			val recipe = gameApi.docs.items.get(candidate.code).craft ?: return@filter false
+			recipe.items.isNotEmpty() && recipe.items.all { gatherable(character, it.code) }
+		}
+
+	/**
+	 * Whether [character] can gather [code] reliably: a resource drops it at a
+	 * guaranteed rate (1) and the character's gathering level covers that
+	 * resource. A rarer drop would strand the leveling loop on a full bag
+	 * holding none of the material.
+	 */
+	private suspend fun gatherable(character: Character, code: String): Boolean {
+		val resource = costs.resourceDropping(code) ?: return false
+		if (character.gatheringLevel(resource.skill) < resource.level) return false
+		return resource.drops.any { it.code == code && it.rate == 1 }
+	}
 
 	/**
 	 * The cooking recipes [character] can cook entirely from [stock] and whose

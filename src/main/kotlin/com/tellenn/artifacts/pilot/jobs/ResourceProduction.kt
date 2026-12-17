@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
+import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
@@ -13,7 +14,9 @@ import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.affinity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.BankStockShortfall
+import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
+import com.tellenn.artifacts.services.CraftXp
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.InventoryFill
@@ -36,14 +39,20 @@ import org.springframework.stereotype.Service
  *     refuses the wood when no ore is open. A chunk is claimed/locked on
  *     start and completed by banking its quantity, lock and progress
  *     observable;
- *  2. **hunt when too far behind** — if the character's job skill is
- *     [HUNT_GAP] levels under the crafter's lowest crafting level
- *     ([CraftingBenchmark]), gathered material is unusable: run one task pass
- *     ([HuntFallback]) to level up instead;
+ *  2. **hunt when the crafter is ahead** — if the character's own level (the
+ *     combat equivalent) is [HUNT_GAP] levels under the crafter's lowest
+ *     crafting level ([CraftingBenchmark]), the trade has outgrown the level
+ *     gear, group-ups and raids rely on: run one task pass ([HuntFallback])
+ *     to level the character instead;
  *  3. **level the job** — otherwise the default [Spec]: dress for the task
  *     (the bank's best wisdom gear), find the nearest tile hosting the
  *     resource, then one [ProductionService] pass — gather until the bag is
  *     full, craft the product if any (auto-sized to the bag), bank everything.
+ *     When the product's recipe no longer teaches at the character's level
+ *     (the XP level penalty zeroes it), the pass trades it for the best
+ *     XP-giving recipe of the skill it can gather
+ *     ([CraftPlanner.gatherLevelChoices]) and works that instead: a level-12
+ *     woodcutter saws spruce, not ash.
  *
  * High-level by construction: it only touches the fetch API for fresh
  * character data and the low-level services.
@@ -60,6 +69,7 @@ class ResourceProduction(
 	private val bank: BankService,
 	private val benchmark: CraftingBenchmark,
 	private val hunt: HuntFallback,
+	private val planner: CraftPlanner,
 ) {
 
 	private val log = LoggerFactory.getLogger(ResourceProduction::class.java)
@@ -82,7 +92,7 @@ class ResourceProduction(
 		var current = gameApi.docs.characters.get(name)
 		current = taskGear.equipWisdomGear(current)
 		if (serveChunk(current, spec, objective)) return
-		if (shouldHunt(current, spec)) {
+		if (shouldHunt(current)) {
 			objective.say("Je fais une tâche pour rattraper mon niveau")
 			hunt.work(current)
 			return
@@ -99,6 +109,11 @@ class ResourceProduction(
 			false
 		}
 		if (refined) return
+		val leveling = levelingProduct(current, spec)
+		if (leveling != null) {
+			craftForLevel(current, leveling, objective)
+			return
+		}
 		objective.say(
 			when (spec.product) {
 				null -> "Je récolte ${spec.resource}"
@@ -107,6 +122,49 @@ class ResourceProduction(
 		)
 		val tile = movement.nearestTile(current, contentCode = spec.resource)
 		production.work(current, tile, spec.product?.let { ProductionService.CraftSpec(it) })
+	}
+
+	/**
+	 * The product to level [spec]'s craft skill with when the spec's own
+	 * product no longer teaches anything (its recipe is more than ten levels
+	 * below the skill, so [CraftXp] rounds it to zero): the best XP-per-second
+	 * recipe of that skill whose materials this character can gather
+	 * ([CraftPlanner.gatherLevelChoices]). Null while the product still grants
+	 * XP, or when nothing better is reachable — the pass keeps its default.
+	 */
+	private suspend fun levelingProduct(character: Character, spec: Spec): String? {
+		val product = spec.product ?: return null
+		val recipe = runCatching { craft.recipe(product) }.getOrNull() ?: return null
+		val skill = recipe.skill ?: return null
+		val units = recipe.items.sumOf { it.quantity }
+		val xp = CraftXp.perCraft(recipe.level ?: 0, character.craftLevel(skill), units, character.wisdom)
+		if (xp > 0) return null
+		return planner.gatherLevelChoices(character, skill).firstOrNull()?.code
+	}
+
+	/**
+	 * Craft [product] for its XP: one quota per material, gathered at its own
+	 * resource tile ([ProductionService.gather] banks whenever the bag fills),
+	 * then the batch is crafted bank-first and the products banked. The next
+	 * pass re-plans, so leveling climbs the recipe ladder as the skill grows.
+	 */
+	private suspend fun craftForLevel(character: Character, product: String, objective: PassObjective): Character {
+		objective.say("Je fabrique $product pour monter de niveau")
+		val recipe = craft.recipe(product)
+		val perCraft = recipe.items.sumOf { it.quantity }
+		check(perCraft > 0) { "\"$product\" lists no materials — its leveling batch cannot be sized." }
+		val crafts = maxOf(1, InventoryFill.target(character) / perCraft)
+		var current = character
+		for (material in craft.materials(recipe, crafts)) {
+			val resource = checkNotNull(costs.resourceDropping(material.code)) {
+				"\"$product\" needs \"${material.code}\" but no resource drops it."
+			}
+			val tile = movement.nearestTile(current, contentCode = resource.code)
+			current = production.gather(current, tile, material.code, material.quantity)
+		}
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = bank.depositAll(current)
+		return production.craftFromBank(current, product, crafts)
 	}
 
 	/**
@@ -139,18 +197,19 @@ class ResourceProduction(
 	}
 
 	/**
-	 * The hunt rule: [HUNT_GAP] or more levels under the crafter's lowest
-	 * crafting level means the character cannot supply anything the crew can
-	 * use yet, so levelling the job is replaced by a task pass.
+	 * The hunt rule: [HUNT_GAP] or more levels between the crafter's crafting
+	 * benchmark and the character's own level (the combat equivalent) means
+	 * the character cannot supply anything the crew can use yet, so levelling
+	 * the job is replaced by a task pass.
 	 */
-	private suspend fun shouldHunt(character: Character, spec: Spec): Boolean {
-		val level = character.gatheringLevel(spec.skill)
+	private suspend fun shouldHunt(character: Character): Boolean {
+		val level = character.level
 		val benchmarkLevel = benchmark.lowestCraftingLevel()
 		val gap = benchmarkLevel - level
 		if (gap < HUNT_GAP) return false
 		log.info(
-			"{} is {} level(s) behind the crafter ({} {} vs {}) — hunting tasks to catch up.",
-			character.name, gap, spec.skill.name.lowercase(), level, benchmarkLevel,
+			"{} is {} level(s) behind the crafter (character level {} vs {}) — hunting tasks to catch up.",
+			character.name, gap, level, benchmarkLevel,
 		)
 		return true
 	}

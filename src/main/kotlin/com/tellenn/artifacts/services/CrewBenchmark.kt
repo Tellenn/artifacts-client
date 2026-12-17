@@ -27,8 +27,8 @@ fun interface HuntFallback {
 /**
  * The crew's crafting benchmark (roadmap #3): the crafter's **lowest** crafting
  * level across weapon/gear/jewelry crafting. It is the bottleneck of what the
- * crew can produce, so a gatherer 5+ levels under it gathers material nobody
- * can use yet and is sent hunting instead.
+ * crew can produce, so a character whose own level (the combat equivalent) is
+ * 5+ under it is sent hunting to catch up instead.
  */
 fun interface CraftingBenchmark {
 	suspend fun lowestCraftingLevel(): Int
