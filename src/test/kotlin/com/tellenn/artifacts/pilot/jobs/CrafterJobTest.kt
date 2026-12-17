@@ -30,7 +30,6 @@ import org.mockito.Mockito.verify
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
-import kotlin.time.Duration
 
 class CrafterJobTest {
 
@@ -74,7 +73,7 @@ class CrafterJobTest {
 		combatOutcome: CombatChunkWork.Outcome = CombatChunkWork.Outcome.NONE,
 		gathers: Boolean = false,
 		pendingMaterials: Set<String> = emptySet(),
-		waits: MutableList<Duration> = mutableListOf(),
+		trains: MutableList<Character> = mutableListOf(),
 		objective: PassObjective = PassObjective.NONE,
 	): CrafterJob {
 		val taskGear = mock(TaskGearService::class.java)
@@ -93,6 +92,17 @@ class CrafterJobTest {
 			.`when`(progression).work(crafter, crew)
 		doReturn(combatOutcome).`when`(combat).serve(after, objective)
 		doReturn(gathers).`when`(gather).servePool(after, objective)
+		val hunt = object : HuntFallback {
+			override suspend fun work(character: Character): Character {
+				hunts += character
+				return character
+			}
+
+			override suspend fun train(character: Character): Character {
+				trains += character
+				return character
+			}
+		}
 		return CrafterJob(
 			gameApi(),
 			movement,
@@ -103,8 +113,8 @@ class CrafterJobTest {
 			groupUp,
 			combat,
 			gather,
-			HuntFallback { character -> hunts += character; character },
-		).also { it.wait = { duration -> waits += duration } }
+			hunt,
+		)
 	}
 
 	@Test
@@ -133,34 +143,18 @@ class CrafterJobTest {
 	}
 
 	@Test
-	fun `a crafter waiting on the crew's materials does not hunt`() = runTest {
+	fun `a crafter waiting on the crew's materials trains instead of a full task pass`() = runTest {
 		val hunts = mutableListOf<Character>()
-		val waits = mutableListOf<Duration>()
+		val trains = mutableListOf<Character>()
 		val labels = mutableListOf<String>()
 		val objective = PassObjective { labels += it }
 
-		job(worked = false, hunts, pendingMaterials = setOf("cowhide"), waits = waits, objective = objective)
+		job(worked = false, hunts, pendingMaterials = setOf("cowhide"), trains = trains, objective = objective)
 			.pass("Renoir", objective)
 
-		assertTrue(hunts.isEmpty(), "the crew is already gathering the materials: no task pass")
-		assertEquals(listOf(CrafterJob.WAIT_INTERVAL), waits)
-		assertEquals("J'attends les matériaux de l'équipe", labels.last())
-	}
-
-	@Test
-	fun `the wait for the crew's materials is bounded`() = runTest {
-		val hunts = mutableListOf<Character>()
-		val waits = mutableListOf<Duration>()
-		val bounded = job(worked = false, hunts, pendingMaterials = setOf("cowhide"), waits = waits)
-
-		repeat(CrafterJob.MAX_WAIT_PASSES) { bounded.pass("Renoir") }
-
-		assertTrue(hunts.isEmpty(), "every pass inside the budget waits")
-		assertEquals(CrafterJob.MAX_WAIT_PASSES, waits.size)
-
-		bounded.pass("Renoir")
-
-		assertEquals(1, hunts.size, "after the budget the crafter trains instead of idling forever")
+		assertTrue(hunts.isEmpty(), "a whole task pass would leave the crafting cycle for hours")
+		assertEquals(listOf(crafter.copy(gold = 42)), trains, "one bounded kill fills the wait")
+		assertEquals("Je m'entraîne en attendant les matériaux", labels.last())
 	}
 
 	@Test

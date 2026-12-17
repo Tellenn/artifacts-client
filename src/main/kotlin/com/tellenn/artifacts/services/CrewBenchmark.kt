@@ -13,6 +13,15 @@ import org.springframework.stereotype.Service
  */
 fun interface HuntFallback {
 	suspend fun work(character: Character): Character
+
+	/**
+	 * One bounded kill of the same task cycle (a single fight, then the
+	 * completion if it ended the task), the task kept across passes. The
+	 * low-priority hunt: a caller that is only waiting on something else
+	 * trains and yields back after one monster instead of leaving for a whole
+	 * task pass. Defaults to [work] for implementations without a bounded step.
+	 */
+	suspend fun train(character: Character): Character = work(character)
 }
 
 /**

@@ -340,6 +340,23 @@ class TaskManagementServiceTest {
 	}
 
 	@Test
+	fun `a training step fights once and keeps the task`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 3)),
+			fightHp = listOf(70),
+			monsters = mapOf("chicken" to chicken),
+		)
+
+		val after = service.train(cloud(at = start))
+
+		assertEquals(1, requests.count { it == "my/Cloud/action/fight" }, "one kill per training pass")
+		assertEquals(0, requests.count { it == "my/Cloud/action/task/complete" }, "the task is kept for the next pass")
+		assertEquals("chicken", after.task)
+		assertEquals(1, after.taskProgress, "the kill counted")
+	}
+
+	@Test
 	fun `an items task is canceled and redrawn, then the monsters task is fought`() = runTest {
 		val (service, requests) = script(
 			moveTargets = listOf(master, monsterTile, master, bank),

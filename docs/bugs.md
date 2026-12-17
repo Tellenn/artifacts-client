@@ -22,16 +22,20 @@ yet.
      not grind (the cow at 0% for Renoir), destroying the crew's shared need
      instead of leaving it to the fighter who can serve it.
 - **Fix:** `CraftPassOutcome` now carries `pendingMaterials` (the crafter's
-  live pool chunks). While the pool still holds them the crafter waits for
-  the bank (30 s pass, bounded to 20 waits per pending set) and says
-  `J'attends les matériaux de l'équipe`; otherwise it hunts with the truthful
-  `Je fais une tâche pour m'entraîner`. `CombatChunkWork` releases an
+  live pool chunks). While the pool still holds them the crafter **trains on a
+  task one kill at a time** (`HuntFallback.train`, bounded by
+  `TaskManagementService`) and labels it `Je m'entraîne en attendant les
+  matériaux`: the next pass re-checks the craft first, so a delivery is
+  crafted as soon as it lands instead of after a whole task pass. With
+  nothing pending it runs a whole task pass with the truthful
+  `Je fais une tâche pour m'entraîner` label. `CombatChunkWork` releases an
   unservable chunk back to the pool (banked progress kept) and remembers the
   item as unservable for that character until restart, so someone able still
   serves it and the failed one stops retrying it every pass.
 - **Regression tests:** `CrafterJobTest` "a crafter waiting on the crew's
-  materials does not hunt", "the wait for the crew's materials is bounded",
-  "a crafter with nothing pending hunts to level up, not for materials";
+  materials trains instead of a full task pass", "a crafter with nothing
+  pending hunts to level up, not for materials"; `TaskManagementServiceTest`
+  "a training step fights once and keeps the task";
   `FighterJobTest` "an unservable chunk is released for someone who can
   serve it, and the task cycle runs", "a character never retries a chunk it
   already failed to serve".

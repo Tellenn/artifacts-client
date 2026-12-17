@@ -47,6 +47,11 @@ val TaskType.wireName: String
  * low-level services ([MovementService], [TaskService], [CombatService]),
  * [ConsumableStockService] for bank stock, plus the battle simulator stack
  * for the gate.
+ *
+ * [train] runs the same cycle bounded to **one kill**: the low-priority hunt
+ * (the crafter fills its wait on materials with a fight, and yields back to
+ * crafting on the next pass). The task is kept across passes and the bag is
+ * banked when it fills.
  */
 @Service
 class TaskManagementService(
@@ -63,7 +68,18 @@ class TaskManagementService(
 	private val simulator = BattleSimulator(gameApi)
 
 	/** One complete fighter pass for [character]; returns its post-bank data. */
-	override suspend fun work(character: Character): Character {
+	override suspend fun work(character: Character): Character = cycle(character, maxFights = Int.MAX_VALUE)
+
+	/**
+	 * One bounded kill of the same cycle ([maxFights] = 1): the task is kept
+	 * across passes and completed only when the kill ends it. A caller waiting
+	 * on something else trains instead of leaving for a whole task pass, and
+	 * re-checks its real work on the next pass.
+	 */
+	override suspend fun train(character: Character): Character = cycle(character, maxFights = 1)
+
+	private suspend fun cycle(character: Character, maxFights: Int): Character {
+		val bounded = maxFights < Int.MAX_VALUE
 		var current = ensureTasked(character)
 		repeat(MAX_DRAWS) { draw ->
 			if (current.isMonstersTask) {
@@ -74,7 +90,17 @@ class TaskManagementService(
 				current = taskGear.equipFightGear(current, current.task)
 				current = stock.provisionFood(current)
 			}
-			if (isFightable(current)) return finishTask(fightTask(current))
+			if (isFightable(current)) {
+				var fought = fightTask(current, maxFights)
+				if (fought.taskProgress >= fought.taskTotal) return finishTask(fought)
+				if (bounded && InventoryFill.isNearFull(fought)) {
+					// A training stretch spans many passes: keep the bag from
+					// filling mid-task (the loot is banked, the task kept).
+					fought = movement.moveToNearest(fought, MapContentType.BANK)
+					fought = bank.depositAll(fought)
+				}
+				return fought
+			}
 			if (draw == MAX_DRAWS - 1) {
 				log.warn(
 					"No fightable task after {} draws (last: {} \"{}\") — ending the pass, the task is kept.",
@@ -167,10 +193,11 @@ class TaskManagementService(
 	 * retries, up to [MAX_MONSTER_MISSES] times, instead of failing the pass
 	 * and idling for the whole retry delay.
 	 */
-	internal suspend fun fightTask(character: Character): Character {
+	internal suspend fun fightTask(character: Character, maxFights: Int = Int.MAX_VALUE): Character {
 		var current = movement.moveToNearest(character, contentCode = character.task)
 		var misses = 0
-		while (current.taskProgress < current.taskTotal) {
+		var fights = 0
+		while (current.taskProgress < current.taskTotal && fights < maxFights) {
 			current = restIfWounded(current)
 			current = try {
 				combat.fight(current)
@@ -179,6 +206,7 @@ class TaskManagementService(
 				log.info("{}: the task monster is no longer on this tile — walking back to it.", current.name)
 				movement.moveToNearest(current, contentCode = current.task)
 			}
+			fights++
 		}
 		return current
 	}
