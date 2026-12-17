@@ -56,6 +56,23 @@ class ReportService(
 	/** What every crew member is working toward right now (roadmap #23), no game reads. */
 	fun objectives(): List<CharacterObjectiveView> = objectiveService.objectives()
 
+	/**
+	 * Cumulative progress of every material need: delivered units against what
+	 * still stands (completed chunks included), so the front's advancement bar
+	 * does not collapse to the remaining total when a chunk completes.
+	 */
+	fun queueProgress(): List<WorkProgressView> = bus.progress().map { need ->
+		WorkProgressView(
+			requester = need.requester,
+			itemCode = need.itemCode,
+			goal = need.goal,
+			delivered = need.delivered,
+			remaining = need.remaining,
+			total = need.total,
+			updatedAt = need.updatedAt,
+		)
+	}
+
 	/** The shared work queue — chunks, locks and live progress. */
 	fun queue(): List<WorkChunkView> = bus.queue().map { chunk ->
 		WorkChunkView(

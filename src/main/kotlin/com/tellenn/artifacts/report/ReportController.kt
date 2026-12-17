@@ -19,6 +19,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
  * - `GET /report/status` — the crew and its loops (no game reads);
  * - `GET /report/objectives` — what each crew member is working toward (#23);
  * - `GET /report/queue` — the work queue with its locks and progress (#4);
+ * - `GET /report/queue/progress` — cumulative delivery per material need (#4);
  * - `GET /report/raids` — the raid run in progress, if any (#9, no game reads);
  * - `GET /report/characters` — the crew's live data (fresh free reads);
  * - `GET /report/characters/{name}` — one crew member's full live data, in the
@@ -56,6 +57,9 @@ class ReportController(
 
 	@GetMapping("/queue")
 	fun queue(): List<WorkChunkView> = reports.queue()
+
+	@GetMapping("/queue/progress")
+	fun queueProgress(): List<WorkProgressView> = reports.queueProgress()
 
 	@GetMapping("/raids")
 	fun raids(): RaidReportView = reports.raids()

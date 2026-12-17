@@ -12,6 +12,7 @@ import com.tellenn.artifacts.realtime.WorldEventRecord
 import com.tellenn.artifacts.realtime.WorldEventStore
 import com.tellenn.artifacts.support.sampleCharacter
 import kotlinx.coroutines.runBlocking
+import org.hamcrest.Matchers.contains
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.`when`
 import org.springframework.beans.factory.annotation.Autowired
@@ -67,6 +68,28 @@ class ReportControllerTest @Autowired constructor(
 			jsonPath("$[0].state") { value("LOCKED") }
 			jsonPath("$[0].claimedBy") { value("Tellenn") }
 		}
+	}
+
+	@Test
+	fun `the queue progress endpoint serves cumulative delivery per need`() {
+		bus.queueWork("Renoir", "ash_wood", 160, goal = "oak_log")
+		val chunk = bus.claim("Tellenn")!!
+		bus.banked(chunk.id, 80)
+
+		mockMvc.get("/report/queue/progress") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			content { contentType(MediaType.APPLICATION_JSON) }
+			jsonPath("$[?(@.goal == 'oak_log')].itemCode") { value(contains("ash_wood")) }
+			jsonPath("$[?(@.goal == 'oak_log')].delivered") { value(contains(80)) }
+			jsonPath("$[?(@.goal == 'oak_log')].remaining") { value(contains(80)) }
+			jsonPath("$[?(@.goal == 'oak_log')].total") { value(contains(160)) }
+		}
+
+		// The bus is shared with the other tests: finish the chunk so the queue
+		// test still sees only its own entry.
+		bus.banked(chunk.id, 80)
 	}
 
 	@Test

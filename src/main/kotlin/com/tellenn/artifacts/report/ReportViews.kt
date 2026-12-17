@@ -57,6 +57,26 @@ data class WorkChunkView(
 	val claimedBy: String?,
 )
 
+/**
+ * `GET /report/queue/progress` — one material need's cumulative progress (#4):
+ * what the pool delivered for it against what still stands, so the front shows
+ * an advancement ("80/240") and not only the remaining total.
+ */
+data class WorkProgressView(
+	val requester: String,
+	val itemCode: String,
+	/** The final item this material serves (the top-level craft), null when unknown. */
+	val goal: String?,
+	/** Units banked through the pool so far, completed chunks included. */
+	val delivered: Int,
+	/** Units still queued for the need (open + locked, minus their banked progress). */
+	val remaining: Int,
+	/** [delivered] + [remaining]: the need's demand as far as the pool can read it. */
+	val total: Int,
+	/** When the need last moved: queued, claimed or banked. */
+	val updatedAt: Instant,
+)
+
 /** `GET /report/characters` — one crew member's live data (a fresh game read). */
 data class CharacterStatus(
 	val name: String,

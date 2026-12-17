@@ -134,6 +134,52 @@ class InterCharacterBusTest {
 	}
 
 	@Test
+	fun `delivered progress is cumulative - a completed chunk stays counted`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "copper", 200, goal = "copper_bar")
+		val first = bus.claim("Tellenn")!!
+
+		bus.banked(first.id, 30)
+		assertEquals(30, bus.progress().single().delivered, "partial banks count too")
+		assertEquals(170, bus.progress().single().remaining, "200 queued - 30 delivered")
+
+		bus.banked(first.id, 50) // completes the chunk: it leaves the queue
+		val need = bus.progress().single()
+		assertEquals(80, need.delivered, "the completed chunk's units are kept")
+		assertEquals(120, need.remaining)
+		assertEquals(200, need.total, "the total does not collapse to the remaining shortfall")
+
+		bus.queueWork("Renoir", "copper", 120, goal = "copper_bar") // the requester reconciles
+		assertEquals(200, bus.progress().single().total, "reconciling does not reset the advancement")
+	}
+
+	@Test
+	fun `a new need for the same key starts its progress fresh`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "copper", 40, goal = "copper_bar")
+		val chunk = bus.claim("Tellenn")!!
+		bus.banked(chunk.id, 40) // the need is fully delivered
+
+		bus.queueWork("Renoir", "copper", 40, goal = "copper_bar") // a new craft needs it again
+
+		val need = bus.progress().single()
+		assertEquals(0, need.delivered, "the previous need was complete: the new one starts at zero")
+		assertEquals(40, need.remaining)
+	}
+
+	@Test
+	fun `progress expires with its need`() {
+		val clock = TestClock()
+		val bus = InterCharacterBus().also { it.clock = clock }
+		bus.queueWork("Renoir", "copper", 40)
+		bus.banked(bus.claim("Tellenn")!!.id, 40)
+
+		clock.now = clock.now.plusSeconds(60 * 31)
+
+		assertEquals(emptyList(), bus.progress(), "a stale need leaves no progress ghost")
+	}
+
+	@Test
 	fun `reconciling mirrors the current shortfall - open work evaporates, locked work is covered`() {
 		val bus = InterCharacterBus()
 		bus.queueWork("Renoir", "copper", 300)

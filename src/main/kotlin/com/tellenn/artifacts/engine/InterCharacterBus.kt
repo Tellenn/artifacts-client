@@ -38,6 +38,27 @@ enum class ChunkState {
 	LOCKED,
 }
 
+/**
+ * One material need's cumulative progress: [delivered] units banked through
+ * the pool (completed chunks included) against the units still queued for it
+ * ([remaining]). Live chunks alone only show what still stands, so [total] is
+ * what lets the front show "80/240" instead of only the 160 left.
+ */
+data class WorkProgress(
+	val requester: String,
+	val itemCode: String,
+	val goal: String?,
+	/** Units banked through the pool since the current need started. */
+	val delivered: Int,
+	/** Units still queued for the need: open and locked chunks, minus their banked progress. */
+	val remaining: Int,
+	/** When the need last moved: queued, claimed or banked. */
+	val updatedAt: Instant,
+) {
+	/** The need's demand as far as the pool can read it: delivered plus remaining. */
+	val total: Int get() = delivered + remaining
+}
+
 /** The boss tile a group-up meets on. */
 data class GroupUpTarget(val mapId: Int, val x: Int, val y: Int)
 
@@ -99,8 +120,10 @@ data class GroupUpCall(
  *   candidate flags that character's one-shot interrupt (unless it already
  *   holds a chunk lock), so the current pass unwinds at the next action
  *   boundary. The wake is only a hint: the chunk stays free for anyone.
- * - **Observable** — [queue] is a pure read of every live chunk, for the
- *   report API (#6) to expose to the front-end.
+ * - **Observable** — [queue] is a pure read of every live chunk and
+ *   [progress] the cumulative delivery per need (completed chunks included),
+ *   for the report API (#6) to expose to the front-end: the queue's
+ *   advancement bar is not limited to the remaining total.
  */
 @Service
 class InterCharacterBus(
@@ -116,6 +139,22 @@ class InterCharacterBus(
 	private val chunks = mutableListOf<WorkChunk>()
 	private val poolLock = Any()
 	private val nextId = AtomicLong()
+
+	/**
+	 * Cumulative delivery per material need, completed chunks included;
+	 * guarded by [poolLock]. The live chunks only show what still stands, so
+	 * this ledger is what keeps a need's whole advancement observable instead
+	 * of just its remaining total. Entries expire with the chunks ([CHUNK_TTL]
+	 * since their last move) and reset when a fully delivered need is queued
+	 * again (a new craft of the same goal starts at zero).
+	 */
+	private val ledger = mutableMapOf<NeedKey, NeedLedger>()
+
+	/** One material need's identity: the key [queueWork] reconciles on. */
+	private data class NeedKey(val requester: String, val itemCode: String, val goal: String?)
+
+	/** A need's ledger entry: units banked and when it last moved. */
+	private class NeedLedger(var delivered: Int = 0, var updatedAt: Instant = Instant.EPOCH)
 
 	private val groupUpLock = Any()
 	private var groupUp: GroupUpCall? = null
@@ -142,6 +181,7 @@ class InterCharacterBus(
 		var inFlight = 0
 		val wakeNeeded = synchronized(poolLock) {
 			pruneExpired()
+			touchNeed(NeedKey(requester, itemCode, goal))
 			val locked = chunks.filter {
 				it.requester == requester && it.itemCode == itemCode && it.goal == goal && it.state == ChunkState.LOCKED
 			}
@@ -237,7 +277,11 @@ class InterCharacterBus(
 		pruneExpired()
 		val index = chunks.indexOfFirst { it.id == chunkId }
 		if (index < 0) return@synchronized false
-		val updated = chunks[index].copy(banked = chunks[index].banked + units)
+		val chunk = chunks[index]
+		val need = ledger.getOrPut(NeedKey(chunk.requester, chunk.itemCode, chunk.goal)) { NeedLedger() }
+		need.delivered += units
+		need.updatedAt = clock.instant()
+		val updated = chunk.copy(banked = chunk.banked + units)
 		if (updated.banked >= updated.quantity) {
 			chunks.removeAt(index)
 			log.info("{} completed {}'s chunk: {} ×\"{}\" banked.", updated.claimedBy, updated.requester, updated.quantity, updated.itemCode)
@@ -359,10 +403,39 @@ class InterCharacterBus(
 		chunks.sortedWith(compareBy({ it.itemCode }, { it.id }))
 	}
 
-	/** Remove expired chunks from the pool — the caller holds [poolLock]. */
+	/**
+	 * Every need's cumulative progress, expiry-filtered and ordered by item
+	 * then requester: delivered units against what still stands, completed
+	 * chunks included. A pure read like [queue] — the front's advancement bar.
+	 */
+	fun progress(): List<WorkProgress> = synchronized(poolLock) {
+		pruneExpired()
+		ledger.mapNotNull { (key, need) ->
+			val remaining = chunks
+				.filter { it.requester == key.requester && it.itemCode == key.itemCode && it.goal == key.goal }
+				.sumOf { it.quantity - it.banked }
+			if (need.delivered <= 0 && remaining <= 0) return@mapNotNull null
+			WorkProgress(key.requester, key.itemCode, key.goal, need.delivered, remaining, need.updatedAt)
+		}.sortedWith(compareBy({ it.itemCode }, { it.requester }))
+	}
+
+	/**
+	 * Mark [key] as just queued, starting a fresh need when the previous one
+	 * was fully delivered (no chunk left for it): its progress restarts at
+	 * zero. The caller holds [poolLock].
+	 */
+	private fun touchNeed(key: NeedKey) {
+		val need = ledger.getOrPut(key) { NeedLedger() }
+		val stillQueued = chunks.any { it.requester == key.requester && it.itemCode == key.itemCode && it.goal == key.goal }
+		if (!stillQueued && need.delivered > 0) need.delivered = 0
+		need.updatedAt = clock.instant()
+	}
+
+	/** Remove expired chunks and stale ledger entries — the caller holds [poolLock]. */
 	private fun pruneExpired() {
 		val now = clock.instant()
 		chunks.removeAll { !it.createdAt.plus(CHUNK_TTL).isAfter(now) }
+		ledger.entries.removeAll { !it.value.updatedAt.plus(CHUNK_TTL).isAfter(now) }
 	}
 
 	companion object {

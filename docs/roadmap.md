@@ -267,7 +267,11 @@ completed by banking. Over-gathering stops by construction:
 - **Expiry** — chunks live 30 minutes, pruned lazily: a requester that
   moved on (or a dead loop) leaves no ghosts.
 - **Observable** — `queue()` is a pure read of every live chunk (state,
-  owner, progress), what the report API (#6) exposes to the front-end.
+  owner, progress) and `progress()` the cumulative delivery per need
+  (completed chunks included, reset when a fully delivered need is queued
+  again, expiring with the chunks): the front shows an advancement
+  ("80/240") instead of only the remaining total. Both are exposed by the
+  report API (#6).
 
 Consumption: a gatherer's pass (`ResourceProduction`) claims/continues a
 chunk it can serve first — the chunk's item is served by the default spec
@@ -413,6 +417,9 @@ state plus fresh free game reads:
 - `GET /report/queue` — **the work pool with its locks and progress** (#4:
   chunk id, requester, item, goal (the final item served), quantity, banked
   units, OPEN/LOCKED, claimer);
+- `GET /report/queue/progress` — **cumulative progress per material need**
+  (#4: requester, item, goal, delivered units (completed chunks included),
+  remaining, total, last move) — the front's advancement bar;
 - `GET /report/raids` — **the raid run in progress** (#9), if any: raid and
   boss codes/names, phase, leader, participants, ready/rested sets, fight
   count, arming time, target map and the gate's potion plan; `run` is null
