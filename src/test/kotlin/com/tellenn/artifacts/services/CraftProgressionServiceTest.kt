@@ -407,7 +407,7 @@ class CraftProgressionServiceTest {
 	}
 
 	@Test
-	fun `the pass crafts at most three gear pieces, then grinds`() = runTest {
+	fun `the pass crafts at most five gear pieces, then grinds`() = runTest {
 		val weapons = (1..5).map { n ->
 			catalogItem("stock_sword_$n", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 1))))
 		}
@@ -416,11 +416,11 @@ class CraftProgressionServiceTest {
 		flow.work(renoir, emptyList())
 
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
-		assertEquals(13, crafts.size, "3 gear pieces (the per-pass cap) + 10 grind cycles")
+		assertEquals(15, crafts.size, "5 gear pieces (the per-pass cap) + 10 grind cycles")
 		assertEquals(
-			3,
-			crafts.take(3).map { it.second }.distinct().size,
-			"three different stock pieces, not the same one thrice",
+			5,
+			crafts.take(5).map { it.second }.distinct().size,
+			"five different stock pieces, not the same one five times",
 		)
 	}
 

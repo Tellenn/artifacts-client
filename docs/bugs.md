@@ -65,7 +65,7 @@ yet.
   owner's rule", "the stock targets one copy of every craftable gear in the
   level window", "banked and worn copies count against the stock",
   "task-material recipes are marked rare and planned after the plain ones";
-  `CraftProgressionServiceTest` "the pass crafts at most three gear pieces,
+  `CraftProgressionServiceTest` "the pass crafts at most five gear pieces,
   then grinds" and "task-material gear is crafted at most once per pass";
   `TaskGearServiceTest` "the fighter ranks combat gear against the monster's
   resistances".

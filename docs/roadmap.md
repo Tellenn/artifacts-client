@@ -124,7 +124,7 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      stock waits on), then highest level first.
      Recipes whose chain needs a task-only material (`magical_cure`, …) are
      marked rare and come last, at most one per pass; ordinary pieces are
-     capped at three crafts per pass. The products are banked; the crew
+     capped at five crafts per pass. The products are banked; the crew
      equips from the bank in equip-for-task, #8;
   2. **cheapest-in-time grind** — every craftable recipe of the three
      skills, the **lowest crafting skill first** (the crew's bottleneck)

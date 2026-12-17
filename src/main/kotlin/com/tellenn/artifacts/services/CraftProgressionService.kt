@@ -620,7 +620,7 @@ class CraftProgressionService(
 		)
 
 		/** Gear pieces crafted per pass: the stock builds up over passes, not in one. */
-		private const val MAX_GEAR_CRAFTS = 3
+		private const val MAX_GEAR_CRAFTS = 5
 
 		/** Task-material gear is scarce: at most one such piece per pass. */
 		private const val MAX_RARE_CRAFTS = 1
