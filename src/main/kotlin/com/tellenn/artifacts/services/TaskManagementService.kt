@@ -40,8 +40,8 @@ val TaskType.wireName: String
  *     carried food, rests for the remainder);
  *  4. **collect + bank** — walk back to the monsters tasks master, complete the task,
  *     then bank everything (loot, rewards) except the teleport potions,
- *     which are restocked to [ConsumableStockService.TELEPORTS_PER_KIND] of
- *     each kind for the next travel.
+ *     which are restocked to [TravelStock.PER_KIND] of each kind for the
+ *     next travel (every bank visit restocks them, see [BankService]).
  *
  * **High-level: it never calls the game action API itself**, only the
  * low-level services ([MovementService], [TaskService], [CombatService]),
@@ -214,7 +214,8 @@ class TaskManagementService(
 	/**
 	 * Complete the finished task at a tasks master, then bank everything while
 	 * keeping the travel stock: the teleport potions stay in the bag and are
-	 * topped back up to [ConsumableStockService.TELEPORTS_PER_KIND] from the bank.
+	 * topped back up to [TravelStock.PER_KIND] from the bank (every bank
+	 * visit does, see [BankService]).
 	 */
 	private suspend fun finishTask(character: Character): Character {
 		val rewarded = tasks.complete(moveToTasksMaster(character))

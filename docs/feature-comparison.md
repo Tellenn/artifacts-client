@@ -331,7 +331,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Capability | main | v2 | Note |
 |---|:---:|:---:|---|
 | Bank deposit/withdraw/gold/contents | ✅ | ✅ | |
-| Bank-slot expansion | ✅ | ❌ | |
+| Bank-slot expansion | ✅ | ✅ | v2: the crafter buys the next expansion at loop start when fewer than 10 slots are free and the bank's gold covers it |
 | Bank cache + reservations | ✅ | ❌ | |
 | Bank-first crafting | ✅ | ✅ | |
 | Autonomous craft progression | ✅ | ✅ | v2 adds the cost-ranked planner |
@@ -340,7 +340,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | GE order missions + REST | ✅ | ❌ | |
 | NPC merchant trading | ✅ | 🟡 | v2 buys craft-only materials and sells unused items at temporary merchants; no one-time purchase registry |
 | Merchant missions + REST | ✅ | 🟡 | v2 has listings + a manual buy command (no general mission queue) |
-| Teleport-potion travel | ✅ | 🟡 | v2 drinks a carried teleport potion when it strictly beats walking (5 s per map, 3 s per use) and restocks 2 of each kind from the bank; brewing them is #21 |
+| Teleport-potion travel | ✅ | 🟡 | v2 drinks a carried teleport potion when it strictly beats walking (5 s per map, 3 s per use); every bank visit keeps 2 of each kind topped up from the bank; brewing them is #21 |
 | Gather → craft → bank production cycle | ✅ | ✅ | |
 
 ### Progression

@@ -11,6 +11,8 @@ import com.tellenn.artifacts.api.model.action.RecyclingItems
 import com.tellenn.artifacts.api.model.action.RecyclingRequest
 import com.tellenn.artifacts.api.model.action.SkillActionData
 import com.tellenn.artifacts.api.model.bank.Bank
+import com.tellenn.artifacts.api.model.bank.BankExpansionActionData
+import com.tellenn.artifacts.api.model.bank.BankExtension
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.DepositWithdrawGoldRequest
@@ -95,12 +97,16 @@ class CraftProgressionServiceTest {
 		catalog: List<Item> = listOf(copperSword, copperRing),
 		initialBag: Map<String, Int> = emptyMap(),
 		refuseMoveTo: GameMap? = null,
+		bankSlots: Int = 100,
+		nextExpansionCost: Int = 0,
 	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
 		val bag = initialBag.toMutableMap()
 		var bankGold = initialGold
 		var carriedGold = 0
+		var slots = bankSlots
+		var expansions = 0
 		val recipes = catalog.filter { it.craft != null }.associate { it.code to it.craft!!.items }
 		val copperRocks = Resource(
 			name = "Copper rocks",
@@ -180,8 +186,23 @@ class CraftProgressionServiceTest {
 				)
 
 				path == "my/bank" -> respond(
-					envelope(Bank.serializer(), Bank(slots = 100, expansions = 0, nextExpansionCost = 0, gold = bankGold)),
+					envelope(
+						Bank.serializer(),
+						Bank(slots = slots, expansions = expansions, nextExpansionCost = nextExpansionCost, gold = bankGold),
+					),
 				)
+
+				path == "my/Renoir/action/bank/buy_expansion" -> {
+					carriedGold -= nextExpansionCost
+					slots += 20
+					expansions += 1
+					respond(
+						envelope(
+							BankExpansionActionData.serializer(),
+							BankExpansionActionData(cooldown(), BankExtension(nextExpansionCost), renoirAt(bag, carriedGold)),
+						),
+					)
+				}
 
 				path == "npcs/items" -> {
 					val code = request.url.parameters["code"]
@@ -871,6 +892,50 @@ class CraftProgressionServiceTest {
 			requests.filter { it.first == "my/Renoir/action/recycling" }
 				.map { json.decodeFromString(RecyclingRequest.serializer(), it.second!!) },
 			"only the piece strictly more than ten levels below the craft level",
+		)
+	}
+
+	@Test
+	fun `a nearly full bank is expanded with the bank's gold at the loop start`() = runTest {
+		val (flow, _, requests) = script(
+			initialBank = mapOf("copper" to 10),
+			initialGold = 1000,
+			bankSlots = 10,
+			nextExpansionCost = 500,
+		)
+
+		flow.work(renoir, emptyList())
+
+		val withdraw = requests.first { it.first == "my/Renoir/action/bank/withdraw/gold" }
+		assertEquals("""{"quantity":500}""", withdraw.second, "the expansion price leaves the bank first")
+		val buy = requests.indexOfFirst { it.first == "my/Renoir/action/bank/buy_expansion" }
+		assertTrue(buy >= 0, "9 free slots (< 10) and 1000 gold: the expansion is bought")
+		assertTrue(requests.indexOf(withdraw) < buy, "the gold is withdrawn before the purchase")
+		assertTrue(
+			buy < requests.indexOfFirst { it.first == "my/Renoir/action/crafting" },
+			"the check runs when the loop starts, before any craft",
+		)
+	}
+
+	@Test
+	fun `a nearly full bank is left alone when the bank cannot pay the expansion`() = runTest {
+		val (flow, _, requests) = script(
+			initialBank = mapOf("copper" to 10),
+			initialGold = 100,
+			bankSlots = 10,
+			nextExpansionCost = 500,
+		)
+
+		flow.work(renoir, emptyList())
+
+		assertTrue(requests.any { it.first == "my/bank" }, "the bank was still checked")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/buy_expansion" }, "100 gold < 500: no purchase")
+		assertEquals(
+			0,
+			requests.count {
+				it.first == "my/Renoir/action/bank/withdraw/gold" && it.second == """{"quantity":500}"""
+			},
+			"no gold is withdrawn for an expansion the bank cannot pay",
 		)
 	}
 

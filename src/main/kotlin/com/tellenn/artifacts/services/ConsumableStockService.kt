@@ -31,9 +31,9 @@ data class FoodRestock(
 /**
  * Keeps a character's consumable stock up from the shared bank:
  *
- * - **teleport potions are travel stock** — banking keeps them in the bag
- *   and tops every kind back up to [TELEPORTS_PER_KIND], so movement (#14)
- *   always has a potion to weigh;
+ * - **teleport potions are travel stock** ([TravelStock]) — a deposit keeps
+ *   up to two of each kind and every bank visit tops them back up (see
+ *   [BankService]), so movement (#14) always has a potion to weigh;
  * - **food is fight stock** (§22 consumes it when recovering) — a fighter on
  *   a fighting task takes the bank's best food before walking to the monster,
  *   when it carries none;
@@ -69,29 +69,14 @@ class ConsumableStockService(
 	private val restockingFood = ConcurrentHashMap<String, Int>()
 
 	/**
-	 * Bank the bag while keeping the teleport potions, then withdraw each
-	 * teleport kind up to [TELEPORTS_PER_KIND] (bank stock allowing, free bag
-	 * slots allowing). A character already carrying more than the target
-	 * keeps the surplus: banking never removes potions. Returns the
-	 * post-withdraw character, parked at the bank.
+	 * Bank the bag while keeping the travel stock: [BankService.depositAll]
+	 * keeps up to two teleport potions of each kind and tops them back up to
+	 * [TravelStock.PER_KIND] from the bank (bank stock and free bag units
+	 * allowing). Kept as the named intent of the task-completion path.
+	 * Returns the post-withdraw character, parked at the bank.
 	 */
-	suspend fun bankAndRestockTeleports(character: Character, depositGold: Boolean = true): Character {
-		val stock = catalog.teleportPotions()
-		var current = bank.depositAll(character, depositGold, keep = stock.keys)
-		if (stock.isEmpty()) return current
-
-		val carried = carriedQuantities(current)
-		val banked = bank.contents()
-		val free = freeSlots(current)
-		val wanted = stock.keys.mapNotNull { code ->
-			val missing = TELEPORTS_PER_KIND - (carried[code] ?: 0)
-			val available = banked[code] ?: 0
-			val quantity = minOf(missing, available)
-			if (quantity > 0) SimpleItem(code, quantity) else null
-		}.take(free)
-		if (wanted.isNotEmpty()) current = bank.withdraw(current, wanted, keep = stock.keys)
-		return current
-	}
+	suspend fun bankAndRestockTeleports(character: Character, depositGold: Boolean = true): Character =
+		bank.depositAll(character, depositGold)
 
 	/**
 	 * Take food for a fighting task: when the character carries none, one stack
@@ -104,7 +89,7 @@ class ConsumableStockService(
 		val food = catalog.food()
 		if (food.isEmpty()) return character
 		if (character.inventory.any { it.isOccupied && it.code in food }) return character
-		if (freeSlots(character) <= 0) return character
+		if (InventoryFill.freeSlots(character) <= 0) return character
 		val banked = bank.contents()
 		val best = food.values
 			.filter { (banked[it.item.code] ?: 0) > 0 }
@@ -226,19 +211,7 @@ class ConsumableStockService(
 		return level >= (recipe.level ?: 0)
 	}
 
-	/** Carried quantity per item code (stacks merged). */
-	private fun carriedQuantities(character: Character): Map<String, Int> =
-		character.inventory.filter { it.isOccupied }
-			.groupBy({ it.code }, { it.quantity })
-			.mapValues { (_, quantities) -> quantities.sum() }
-
-	/** Free inventory units (the bag is counted in item units, as everywhere else). */
-	private fun freeSlots(character: Character): Int = InventoryFill.freeSlots(character)
-
 	companion object {
-		/** Teleport potions of each kind a character keeps for travel. */
-		const val TELEPORTS_PER_KIND = 2
-
 		/** Units of the best food taken for one fighting task. */
 		const val FOOD_TARGET = 10
 

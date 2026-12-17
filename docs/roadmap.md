@@ -1030,12 +1030,14 @@ production `GameConsumableCatalog` scans the item catalog once (consumable and
 utility types) and caches code → destination, and the inert `Empty` source
 keeps movement working (it just walks) where travel isn't the subject.
 
-**Travel stock (landed).** The fighter's task cycle keeps potions on the
-character instead of banking them: when a task completes, `ConsumableStockService`
-banks the bag with the teleport potions kept, then tops every teleport kind
-back up to 2 from the bank (bank stock and free bag slots allowing). A
-surplus is never deposited. Gathering and crafting roles still bank their
-whole bag on their normal trips.
+**Travel stock (landed).** Every bank visit tops the travel stock up:
+`BankService` keeps up to 2 teleport potions of each kind in the bag (the
+surplus feeds the shared bank reserve) and, after every mutating bank call,
+withdraws what is missing back to 2 from the bank (bank stock and free bag
+units allowing) — any passage at a bank leaves the character ready to
+teleport, not only the task-completion one.
+`ConsumableStockService.bankAndRestockTeleports` is the named intent of the
+fighter's task cycle, a thin alias for the same deposit.
 
 Decisions:
 - **Seconds, not cells** — time is the currency of the trade-off, and 5 s per

@@ -5,6 +5,8 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.bank.BankExpansionActionData
+import com.tellenn.artifacts.api.model.bank.BankExtension
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.Gold
@@ -68,6 +70,32 @@ class BankServiceTest {
 							BankGoldActionData(
 								cooldown = cooldown(),
 								bank = Gold(quantity = 200),
+								character = sampleCharacter(name = "Kepo", inventory = emptyList(), gold = 0),
+							),
+						),
+					),
+				)
+
+				"my/Kepo/action/bank/withdraw/gold" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(BankGoldActionData.serializer()),
+						GameEnvelope(
+							BankGoldActionData(
+								cooldown = cooldown(),
+								bank = Gold(quantity = 0),
+								character = sampleCharacter(name = "Kepo", inventory = emptyList(), gold = 500),
+							),
+						),
+					),
+				)
+
+				"my/Kepo/action/bank/buy_expansion" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(BankExpansionActionData.serializer()),
+						GameEnvelope(
+							BankExpansionActionData(
+								cooldown = cooldown(),
+								transaction = BankExtension(price = 500),
 								character = sampleCharacter(name = "Kepo", inventory = emptyList(), gold = 0),
 							),
 						),
@@ -278,6 +306,23 @@ class BankServiceTest {
 			}
 		}
 		return GameApi(GameApiConfig(), GameApiHttp(GameApiConfig(), json, HttpClient(engine)))
+	}
+
+	@Test
+	fun `buying an expansion withdraws its price first, then buys at the bank`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val state = RecordingBankState()
+
+		val after = BankService(gameApi, state).buyExpansion(sampleCharacter(name = "Kepo"), 500)
+
+		assertEquals(
+			listOf("my/Kepo/action/bank/withdraw/gold", "my/Kepo/action/bank/buy_expansion"),
+			requests.map { it.second },
+			"the price must leave the bank before the purchase",
+		)
+		assertEquals("""{"quantity":500}""", requests[0].third)
+		assertEquals(listOf(emptyList<SimpleItem>() to 500), state.withdrawals, "the local state follows the gold out")
+		assertEquals("Kepo", after.name)
 	}
 
 	@Test

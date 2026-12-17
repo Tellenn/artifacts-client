@@ -195,7 +195,7 @@ class ConsumableStockServiceTest {
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
-		val service = ConsumableStockService(BankService(gameApi, PassthroughBankState(gameApi)), MovementService(gameApi, emptyWorld()), catalog)
+		val service = ConsumableStockService(BankService(gameApi, PassthroughBankState(gameApi), catalog), MovementService(gameApi, emptyWorld()), catalog)
 		return service to requests
 	}
 
@@ -243,7 +243,7 @@ class ConsumableStockServiceTest {
 	}
 
 	@Test
-	fun `a surplus of a teleport kind is kept, never deposited`() = runTest {
+	fun `the surplus beyond two of a teleport kind is banked, two stay for travel`() = runTest {
 		val character = sampleCharacter(
 			name = "Cloud", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId,
 			inventory = inventory("recall_potion" to 4),
@@ -252,8 +252,30 @@ class ConsumableStockServiceTest {
 
 		val after = service.bankAndRestockTeleports(character)
 
-		assertEquals(4, after.holding().getValue("recall_potion"), "banking never removes potions")
-		assertEquals(emptyList(), requests.filter { it.first.endsWith("deposit/item") || it.first.endsWith("withdraw/item") })
+		assertEquals(2, after.holding().getValue("recall_potion"), "two potions stay for travel")
+		assertEquals(
+			listOf(SimpleItem("recall_potion", 2)),
+			requests.bodyOf("my/Cloud/action/bank/deposit/item"),
+			"the surplus feeds the shared bank reserve",
+		)
+		assertEquals(emptyList(), requests.filter { it.first.endsWith("withdraw/item") })
+	}
+
+	@Test
+	fun `any bank visit tops the travel stock up, not only the task-completion path`() = runTest {
+		val character = sampleCharacter(
+			name = "Cloud", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId,
+			inventory = inventory("copper" to 5),
+		)
+		val (service, _) = script(
+			character,
+			startBank = mapOf("recall_potion" to 10, "apple" to 5),
+			catalog = catalog(recall(), apple()),
+		)
+
+		val after = service.provisionFood(character)
+
+		assertEquals(2, after.holding().getValue("recall_potion"), "a food withdrawal restocks the travel stock too")
 	}
 
 	@Test

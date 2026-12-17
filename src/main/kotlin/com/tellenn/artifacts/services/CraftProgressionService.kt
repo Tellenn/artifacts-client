@@ -84,7 +84,8 @@ class CraftProgressionService(
 
 	/** One complete crafter pass; returns the post-bank character and whether the pass did any work. */
 	suspend fun work(crafter: Character, crew: List<Character>): CraftPassOutcome {
-		val cleared = recycleObsoleteGear(crafter)
+		val supplied = expandBankWhenNearlyFull(crafter)
+		val cleared = recycleObsoleteGear(supplied)
 		val geared = craftGearNeeds(cleared.character, crew)
 		val ground = grind(geared.character)
 		return CraftPassOutcome(
@@ -129,6 +130,33 @@ class CraftProgressionService(
 	 */
 	override suspend fun craft(character: Character, itemCode: String, quantity: Int): Character? =
 		craftWithMaterials(character, itemCode, quantity, allowGather = true)
+
+	/**
+	 * Loop start (before part 0): keep the bank from filling up. When fewer
+	 * than [BANK_FREE_SLOTS] bank slots are free and the bank's gold can pay
+	 * the next expansion, the price is withdrawn and the expansion bought
+	 * (20 more slots). Never counts as the pass's work: the rest of the loop
+	 * still runs. Returns the post-purchase character, or [crafter] untouched.
+	 */
+	private suspend fun expandBankWhenNearlyFull(crafter: Character): Character {
+		val details = bank.details()
+		val occupied = bank.contents().values.count { it > 0 }
+		val free = details.slots - occupied
+		if (free >= BANK_FREE_SLOTS) return crafter
+		if (details.gold < details.nextExpansionCost) {
+			log.info(
+				"{}: the bank has {} free slot(s) but {} gold < {} for the next expansion — skipping.",
+				crafter.name, free, details.gold, details.nextExpansionCost,
+			)
+			return crafter
+		}
+		log.info(
+			"{}: the bank has {} free slot(s) — buying an expansion for {} gold.",
+			crafter.name, free, details.nextExpansionCost,
+		)
+		val atBank = movement.moveToNearest(crafter, MapContentType.BANK)
+		return bank.buyExpansion(atBank, details.nextExpansionCost)
+	}
 
 	/**
 	 * Part 0 (loop start): recycle the bank's obsolete equipment.
@@ -589,6 +617,9 @@ class CraftProgressionService(
 		inventory.filter { it.code == code }.sumOf { it.quantity }
 
 	companion object {
+		/** Free bank slots below which the next bank expansion is bought (when the bank can pay). */
+		private const val BANK_FREE_SLOTS = 10
+
 		/** How many grind recipes (best-first) are attempted when materials run out entirely. */
 		private const val GRIND_ATTEMPTS = 3
 

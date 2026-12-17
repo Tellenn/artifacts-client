@@ -383,9 +383,9 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   types) and caches code → destination; `Empty` is the inert source (movement
   just walks).
   Only the inventory is travel stock (equipped utility potions are a combat
-  loadout). `ConsumableStockService` keeps it stocked: banking keeps the
-  carried potions and tops each kind back to 2 from the bank; the bank reserve
-  itself is the [PotionStock](#potion--potionstock-bank-reserve) (#21).
+  loadout). `BankService` keeps it stocked: no deposit takes more than 2 of
+  each kind and every bank visit tops them back up from the bank; the bank
+  reserve itself is the [PotionStock](#potion--potionstock-bank-reserve) (#21).
 - **Status:** pinned for movement v1 (roadmap #14).
 
 ## Food (fight stock)
