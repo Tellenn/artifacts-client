@@ -6,6 +6,27 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 — The hunting miner idled 10 minutes per pass on a full bag (fight 497)
+
+- **Symptom:** Tellenn (MINER) hunted to catch up ("9 level(s) behind the
+  crafter (character level 5 vs 14)") but the report showed him `Au repos`
+  most of the time, stuck at level 5-6: `POST my/Tellenn/action/fight` →
+  `497 The character's inventory is full.` every 10 minutes (7 times in one
+  hour in `api_errors`).
+- **Root cause:** the task cycle fought until the task was done without ever
+  unloading the bag during a whole task pass (only the bounded training path
+  banked after a fight). Fight loot filled the bag; the next fight was
+  refused with 497; the pass failed and `JobEngine` slept its 10-minute retry
+  with the bag still full, so every retry failed identically and the hunt
+  never progressed.
+- **Fix:** `TaskManagementService.fightTask` banks before a fight whenever
+  the bag reached the shared unload threshold (`InventoryFill.isNearFull`):
+  walk to the nearest bank, `depositAll`, walk back to the task monster, task
+  kept. The fighter's task cycle uses the same path.
+- **Regression test:** `TaskManagementServiceTest` "a bag that fills mid-task
+  is banked before the next fight" (the scripted fight on the full bag is the
+  game's 497).
+
 ## 2026-12-17 — The crafter looped on a 496 move to the achievement-gated tasks trader, task empty
 
 - **Symptom:** Renoir (CRAFTER) showed an empty task and idled 10 minutes at a

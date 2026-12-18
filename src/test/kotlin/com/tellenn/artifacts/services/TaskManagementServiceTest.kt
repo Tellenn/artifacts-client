@@ -487,6 +487,43 @@ class TaskManagementServiceTest {
 		assertEquals(done, service.fightTask(atStart))
 	}
 
+	@Test
+	fun `a bag that fills mid-task is banked before the next fight`() = runTest {
+		val movement = mock(MovementService::class.java)
+		val combat = mock(CombatService::class.java)
+		val bankService = mock(BankService::class.java)
+		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), bankService)
+
+		// A full bag at the unload threshold: 20 units of a 20-unit bag.
+		val fullBag = listOf(InventorySlot(slot = 0, code = "chicken_wing", quantity = 20))
+		val atStart = sampleCharacter(name = "Cloud", inventory = fullBag).copy(
+			task = "chicken",
+			taskType = "monsters",
+			taskProgress = 0,
+			taskTotal = 2,
+			hp = 100,
+			maxHp = 100,
+		)
+		val atMonster = atStart.copy(mapId = monsterTile.mapId)
+		val atBank = atStart.copy(mapId = bank.mapId)
+		val emptiedAtBank = atBank.copy(inventory = emptyList())
+		val backAtMonster = atMonster.copy(inventory = emptyList())
+		val progressed = backAtMonster.copy(taskProgress = 1)
+		val done = progressed.copy(taskProgress = 2)
+
+		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		doReturn(atBank).`when`(movement).moveToNearest(atMonster, MapContentType.BANK, null)
+		doReturn(emptiedAtBank).`when`(bankService).depositAll(atBank)
+		doReturn(backAtMonster).`when`(movement).moveToNearest(emptiedAtBank, "chicken")
+		// The live symptom: the game refuses a fight on a full bag.
+		doThrow(GameApiException(497, GameError(497, "The character's inventory is full.")))
+			.`when`(combat).fight(atMonster)
+		doReturn(progressed).`when`(combat).fight(backAtMonster)
+		doReturn(done).`when`(combat).fight(progressed)
+
+		assertEquals(done, service.fightTask(atStart))
+	}
+
 	// --- fixtures ---
 
 	/** The scripted fighter: strong enough to beat the chicken in simulation. */

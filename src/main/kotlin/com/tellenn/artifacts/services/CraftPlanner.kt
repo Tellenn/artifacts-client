@@ -123,6 +123,18 @@ class CraftPlanner(
 	)
 
 	/**
+	 * The crafter's leveling priority inside a five-level bracket: weapons,
+	 * then armor (gearcrafting), then jewelry. The owner's rule, pinned by
+	 * his examples: w15/a12/j12 levels armor (the 12 bracket before the 15),
+	 * w12/a11/j10 levels weapons (all in one bracket, priority decides).
+	 */
+	private val craftPriority = listOf(
+		CraftSkill.WEAPONCRAFTING,
+		CraftSkill.GEARCRAFTING,
+		CraftSkill.JEWELRYCRAFTING,
+	)
+
+	/**
 	 * The bank's gear stock (part 1): one copy of every equipment item the
 	 * crafter can make **around his craft level** ([craftLevelWindow] on the
 	 * recipe's skill), minus what the crew already owns (bank stock plus what
@@ -199,24 +211,41 @@ class CraftPlanner(
 
 	/**
 	 * The grind ranking (part 2): every recipe of the three skills the
-	 * crafter can make with positive XP. The **lowest crafting skill comes
-	 * first** (it is the crew's bottleneck, the same level [CraftingBenchmark]
-	 * watches), then XP per estimated second within a skill decides: the craft
-	 * cooldown plus each material unit's acquisition time, so a chicken wing is
-	 * pricier than a copper bar, and the ranking knows it.
+	 * crafter can make with positive XP. The **lowest five-level bracket
+	 * comes first** (`skillLevel / 5`: keep the three crafts within one
+	 * bracket before pushing any of them further), then the [craftPriority]
+	 * order inside a bracket (weapons, armor, jewelry), then XP per estimated
+	 * second: the craft cooldown plus each material unit's acquisition time,
+	 * so a chicken wing is pricier than a copper bar, and the ranking knows it.
 	 */
-	suspend fun grindChoices(crafter: Character): List<GrindCandidate> = grindChoices(crafter, skills)
+	suspend fun grindChoices(crafter: Character): List<GrindCandidate> =
+		grindChoices(crafter, skills, priority = craftPriority)
 
 	/**
-	 * The same ranking for any [skills] of a character: the alchemist's
-	 * cooking and alchemy leveling (#21) reuses it, one skill at a time.
+	 * The same ranking for any [skills] of a character, balanced on the exact
+	 * skill level (the lowest comes first): the alchemist's cooking and
+	 * alchemy leveling (#21) reuses it, one skill at a time.
 	 */
 	suspend fun grindChoices(character: Character, skills: List<CraftSkill>): List<GrindCandidate> =
+		grindChoices(character, skills, priority = emptyList())
+
+	private suspend fun grindChoices(
+		character: Character,
+		skills: List<CraftSkill>,
+		priority: List<CraftSkill>,
+	): List<GrindCandidate> =
 		catalog(skills)
 			.filter { craftableBy(character, it) }
 			.mapNotNull { ranked(character, it) }
-			// The lowest skill is the bottleneck: level it before the richer ones.
-			.sortedWith(compareBy<Ranked> { it.skillLevel }.thenByDescending { it.candidate.xpPerSecond })
+			.sortedWith(
+				if (priority.isEmpty()) {
+					compareBy<Ranked> { it.skillLevel }.thenByDescending { it.candidate.xpPerSecond }
+				} else {
+					compareBy<Ranked> { it.skillLevel / 5 }
+						.thenBy { priority.indexOf(it.skill).let { index -> if (index < 0) priority.size else index } }
+						.thenByDescending { it.candidate.xpPerSecond }
+				},
+			)
 			.map { it.candidate }
 
 	/**
@@ -265,8 +294,8 @@ class CraftPlanner(
 			.sortedByDescending { it.candidate.xpPerSecond }
 			.map { it.candidate }
 
-	/** One recipe of the ranking: the candidate and the crafter's level in its skill. */
-	private data class Ranked(val candidate: GrindCandidate, val skillLevel: Int)
+	/** One recipe of the ranking: the candidate, its skill and the crafter's level in it. */
+	private data class Ranked(val candidate: GrindCandidate, val skill: CraftSkill, val skillLevel: Int)
 
 	/** Rank one craftable recipe for [character], or null when it grants no XP. */
 	private suspend fun ranked(character: Character, item: Item): Ranked? {
@@ -278,7 +307,7 @@ class CraftPlanner(
 		val seconds = CRAFT_SECONDS + recipe.items.sumOf {
 			it.quantity * costs.secondsPerUnit(it.code)
 		}
-		return Ranked(GrindCandidate(item.code, xp, seconds), character.skillLevel(skill))
+		return Ranked(GrindCandidate(item.code, xp, seconds), skill, character.skillLevel(skill))
 	}
 
 	/** Recipe skills per material code, cached: the catalog is static per process. */

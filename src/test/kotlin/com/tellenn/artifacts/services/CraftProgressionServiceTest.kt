@@ -122,11 +122,14 @@ class CraftProgressionServiceTest {
 			requests += path to body
 			when {
 				path == "items" -> {
-					// The catalog scan may filter by material (the cooking policy
-					// checks who else uses an ingredient); other filters are ignored.
+					// The catalog scan filters by skill (the grind catalog) and by
+					// material (the cooking policy checks who else uses an
+					// ingredient); other filters are ignored.
 					val material = request.url.parameters["craft_material"]
+					val skill = request.url.parameters["craft_skill"]
 					val matching = catalog.filter { item ->
-						material == null || item.craft?.items?.any { it.code == material } == true
+						(material == null || item.craft?.items?.any { it.code == material } == true) &&
+							(skill == null || item.craft?.skill?.wireName == skill)
 					}
 					respond(
 						json.encodeToString(
@@ -426,18 +429,26 @@ class CraftProgressionServiceTest {
 		assertTrue(outcome.worked, "crafts happened this pass")
 
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
-		assertEquals(11, crafts.size, "1 gear sword + 10 craft-and-recycle cycles (the per-pass cap)")
+		assertEquals(
+			14,
+			crafts.size,
+			"1 gear sword + 3 sword cycles (the bank runs dry) + 10 ring cycles (the per-pass cap)",
+		)
 
-		// Gear first: the very first craft is the sword, and gear is kept.
+		// Gear first: the very first craft is the sword.
 		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "the gear craft precedes all grinding")
 		val recycles = requests.filter { it.first == "my/Renoir/action/recycling" }
-		assertEquals(10, recycles.size, "every leveling craft is recycled")
-		assertTrue(recycles.none { it.second!!.contains("copper_sword") }, "the crew's gear is kept, never recycled")
+		assertEquals(13, recycles.size, "every leveling craft is recycled")
+		assertEquals(
+			10,
+			recycles.count { it.second!!.contains("copper_ring") },
+			"the ring returns its copper, so it feeds itself to the cap",
+		)
 
-		// The recycled rings return their copper: the bank never dries, so the
-		// pass ends at the cap instead of delegating a top-up.
-		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: recycling keeps the recipe fed")
-		assertEquals(emptyList(), bus.queue(), "nothing delegated: the materials never ran out")
+		// The sword grind drains the bank first; its top-up is delegated (a
+		// miner exists), never self-gathered.
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: the crew produces copper")
+		assertEquals(1, bus.queue().size, "the sword top-up waits on the crew")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: enhanced buys nothing on a 1-unit recipe")
 	}
 
@@ -664,9 +675,9 @@ class CraftProgressionServiceTest {
 
 		flow.work(renoir, crew)
 
-		assertEquals(4, requests.count { it.first == "my/Renoir/action/gathering" }, "3 copper for the sword + 1 for the grind's ring — all gathered by Renoir himself")
+		assertEquals(6, requests.count { it.first == "my/Renoir/action/gathering" }, "3 copper for the gear sword + 3 for the grind's sword top-up — all gathered by Renoir himself")
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
-		assertEquals(2, crafts.size, "the sword from self-gathered copper, then one grind ring")
+		assertEquals(2, crafts.size, "the gear sword from self-gathered copper, then one grind sword")
 		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "gear first, grind second")
 		assertTrue(
 			requests.indexOfFirst { it.first == "my/Renoir/action/gathering" } <

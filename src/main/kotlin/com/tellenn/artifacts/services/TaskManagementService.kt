@@ -37,7 +37,9 @@ val TaskType.wireName: String
  *     ([ConsumableStockService]), then walk to the monster's tile and fight
  *     until the task is done. Before every fight: below [REST_HP_RATIO] of
  *     max HP the character recovers first ([CombatService.recover] eats
- *     carried food, rests for the remainder);
+ *     carried food, rests for the remainder), and a bag at the unload
+ *     threshold ([InventoryFill]) is banked first (the loot of the fights
+ *     fills it, and the game refuses a fight on a full bag with 497);
  *  4. **collect + bank** — walk back to the monsters tasks master, complete the task,
  *     then bank everything (loot, rewards) except the teleport potions,
  *     which are restocked to [TravelStock.PER_KIND] of each kind for the
@@ -199,6 +201,7 @@ class TaskManagementService(
 		var fights = 0
 		while (current.taskProgress < current.taskTotal && fights < maxFights) {
 			current = restIfWounded(current)
+			current = unloadIfNearFull(current)
 			current = try {
 				combat.fight(current)
 			} catch (failure: GameApiException) {
@@ -209,6 +212,25 @@ class TaskManagementService(
 			fights++
 		}
 		return current
+	}
+
+	/**
+	 * Bank the bag before a fight when it reached the unload threshold
+	 * ([InventoryFill]): a fight's loot fills it, and the game refuses a
+	 * fight on a full bag with 497 "inventory is full" — which used to fail
+	 * the whole pass and idle the character for the 10-minute retry, bag
+	 * still full, forever. The task is kept and the character walks back to
+	 * its monster afterwards.
+	 */
+	private suspend fun unloadIfNearFull(character: Character): Character {
+		if (!InventoryFill.isNearFull(character)) return character
+		log.info(
+			"{}'s bag is full ({} units) mid-task — banking before the next fight.",
+			character.name, InventoryFill.occupied(character),
+		)
+		var current = movement.moveToNearest(character, MapContentType.BANK)
+		current = bank.depositAll(current)
+		return movement.moveToNearest(current, contentCode = current.task)
 	}
 
 	/**

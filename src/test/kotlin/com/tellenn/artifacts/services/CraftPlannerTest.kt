@@ -293,24 +293,66 @@ class CraftPlannerTest {
 	}
 
 	@Test
-	fun `grind choices rank by xp per estimated second`() = runTest {
-		val choices = planner(gameApi()).grindChoices(renoir)
+	fun `grind choices rank by xp per estimated second inside a skill`() = runTest {
+		val cheapSword = item(
+			"cheap_sword",
+			type = "weapon",
+			level = 1,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val api = gameApi(
+			catalog = defaultCatalog + mapOf("weaponcrafting" to listOf(cheapSword, copperSword)),
+		)
 
-		// The ring: 1 copper (30s) + 5s craft → 38 XP over 35s = 1.09 XP/s.
-		// The sword: 3 copper (90s) + 5s → 49 XP over 95s = 0.52 XP/s.
-		// The iron sword is excluded: its recipe needs weaponcrafting 5.
+		val choices = planner(api).grindChoices(renoir)
+
+		// The cheap sword: 1 copper (30s) + 5s craft → 38 XP over 35s = 1.09 XP/s.
+		// The heavy sword: 3 copper (90s) + 5s → 49 XP over 95s = 0.52 XP/s.
 		assertEquals(
 			listOf(
-				GrindCandidate(code = "copper_ring", xpPerCraft = 38, secondsPerCraft = 35.0),
+				GrindCandidate(code = "cheap_sword", xpPerCraft = 38, secondsPerCraft = 35.0),
 				GrindCandidate(code = "copper_sword", xpPerCraft = 49, secondsPerCraft = 95.0),
 			),
-			choices,
-			"the cheap recipe beats the material-heavy one per second — that is the whole point",
+			choices.take(2),
+			"inside a skill, the cheap recipe beats the material-heavy one per second",
 		)
 	}
 
 	@Test
-	fun `the lowest crafting skill is ground first, whatever its xp per second`() = runTest {
+	fun `the crafter keeps the three skills in one bracket, weapons then armor then jewelry`() = runTest {
+		// Level 10 recipes: craftable at 10+, and within ten levels of 12-15
+		// so the XP penalty never zeroes them.
+		fun recipe(code: String, type: String, skill: CraftSkill) = item(
+			code,
+			type = type,
+			level = 1,
+			craft = Craft(skill = skill, level = 10, items = listOf(SimpleItem("copper", 1))),
+		)
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(recipe("a_sword", "weapon", CraftSkill.WEAPONCRAFTING)),
+				"gearcrafting" to listOf(recipe("z_armor", "body_armor", CraftSkill.GEARCRAFTING)),
+				"jewelrycrafting" to listOf(recipe("m_ring", "ring", CraftSkill.JEWELRYCRAFTING)),
+			),
+		)
+		val planner = planner(api)
+
+		assertEquals(
+			"z_armor",
+			planner.grindChoices(renoir.copy(weaponcraftingLevel = 15, gearcraftingLevel = 12, jewelrycraftingLevel = 12))
+				.first().code,
+			"w15/a12/j12: the 12 bracket is leveled before the 15, armor before jewelry",
+		)
+		assertEquals(
+			"a_sword",
+			planner.grindChoices(renoir.copy(weaponcraftingLevel = 12, gearcraftingLevel = 11, jewelrycraftingLevel = 10))
+				.first().code,
+			"w12/a11/j10: one bracket, so the weapon priority decides",
+		)
+	}
+
+	@Test
+	fun `a crafting skill a whole bracket behind is ground first, whatever its xp per second`() = runTest {
 		val cheapSword = item(
 			code = "cheap_sword",
 			type = "weapon",
