@@ -10,6 +10,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.BattleSimulator
 import com.tellenn.artifacts.simulation.GearEffects
+import com.tellenn.artifacts.simulation.GearLoadout
 import com.tellenn.artifacts.simulation.SimulationReport
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -72,20 +73,21 @@ class TaskGearService(
 		val slot: ItemSlot,
 		val type: String,
 		val worn: (Character) -> String,
-	)
+	) {
+		/** Artifacts are unique per character: three slots, each a different artifact. */
+		val unique: Boolean get() = GearLoadout.isUnique(type)
+	}
 
-	/** The gear slots we dress (equipment only — utilities and bags are not gear choices here). */
-	private val slots: List<GearSlot> = listOf(
-		GearSlot(ItemSlot.WEAPON, "weapon") { it.weaponSlot },
-		GearSlot(ItemSlot.SHIELD, "shield") { it.shieldSlot },
-		GearSlot(ItemSlot.HELMET, "helmet") { it.helmetSlot },
-		GearSlot(ItemSlot.BODY_ARMOR, "body_armor") { it.bodyArmorSlot },
-		GearSlot(ItemSlot.LEG_ARMOR, "leg_armor") { it.legArmorSlot },
-		GearSlot(ItemSlot.BOOTS, "boots") { it.bootsSlot },
-		GearSlot(ItemSlot.RING1, "ring") { it.ring1Slot },
-		GearSlot(ItemSlot.RING2, "ring") { it.ring2Slot },
-		GearSlot(ItemSlot.AMULET, "amulet") { it.amuletSlot },
-	)
+	/**
+	 * The gear slots we dress, from the shared loadout seam: every slot except
+	 * the rune (a combat ability, not a gear choice here). Utilities and bags
+	 * are not gear choices either.
+	 */
+	private val slots: List<GearSlot> = GearLoadout.SLOTS
+		.filterKeys { it != "rune" }
+		.map { (wire, type) ->
+			GearSlot(ItemSlot.valueOf(wire.uppercase()), type) { character -> GearLoadout.wornCode(character, wire) }
+		}
 
 	/** Dress [character] in the bank's best wisdom gear; a no-op when nothing beats what is worn. */
 	suspend fun equipWisdomGear(character: Character): Character =
@@ -159,13 +161,17 @@ class TaskGearService(
 	 * is worn (ties keep the worn gear — no churn), equippable (item level
 	 * ≤ character level), within stock: a code already taken by an earlier
 	 * slot counts against the bank stock, so the second ring slot falls
-	 * back to the next-best ring or keeps what is worn.
+	 * back to the next-best ring or keeps what is worn. A unique item
+	 * (artifact) is claimed at most once per character whatever the stock,
+	 * and one already worn counts as taken.
 	 */
 	private suspend fun bestGear(character: Character, score: (Item) -> Int): Map<ItemSlot, String> {
 		val stock = bank.contents()
 		val bankItems = stock.keys.associateWith { equipment.item(it) }
 		val wornItems = wornCodes(character).associateWith { equipment.item(it) }
 		val used = mutableMapOf<String, Int>()
+		// A unique item worn anywhere is taken for the whole pass: the game rejects a second copy.
+		val taken = wornItems.values.filter { GearLoadout.isUnique(it.type) }.map { it.code }.toMutableSet()
 
 		val choice = linkedMapOf<ItemSlot, String>()
 		for (slot in slots) {
@@ -174,10 +180,12 @@ class TaskGearService(
 			val best = bankItems.values
 				.filter { it.type == slot.type && it.level <= character.level }
 				.filter { stock.getValue(it.code) - (used[it.code] ?: 0) > 0 }
-				.maxByOrNull { score(it) }
+				.filter { !slot.unique || it.code !in taken }
+				.maxWithOrNull(compareBy<Item> { score(it) }.thenByDescending { it.code })
 				?: continue
 			if (score(best) > wornScore) {
 				used.merge(best.code, 1, Int::plus)
+				if (slot.unique) taken += best.code
 				choice[slot.slot] = best.code
 			}
 		}

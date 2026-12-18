@@ -1583,3 +1583,30 @@ Landed: `simulation/GearLoadout`, the loadout block of `SimulationView`,
 `pilot/ManualTaskService` and `engine/InterCharacterBus.releaseGoal`, and the
 front's `GearEditor` / `AdvisorPanel` / `RecipeTooltip` wired into
 `SimulationForm`.
+
+## 26. Artifact-aware gearer
+
+**Status:** done
+
+The gearer now dresses the three artifact slots like any other gear slot:
+wisdom passes wear the bank's best wisdom artifacts (crafting and gathering XP
+scale with wisdom), and the fighter's wisdom/combat sets include them, still
+arbitrated by the simulator. Artifacts are unique per character: the same
+artifact never fills two slots, however many copies the bank holds. The full
+specification lives in `specs/004-artifact-aware-gearer/`.
+
+Decisions:
+- **Uniqueness is a per-character cap of one, not a stock count**: the game
+  allows three artifact slots, each a different artifact; bank quantity is
+  availability, not permission.
+- **A worn artifact is taken for the whole pass**: the game rejects a second
+  equip, so the pass never withdraws a duplicate.
+- **The slot table comes from `GearLoadout`**: one declaration of the artifact
+  triad, shared with the simulation and the plan.
+- **The wisdom-vs-combat rule is unchanged**: artifacts are just more gear for
+  the existing gate (≥90% and no slower).
+- **The plan obeys the same cap**: an artifact is never `best` in two slots
+  (logged in `docs/bugs.md`), and the advisor keeps its one-artifact slot group.
+
+Landed: `TaskGearService` artifact slots and unique-aware assignment,
+`GearLoadout.isUnique`, `GearPlanService`'s cap, with their tests.

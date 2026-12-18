@@ -6,6 +6,7 @@ import com.tellenn.artifacts.support.sampleCharacter
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -39,6 +40,13 @@ class GearLoadoutTest {
 		)
 		assertEquals("ring", GearLoadout.SLOTS.getValue("ring2"))
 		assertEquals("artifact", GearLoadout.SLOTS.getValue("artifact3"))
+	}
+
+	@Test
+	fun `artifacts are unique per character, other gear types are not`() {
+		assertTrue(GearLoadout.isUnique("artifact"))
+		assertFalse(GearLoadout.isUnique("ring"))
+		assertFalse(GearLoadout.isUnique("weapon"))
 	}
 
 	@Test

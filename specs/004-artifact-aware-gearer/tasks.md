@@ -27,8 +27,8 @@ description: "Task list for the artifact-aware gearer"
 
 **Purpose**: Establish the reference state before touching code.
 
-- [ ] T001 Run `./mvnw test` from the repository root (`pom.xml`) and record the pre-change baseline (the working tree carries feature 003's in-progress changes, so note any pre-existing failure instead of assuming green).
-- [ ] T002 [P] Read the feature design set: `specs/004-artifact-aware-gearer/{spec.md,plan.md,research.md,data-model.md,contracts/gearer.md,contracts/gear-plan-api.md,quickstart.md}`, plus `AGENTS.md`'s recurring bug classes and the current `TaskGearService`, `GearPlanService` and `GearLoadout` sources.
+- [X] T001 Run `./mvnw test` from the repository root (`pom.xml`) and record the pre-change baseline (the working tree carries feature 003's in-progress changes, so note any pre-existing failure instead of assuming green).
+- [X] T002 [P] Read the feature design set: `specs/004-artifact-aware-gearer/{spec.md,plan.md,research.md,data-model.md,contracts/gearer.md,contracts/gear-plan-api.md,quickstart.md}`, plus `AGENTS.md`'s recurring bug classes and the current `TaskGearService`, `GearPlanService` and `GearLoadout` sources.
 
 ---
 
@@ -38,8 +38,8 @@ description: "Task list for the artifact-aware gearer"
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T003 Add `isUnique(type: String): Boolean` (true for `artifact`) beside `GearLoadout.SLOTS` in `src/main/kotlin/com/tellenn/artifacts/simulation/GearLoadout.kt` (data-model.md: `GearSlot.unique`).
-- [ ] T004 [P] Pin the rule in `src/test/kotlin/com/tellenn/artifacts/simulation/GearLoadoutTest.kt`: `artifact` is unique, `ring` / `weapon` / `utility` are not.
+- [X] T003 Add `isUnique(type: String): Boolean` (true for `artifact`) beside `GearLoadout.SLOTS` in `src/main/kotlin/com/tellenn/artifacts/simulation/GearLoadout.kt` (data-model.md: `GearSlot.unique`).
+- [X] T004 [P] Pin the rule in `src/test/kotlin/com/tellenn/artifacts/simulation/GearLoadoutTest.kt`: `artifact` is unique, `ring` / `weapon` / `utility` are not.
 
 **Checkpoint**: Foundation ready - user stories can now begin.
 
@@ -55,14 +55,14 @@ description: "Task list for the artifact-aware gearer"
 
 > **NOTE: Write these tests FIRST, ensure they FAIL before implementation**
 
-- [ ] T005 [US1] Write the failing artifact wisdom cases in `src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`: two distinct artifacts equipped once each (data-model.md: `Artifact.code`, `Artifact.type`); three copies of one artifact → one equip and a one-unit withdraw (data-model.md: `BankStock`); a worn artifact never equipped in another slot (data-model.md: `GearChoice` invariant 3); an artifact above the character's level skipped (data-model.md: `Artifact.level`); no improving artifact → full no-op (one bank read, no action).
+- [X] T005 [US1] Write the failing artifact wisdom cases in `src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`: two distinct artifacts equipped once each (data-model.md: `Artifact.code`, `Artifact.type`); three copies of one artifact → one equip and a one-unit withdraw (data-model.md: `BankStock`); a worn artifact never equipped in another slot (data-model.md: `GearChoice` invariant 3); an artifact above the character's level skipped (data-model.md: `Artifact.level`); no improving artifact → full no-op (one bank read, no action).
 
 ### Implementation for User Story 1
 
-- [ ] T006 [US1] Derive `TaskGearService.slots` from `GearLoadout.SLOTS` minus `rune` (wire name → `ItemSlot`, worn code via `GearLoadout.wornCode`, `unique = GearLoadout.isUnique(type)`), preserving the current slot order, in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` (data-model.md: `GearSlot.slot`, `GearSlot.type`, `GearSlot.worn`).
-- [ ] T007 [US1] Implement uniqueness-aware assignment in `bestGear` in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt`: initialize the taken set with every worn artifact code, cap a unique code at one claim regardless of stock, score through `GearScoring` (data-model.md: `Artifact.effects`), and resolve equal scores deterministically by code ascending (data-model.md: `GearChoice` invariants 1–6).
-- [ ] T008 [US1] Verify the equip trip and logging in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` against `contracts/gearer.md` (one withdraw grouping with one unit per artifact, one equip entry per slot, replaced artifacts deposited in the same trip, one log line naming each slot; data-model.md: `Gear pass lifecycle`); adjust the log line only if it omits artifact slots.
-- [ ] T009 [US1] Run `./mvnw test -Dtest=TaskGearServiceTest` (`src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`) and confirm the new wisdom cases pass.
+- [X] T006 [US1] Derive `TaskGearService.slots` from `GearLoadout.SLOTS` minus `rune` (wire name → `ItemSlot`, worn code via `GearLoadout.wornCode`, `unique = GearLoadout.isUnique(type)`), preserving the current slot order, in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` (data-model.md: `GearSlot.slot`, `GearSlot.type`, `GearSlot.worn`).
+- [X] T007 [US1] Implement uniqueness-aware assignment in `bestGear` in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt`: initialize the taken set with every worn artifact code, cap a unique code at one claim regardless of stock, score through `GearScoring` (data-model.md: `Artifact.effects`), and resolve equal scores deterministically by code ascending (data-model.md: `GearChoice` invariants 1–6).
+- [X] T008 [US1] Verify the equip trip and logging in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` against `contracts/gearer.md` (one withdraw grouping with one unit per artifact, one equip entry per slot, replaced artifacts deposited in the same trip, one log line naming each slot; data-model.md: `Gear pass lifecycle`); adjust the log line only if it omits artifact slots.
+- [X] T009 [US1] Run `./mvnw test -Dtest=TaskGearServiceTest` (`src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`) and confirm the new wisdom cases pass.
 
 **Checkpoint**: User Story 1 is fully functional and testable independently.
 
@@ -76,11 +76,11 @@ description: "Task list for the artifact-aware gearer"
 
 ### Tests for User Story 2 ⚠️
 
-- [ ] T010 [US2] Write the fighter artifact cases in `src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`: both sets include artifact slots (wisdom and combat variants of the same slot); the wisdom artifact is accepted only at or above the win-rate floor with mean turns not worse; `equipCombatGear` scores artifacts for combat and never picks a zero-combat wisdom artifact over a worn combat piece; the `sameCodes` shortcut still skips the simulation.
+- [X] T010 [US2] Write the fighter artifact cases in `src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`: both sets include artifact slots (wisdom and combat variants of the same slot); the wisdom artifact is accepted only at or above the win-rate floor with mean turns not worse; `equipCombatGear` scores artifacts for combat and never picks a zero-combat wisdom artifact over a worn combat piece; the `sameCodes` shortcut still skips the simulation.
 
 ### Implementation for User Story 2
 
-- [ ] T011 [US2] Run `./mvnw test -Dtest=TaskGearServiceTest` (`src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`); the fighter cases must pass with no production change beyond US1. If one fails, fix the artifact set construction in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` without changing the gate (constitution V).
+- [X] T011 [US2] Run `./mvnw test -Dtest=TaskGearServiceTest` (`src/test/kotlin/com/tellenn/artifacts/services/TaskGearServiceTest.kt`); the fighter cases must pass with no production change beyond US1. If one fails, fix the artifact set construction in `src/main/kotlin/com/tellenn/artifacts/services/TaskGearService.kt` without changing the gate (constitution V).
 
 **Checkpoint**: User Stories 1 and 2 both work.
 
@@ -94,13 +94,13 @@ description: "Task list for the artifact-aware gearer"
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T012 [P] [US3] Write the failing gear-plan cases in `src/test/kotlin/com/tellenn/artifacts/simulation/GearPlanServiceTest.kt`: stock 2 of one artifact → `best` names it in at most one artifact slot (data-model.md: `GearSlotPlanView.best`); a worn artifact is not proposed as best for another artifact slot; `options` may still list it per slot (data-model.md: `GearSlotPlanView.options`); `bankKnown = false` keeps options empty and best null (data-model.md: `GearPlanView.bankKnown`).
-- [ ] T013 [P] [US3] Pin the advisor grouping in `src/test/kotlin/com/tellenn/artifacts/advisor/CandidatePoolTest.kt`: candidates from artifact1/2/3 share the `artifact` group, so no proposed set holds two artifacts (data-model.md: `CraftCandidate group`).
+- [X] T012 [P] [US3] Write the failing gear-plan cases in `src/test/kotlin/com/tellenn/artifacts/simulation/GearPlanServiceTest.kt`: stock 2 of one artifact → `best` names it in at most one artifact slot (data-model.md: `GearSlotPlanView.best`); a worn artifact is not proposed as best for another artifact slot; `options` may still list it per slot (data-model.md: `GearSlotPlanView.options`); `bankKnown = false` keeps options empty and best null (data-model.md: `GearPlanView.bankKnown`).
+- [X] T013 [P] [US3] Pin the advisor grouping in `src/test/kotlin/com/tellenn/artifacts/advisor/CandidatePoolTest.kt`: candidates from artifact1/2/3 share the `artifact` group, so no proposed set holds two artifacts (data-model.md: `CraftCandidate group`).
 
 ### Implementation for User Story 3
 
-- [ ] T014 [US3] Apply the shared cap in `src/main/kotlin/com/tellenn/artifacts/simulation/GearPlanService.kt`: a unique code is claimed at most once across slots and worn artifact codes count as taken, using `GearLoadout.isUnique` (data-model.md: `GearSlotPlanView.best`).
-- [ ] T015 [US3] Run `./mvnw test -Dtest=GearPlanServiceTest,CandidatePoolTest` (`src/test/kotlin/com/tellenn/artifacts/simulation/GearPlanServiceTest.kt`, `src/test/kotlin/com/tellenn/artifacts/advisor/CandidatePoolTest.kt`) and confirm green.
+- [X] T014 [US3] Apply the shared cap in `src/main/kotlin/com/tellenn/artifacts/simulation/GearPlanService.kt`: a unique code is claimed at most once across slots and worn artifact codes count as taken, using `GearLoadout.isUnique` (data-model.md: `GearSlotPlanView.best`).
+- [X] T015 [US3] Run `./mvnw test -Dtest=GearPlanServiceTest,CandidatePoolTest` (`src/test/kotlin/com/tellenn/artifacts/simulation/GearPlanServiceTest.kt`, `src/test/kotlin/com/tellenn/artifacts/advisor/CandidatePoolTest.kt`) and confirm green.
 
 **Checkpoint**: All user stories are independently functional.
 
@@ -110,11 +110,11 @@ description: "Task list for the artifact-aware gearer"
 
 **Purpose**: Documentation and the full gate.
 
-- [ ] T016 [P] Add the feature's roadmap chapter to `docs/roadmap.md` (next free number; #25 is claimed by feature 003) with the decisions from `research.md` and a status.
-- [ ] T017 [P] Log the gear-plan duplicate artifact assignment in `docs/bugs.md` (symptom: one artifact named best in several slots with stock ≥ 2; root cause; fix; regression test from T012).
-- [ ] T018 [P] Note artifact uniqueness (three slots, each a different artifact) on the Item entry in `docs/objects.md`.
-- [ ] T019 Grep-check the touched shared names (`isUnique`, `artifact1`, `GearLoadout.SLOTS`) across `src/main/kotlin`, `src/test/kotlin` and `docs/` for stale references (renames are repo-wide).
-- [ ] T020 Run the full gate `./mvnw test` and the unit-testable quickstart scenarios (`specs/004-artifact-aware-gearer/quickstart.md` §1–6).
+- [X] T016 [P] Add the feature's roadmap chapter to `docs/roadmap.md` (next free number; #25 is claimed by feature 003) with the decisions from `research.md` and a status.
+- [X] T017 [P] Log the gear-plan duplicate artifact assignment in `docs/bugs.md` (symptom: one artifact named best in several slots with stock ≥ 2; root cause; fix; regression test from T012).
+- [X] T018 [P] Note artifact uniqueness (three slots, each a different artifact) on the Item entry in `docs/objects.md`.
+- [X] T019 Grep-check the touched shared names (`isUnique`, `artifact1`, `GearLoadout.SLOTS`) across `src/main/kotlin`, `src/test/kotlin` and `docs/` for stale references (renames are repo-wide).
+- [X] T020 Run the full gate `./mvnw test` and the unit-testable quickstart scenarios (`specs/004-artifact-aware-gearer/quickstart.md` §1–6).
 
 ---
 

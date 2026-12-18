@@ -6,6 +6,23 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 — The gear plan named one artifact as best in several slots
+
+- **Symptom:** `POST /simulation/gear-plan` with two copies of one artifact in
+  the bank listed that artifact as `best` in two (or three) artifact slots: an
+  illegal loadout, since the game's three artifact slots must each hold a
+  different artifact.
+- **Root cause:** `GearPlanService` consumed bank stock greedily
+  (`stock - used`) but artifact uniqueness is per character, not per stock: a
+  quantity of 2 passed the check twice (and a worn copy could be planned into
+  another slot).
+- **Fix:** a unique item type (`GearLoadout.isUnique`, artifacts) is claimed at
+  most once per plan, and an artifact worn in any artifact slot counts as
+  taken.
+- **Regression test:** `GearPlanServiceTest` "three artifact slots never reuse
+  one artifact even with stock" and "a worn artifact is not planned for another
+  slot".
+
 ## 2026-12-18 — The hunting miner idled 10 minutes per pass on a full bag (fight 497)
 
 - **Symptom:** Tellenn (MINER) hunted to catch up ("9 level(s) behind the

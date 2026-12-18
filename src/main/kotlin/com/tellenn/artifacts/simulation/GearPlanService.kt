@@ -14,7 +14,9 @@ import org.springframework.stereotype.Service
  * It is the front-end's what-if source: the same slot table as the simulation
  * ([GearLoadout]) and the crew's real score ([GearScoring.combatAgainst]),
  * never an equip. Bank stock is consumed greedily across slots, so two rings
- * never claim the same unit. A failed bank read degrades to worn items only.
+ * never claim the same unit, and a unique item (artifact) is planned at most
+ * once per character however many the bank holds. A failed bank read degrades
+ * to worn items only.
  */
 @Service
 class GearPlanService(
@@ -30,6 +32,11 @@ class GearPlanService(
 		val catalog = catalogs.items().associateBy { it.code }
 		val stock = runCatching { bank.contents() }.getOrNull()
 		val used = mutableMapOf<String, Int>()
+		// A unique item (artifact) is one per character: worn ones are already spent.
+		val taken = GearLoadout.SLOTS.filterValues { GearLoadout.isUnique(it) }.keys
+			.map { GearLoadout.wornCode(character, it) }
+			.filter { it.isNotBlank() }
+			.toMutableSet()
 
 		val slots = GearLoadout.SLOTS.map { (slot, type) ->
 			val wornCode = GearLoadout.wornCode(character, slot).takeIf { it.isNotBlank() }
@@ -56,9 +63,13 @@ class GearPlanService(
 					.sortedWith(compareByDescending<GearOptionView> { it.score }.thenBy { it.code })
 			}
 			val best = options
-				.firstOrNull { (stock?.get(it.code) ?: 0) - (used[it.code] ?: 0) > 0 }
+				.filter { (stock?.get(it.code) ?: 0) - (used[it.code] ?: 0) > 0 }
+				.firstOrNull { !GearLoadout.isUnique(type) || it.code !in taken }
 				?.takeIf { it.score > wornScore }
-			if (best != null) used.merge(best.code, 1, Int::plus)
+			if (best != null) {
+				used.merge(best.code, 1, Int::plus)
+				if (GearLoadout.isUnique(type)) taken += best.code
+			}
 			GearSlotPlanView(slot = slot, type = type, worn = worn, options = options, best = best?.code)
 		}
 		return GearPlanView(

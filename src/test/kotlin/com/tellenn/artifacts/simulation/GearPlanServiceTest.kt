@@ -51,6 +51,8 @@ class GearPlanServiceTest {
 		item("earth_blade", "weapon", attack(30, element = "earth")),
 		item("copper_ring", "ring", SimpleEffect("hp", 5, "HP.")),
 		item("gold_ring", "ring", SimpleEffect("hp", 20, "HP.")),
+		item("battle_idol", "artifact", attack(30)),
+		item("wisdom_idol", "artifact", SimpleEffect("wisdom", 10, "Wise.")),
 		item("copper_ore", "resource"),
 	)
 
@@ -96,6 +98,30 @@ class GearPlanServiceTest {
 
 		val best = slot(plan, "weapon").best
 		assertEquals("earth_blade", best, "50 fire against 100% resistance is worth nothing")
+	}
+
+	@Test
+	fun `three artifact slots never reuse one artifact even with stock`() = runTest {
+		val plan = plan(bank = mapOf("battle_idol" to 2))
+
+		assertEquals("battle_idol", slot(plan, "artifact1").best)
+		assertNull(slot(plan, "artifact2").best, "the second copy may not fill a second slot")
+		assertNull(slot(plan, "artifact3").best)
+		assertEquals(
+			2,
+			slot(plan, "artifact2").options.first { it.code == "battle_idol" }.stock,
+			"the options still show the bank stock",
+		)
+	}
+
+	@Test
+	fun `a worn artifact is not planned for another slot`() = runTest {
+		val dressed = hero.copy(artifact2Slot = "battle_idol")
+		val plan = plan(character = dressed, bank = mapOf("battle_idol" to 1))
+
+		assertNull(slot(plan, "artifact1").best)
+		assertNull(slot(plan, "artifact2").best)
+		assertEquals("battle_idol", slot(plan, "artifact2").worn?.code)
 	}
 
 	@Test

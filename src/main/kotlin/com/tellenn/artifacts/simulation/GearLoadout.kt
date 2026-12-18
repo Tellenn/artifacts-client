@@ -34,6 +34,17 @@ object GearLoadout {
 		"artifact3" to "artifact",
 	)
 
+	/** The item types a character can wear only once, whatever the bank holds. */
+	private val UNIQUE_TYPES = setOf("artifact")
+
+	/**
+	 * Whether [type] is unique per character: the game gives three artifact
+	 * slots and each must hold a different artifact (official equipment docs).
+	 * Utilities are unique in the game too, but they are not equipment slots
+	 * here.
+	 */
+	fun isUnique(type: String): Boolean = type in UNIQUE_TYPES
+
 	/** The item code [character] wears in [slot], blank when the slot is empty. */
 	fun wornCode(character: Character, slot: String): String = when (slot) {
 		"weapon" -> character.weaponSlot

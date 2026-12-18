@@ -176,6 +176,88 @@ class TaskGearServiceTest {
 	}
 
 	@Test
+	fun `wisdom artifacts from the bank fill distinct artifact slots`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 8, "Wise."))),
+			"sage_charm" to gear("sage_charm", "artifact", effects = listOf(SimpleEffect("wisdom", 5, "Sage."))),
+		)
+		val (service, requests) = script(
+			stock = mapOf("wise_idol" to 1, "sage_charm" to 1),
+			items = items,
+			character = cloud,
+		)
+
+		service.equipWisdomGear(cloud)
+
+		assertEquals(
+			"""[{"code":"wise_idol","quantity":1},{"code":"sage_charm","quantity":1}]""",
+			requests.first { it.first.endsWith("withdraw/item") }.second,
+		)
+		assertEquals(
+			"""[{"code":"wise_idol","slot":"artifact1"},{"code":"sage_charm","slot":"artifact2"}]""",
+			requests.first { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `several copies of one artifact fill only one artifact slot`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 8, "Wise."))),
+		)
+		val (service, requests) = script(stock = mapOf("wise_idol" to 3), items = items, character = cloud)
+
+		service.equipWisdomGear(cloud)
+
+		assertEquals(
+			"""[{"code":"wise_idol","quantity":1}]""",
+			requests.first { it.first.endsWith("withdraw/item") }.second,
+			"one unit, never the whole stock",
+		)
+		assertEquals("""[{"code":"wise_idol","slot":"artifact1"}]""", requests.first { it.first.endsWith("/equip") }.second)
+	}
+
+	@Test
+	fun `an artifact already worn is never equipped in another slot`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 8, "Wise."))),
+		)
+		val dressed = cloud.copy(artifact3Slot = "wise_idol")
+		val (service, requests) = script(stock = mapOf("wise_idol" to 1), items = items, character = dressed)
+
+		service.equipWisdomGear(dressed)
+
+		assertTrue(
+			requests.none { it.first.endsWith("/equip") || it.first.endsWith("withdraw/item") },
+			"the only artifact is already worn somewhere",
+		)
+	}
+
+	@Test
+	fun `an artifact above the character's level is skipped`() = runTest {
+		val items = mapOf("elder_idol" to gear("elder_idol", "artifact", level = 9))
+		val (service, requests) = script(stock = mapOf("elder_idol" to 1), items = items, character = cloud)
+
+		service.equipWisdomGear(cloud)
+
+		assertTrue(requests.none { it.first.endsWith("/equip") }, "level 9 on a level 1 character")
+	}
+
+	@Test
+	fun `an artifact no better than the worn one is a no-op`() = runTest {
+		val items = mapOf(
+			"plain_idol" to gear("plain_idol", "artifact"),
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 8, "Wise."))),
+		)
+		val dressed = cloud.copy(artifact1Slot = "wise_idol")
+		val (service, requests) = script(stock = mapOf("plain_idol" to 1), items = items, character = dressed)
+
+		service.equipWisdomGear(dressed)
+
+		assertEquals(1, requests.count { it.first == "my/bank/items" }, "one cheap re-check")
+		assertTrue(requests.none { it.first.endsWith("/equip") || it.first.endsWith("withdraw/item") })
+	}
+
+	@Test
 	fun `nothing in the bank beats what is worn — full no-op`() = runTest {
 		val (service, requests) = script(
 			stock = emptyMap(),
@@ -234,6 +316,69 @@ class TaskGearServiceTest {
 	}
 
 	@Test
+	fun `the fighter wears a wisdom artifact when it kills just as fast`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 5, "Wise."))),
+			"battle_idol" to gear("battle_idol", "artifact", effects = listOf(SimpleEffect("attack_fire", 20, "Sharp."))),
+		)
+		val (service, requests) = script(
+			stock = mapOf("wise_idol" to 1, "battle_idol" to 1),
+			items = items,
+			character = cloud,
+		)
+
+		service.equipFightGear(cloud, "chicken")
+
+		// Both sets one-shot the 10 HP chicken, so mean turns tie at 1.0 and wisdom wins.
+		assertEquals(
+			"""[{"code":"wise_idol","slot":"artifact1"}]""",
+			requests.first { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `the fighter keeps the combat artifact when wisdom would slow the kills`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 5, "Wise."))),
+			"battle_idol" to gear("battle_idol", "artifact", effects = listOf(SimpleEffect("attack_fire", 20, "Sharp."))),
+		)
+		val (service, requests) = script(
+			stock = mapOf("wise_idol" to 1, "battle_idol" to 1),
+			items = items,
+			character = cloud,
+			monster = monster(hp = 40, attackFire = 1),
+		)
+
+		service.equipFightGear(cloud, "chicken")
+
+		// 12 attack needs 4 turns on 40 HP, the +20 idol needs 2: wisdom is too slow.
+		assertEquals(
+			"""[{"code":"battle_idol","slot":"artifact1"}]""",
+			requests.first { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `raid gear scores artifacts for combat, never wisdom`() = runTest {
+		val items = mapOf(
+			"wise_idol" to gear("wise_idol", "artifact", effects = listOf(SimpleEffect("wisdom", 5, "Wise."))),
+			"battle_idol" to gear("battle_idol", "artifact", effects = listOf(SimpleEffect("attack_fire", 20, "Sharp."))),
+		)
+		val (service, requests) = script(
+			stock = mapOf("wise_idol" to 1, "battle_idol" to 1),
+			items = items,
+			character = cloud,
+		)
+
+		service.equipCombatGear(cloud)
+
+		assertEquals(
+			"""[{"code":"battle_idol","slot":"artifact1"}]""",
+			requests.first { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
 	fun `the fighter ranks combat gear against the monster's resistances`() = runTest {
 		val items = mapOf(
 			"fire_sword" to gear("fire_sword", "weapon", effects = listOf(SimpleEffect("attack_fire", 30, "Blazing."))),
@@ -277,10 +422,10 @@ class TaskGearServiceTest {
 
 	// --- fixtures ---
 
-	private fun gear(code: String, type: String, effects: List<SimpleEffect> = emptyList()) = Item(
+	private fun gear(code: String, type: String, effects: List<SimpleEffect> = emptyList(), level: Int = 1) = Item(
 		name = code,
 		code = code,
-		level = 1,
+		level = level,
 		type = type,
 		subtype = "",
 		description = "A scripted piece of gear.",

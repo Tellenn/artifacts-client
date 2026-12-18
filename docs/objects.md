@@ -37,6 +37,8 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Represents:** anything in an inventory/bank/price: weapons, armor, jewelry,
   consumables, resources, utilities. Includes equipment metadata (slot, stats,
   level requirement, runes).
+- **Artifact rule:** the three artifact slots each hold a different artifact;
+  the same artifact can never be worn twice, whatever the bank stock.
 - **Upstream:** https://docs.artifactsmmo.com/concepts/equipment/
 - **Status:** pinned — pinned (model `Item` + `ItemsApi` filters)
 

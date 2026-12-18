@@ -118,6 +118,18 @@ class CandidatePoolTest {
 	}
 
 	@Test
+	fun `all artifacts share one slot group, so a set never holds two`() {
+		val artifacts = listOf("artifact_a", "artifact_b", "artifact_c").map {
+			advisorItem(it, type = "artifact", craft = recipe("copper_ore" to 1))
+		}
+
+		val candidates = pool.build(character, monster, artifacts, emptyMap())
+
+		assertEquals(3, candidates.size, "all three are kept as options")
+		assertEquals(setOf("artifact"), candidates.map { it.group }.toSet(), "one group for the three slots")
+	}
+
+	@Test
 	fun `missing materials are listed from the bank`() {
 		val sword = advisorItem("sword", craft = recipe("copper_ore" to 3, "ash_wood" to 1))
 
