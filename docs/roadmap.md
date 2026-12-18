@@ -1498,3 +1498,34 @@ crafter's recipe choice) can refine its label further by saying more.
 
 
 
+
+## 24. Combat craft advisor
+
+**Status:** done (v1)
+
+An on-demand advisor answering "what could I craft to beat this monster?":
+`POST /advisor/crafts` takes `{monster, character?, maxSetSize?, craftableNow?,
+seed?}` and returns the ranked craftable loadout(s) that beat the monster in a
+solo fight, with win rate, mean turns and material availability. The full
+specification lives in `specs/001-combat-craft-advisor/`.
+
+Decisions:
+- **The simulator is the verdict, at a 100% gate** (all 30 battles won),
+  stricter than the crew's runtime ≥90%: a recommendation must be a sure thing.
+  The report shows wins/battles so the sample is never mistaken for proof.
+- **Smallest set first**, then fewest mean turns, then material availability: a
+  single item beats a pair that clears the same gate.
+- **Equipment + potions**, never food: the simulator does not model food (#22).
+- **Solo 1v1 only**: bosses and raids are reported unsupported (they need a
+  group). Group-up and raids keep their own chapters.
+- **Advisory only**: it never crafts, equips, buys, moves or fights; the crew's
+  manual lane (#12) executes.
+- **Bounded search**: top 8 per slot group after
+  `GearScoring.combatAgainst`, set size default 2 (max 3), 5,000 simulated
+  loadouts per query; the reported bounds say what was covered.
+- **The bank annotates, it does not plan**: "craftable now" or the missing
+  materials; acquisition stays the crafter's ladder (#3/#8).
+
+Landed: the `advisor/` package (`AdvisorController`, `AdvisorQuery`,
+`AdvisorReportView`, `CraftAdvisorService`, `CandidatePool`, `LoadoutSearch`,
+`AdvisorRanking`, `SimulatedBattleEvaluator`) with its tests.

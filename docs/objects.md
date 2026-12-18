@@ -501,6 +501,25 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 ---
 
+## CraftCandidate / LoadoutCandidate (craft advisor)
+
+- **Represents:** one craftable item resolved for a wearer, and a set of them
+  evaluated as one loadout against a monster (roadmap #24). Local-only objects,
+  no upstream counterpart.
+- **Sources:** the item catalog (`Item.craft`, `effects`, `type`, `subtype`), the
+  character snapshot (worn slot codes, craft skill levels) and `bank_state`.
+- **Shape:** `CraftCandidate(item, slot?, replaces?, availability, quantity)` —
+  `slot` null for a potion stack, `replaces` the worn piece the candidate would
+  swap out, `availability` = `ItemAvailability(known, stock, missing)`.
+  `LoadoutCandidate(items)` carries the stable `key`, its `setSize` and
+  `seedFor(base)`; `CandidateOutcome(candidate, battles, wins, meanTurns)` is one
+  simulated sample. `AdvisorReportView` is the wire shape (query, seed,
+  baselineWinnable, ranked recommendations, bestAttempt, bounds, unsupported,
+  notes).
+- **Status:** pinned for roadmap #24.
+
+---
+
 ## Conventions for this file
 
 - When filling in a section: list the fields we keep, the endpoint(s) that source
