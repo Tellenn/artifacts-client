@@ -520,6 +520,51 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 
 ---
 
+## GearLoadout / GearPlan (simulated and planned loadouts)
+
+- **Represents:** the shared 13-slot equipment table, the operator's what-if
+  overlay, and the read-only bank plan the front edits from (roadmap #25).
+  Local-only objects, no upstream counterpart.
+- **Sources:** the character snapshot (worn slot codes), the item catalog
+  (`type`, `effects`, `craft`), `bank_state` and the monster catalog (for the
+  resist-aware score).
+- **Shape:** `GearLoadout.SLOTS` is slot wire name → expected item type (13
+  slots, utility excluded); an overlay is `slot → item code`; applying it
+  removes the worn item's effects, adds the requested one's and writes the
+  code into the slot. `GearPlanView(character, monster, monsterName, bankKnown,
+  slots)` holds `GearSlotPlanView(slot, type, worn?, options, best?)` with
+  `GearOptionView(code, name, level, score, stock)` ranked by
+  `GearScoring.combatAgainst`, and `best` only when strictly above the worn
+  score and still in stock. `SimulationLoadoutView(slots, potions)` is what the
+  engine fought with: `LoadoutSlotView(slot, code?, name?, source)` with
+  `source` `WORN` or `OVERLAY`, and `PotionStackView(code, name, quantity)`.
+- **Endpoints:** `POST /simulation/local` (the `loadout` block of its
+  response), `POST /simulation/gear-plan`, `POST /advisor/crafts` (its `gear`
+  query field and per-item `recipe` lines).
+- **Status:** pinned for roadmap #25.
+
+---
+
+## CraftOrder (manual CRAFT order)
+
+- **Represents:** the operator's "we need to craft this" ask, run by the manual
+  lane: one item and quantity, routed to the crew member owning the recipe's
+  craft skill (roadmap #25).
+- **Sources:** `ManualCommand(code, quantity?, character?)` posted to
+  `POST /commands/craft`; the report is the usual `ManualTaskReport`; the
+  delegated materials live in the shared pool's `WorkChunk`s with
+  `goal` = the crafted item.
+- **Shape / lifecycle:** `QUEUED → RUNNING → DONE` (crafted or already banked),
+  `RUNNING → WAITING` when materials were delegated (the order returns to the
+  lane's back and retries on later passes), `→ FAILED` for an uncraftable item
+  or an API refusal, `QUEUED|WAITING → CANCELLED` by the front, which also
+  releases the goal's open chunks (`InterCharacterBus.releaseGoal`) while a
+  locked chunk finishes and banks. `detail` carries the summary or the queued
+  materials.
+- **Status:** pinned for roadmap #25.
+
+---
+
 ## Conventions for this file
 
 - When filling in a section: list the fields we keep, the endpoint(s) that source

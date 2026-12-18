@@ -3,6 +3,7 @@ package com.tellenn.artifacts.simulation
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
+import com.tellenn.artifacts.catalog.CatalogCache
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -21,6 +22,7 @@ import org.springframework.stereotype.Service
 @Service
 class SimulationService(
 	private val gameApi: GameApi,
+	private val catalogs: CatalogCache,
 ) {
 
 	/** Validate [request], fetch its inputs and simulate it. */
@@ -29,7 +31,8 @@ class SimulationService(
 		return coroutineScope {
 			val character = async { gameApi.docs.characters.get(request.characterName) }
 			val monster = async { gameApi.docs.monsters.get(request.monsterCode) }
-			val fighter = withGear(character.await(), request.gearOverlay)
+			val live = character.await()
+			val fighter = withGear(live, request.gearOverlay)
 			val potions = potionLoadout(request.potions, fighter)
 			val report = BattleEngine.runSimulation(
 				character = fighter,
@@ -38,8 +41,41 @@ class SimulationService(
 				iterations = request.runCount,
 				seed = request.seed,
 			)
-			SimulationView.from(report, includeLogs = request.keepLogs)
+			SimulationView.from(
+				report,
+				includeLogs = request.keepLogs,
+				loadout = loadoutOf(live, request.gearOverlay, potions),
+			)
 		}
+	}
+
+	/**
+	 * What the engine actually fought with, slot by slot: the request's overlay
+	 * where it named a slot, the live snapshot everywhere else (empty slots
+	 * included), plus the potion stacks. Names come from the cached catalog, so
+	 * this costs no game read.
+	 */
+	private suspend fun loadoutOf(
+		base: Character,
+		overlay: Map<String, String>,
+		potions: List<EquippedPotion>,
+	): SimulationLoadoutView {
+		// A catalog read failure degrades to the raw codes: the battle itself
+		// does not need the names, so it must never fail on them.
+		val names = runCatching { catalogs.items() }.getOrDefault(emptyList()).associate { it.code to it.name }
+		return SimulationLoadoutView(
+			slots = GearLoadout.SLOTS.keys.map { slot ->
+				val overridden = overlay[slot]?.takeIf { it.isNotBlank() }
+				val code = overridden ?: GearLoadout.wornCode(base, slot).takeIf { it.isNotBlank() }
+				LoadoutSlotView(
+					slot = slot,
+					code = code,
+					name = code?.let { names[it] ?: it },
+					source = if (overridden != null) LoadoutSource.OVERLAY else LoadoutSource.WORN,
+				)
+			},
+			potions = potions.map { PotionStackView(it.code, it.name, it.quantity) },
+		)
 	}
 
 	/**
@@ -49,20 +85,10 @@ class SimulationService(
 	 */
 	private suspend fun withGear(base: Character, gear: Map<String, String>): Character {
 		if (gear.isEmpty()) return base
-		val removed = gear.keys.map { slot -> wornCode(base, slot) }.filter { it.isNotBlank() }
+		val removed = gear.keys.map { slot -> GearLoadout.wornCode(base, slot) }.filter { it.isNotBlank() }
 		val added = gear.values.filter { it.isNotBlank() }
 		val catalog = catalogOf((removed + added).distinct())
-		gear.forEach { (slot, code) ->
-			val expected = SimulationRequest.GEAR_SLOTS.getValue(slot)
-			require(catalog.getValue(code).type == expected) {
-				"item '$code' is a ${catalog.getValue(code).type}, not a $expected ('$slot' slot)"
-			}
-		}
-		return GearEffects.withGear(
-			base = base,
-			removed = removed.map(catalog::getValue),
-			added = added.map(catalog::getValue),
-		)
+		return GearLoadout.apply(base, gear, catalog)
 	}
 
 	/**
@@ -90,21 +116,4 @@ class SimulationService(
 				.mapValues { (_, item) -> item.await() }
 		}
 
-	/** The code worn in one equipment slot of [character]. */
-	private fun wornCode(character: Character, slot: String): String = when (slot) {
-		"weapon" -> character.weaponSlot
-		"rune" -> character.runeSlot
-		"shield" -> character.shieldSlot
-		"helmet" -> character.helmetSlot
-		"body_armor" -> character.bodyArmorSlot
-		"leg_armor" -> character.legArmorSlot
-		"boots" -> character.bootsSlot
-		"ring1" -> character.ring1Slot
-		"ring2" -> character.ring2Slot
-		"amulet" -> character.amuletSlot
-		"artifact1" -> character.artifact1Slot
-		"artifact2" -> character.artifact2Slot
-		"artifact3" -> character.artifact3Slot
-		else -> error("validated request has an unknown gear slot: $slot")
-	}
 }

@@ -1,9 +1,11 @@
 package com.tellenn.artifacts.advisor
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.simulation.GearLoadout
 import org.springframework.stereotype.Service
 import kotlin.random.Random
 
@@ -41,10 +43,14 @@ class CraftAdvisorService(
 
 		val character = gameApi.docs.characters.get(query.characterName)
 		val items = catalogs.items()
+		val catalog = items.associateBy { it.code }
+		// The same overlay the simulation just fought with: an overlaid item is
+		// worn, so the pool never proposes it again.
+		val dressed = GearLoadout.apply(character, query.gearOverlay, catalog)
 		val bankStock = runCatching { bank.contents() }.getOrNull()
-		val candidates = pool.build(character, monster, items, bankStock, query.onlyCraftableNow)
+		val candidates = pool.build(dressed, monster, items, bankStock, query.onlyCraftableNow)
 
-		val baseline = evaluator.evaluate(LoadoutCandidate.BASELINE, character, monster, seed)
+		val baseline = evaluator.evaluate(LoadoutCandidate.BASELINE, dressed, monster, seed)
 		val notes = mutableListOf<String>().apply {
 			add(FOOD_NOTE)
 			add(SAMPLE_NOTE)
@@ -55,7 +61,7 @@ class CraftAdvisorService(
 		val result = if (candidates.isEmpty()) {
 			SearchResult(emptyList(), candidates = 0, loadoutsSimulated = 0, truncated = false)
 		} else {
-			search.search(candidates, character, monster, query.setSize, seed).also {
+			search.search(candidates, dressed, monster, query.setSize, seed).also {
 				if (it.truncated) notes += TRUNCATED_NOTE
 			}
 		}
@@ -75,8 +81,10 @@ class CraftAdvisorService(
 			query = query,
 			seed = seed,
 			baselineWinnable = baseline.passedGate,
-			recommendations = recommendations.mapIndexed { index, outcome -> recommendation(outcome, index + 1) },
-			bestAttempt = bestAttempt?.let { recommendation(it, 0) },
+			recommendations = recommendations.mapIndexed { index, outcome ->
+				recommendation(outcome, index + 1, catalog, bankStock)
+			},
+			bestAttempt = bestAttempt?.let { recommendation(it, 0, catalog, bankStock) },
 			bounds = AdvisorBoundsView(
 				candidates = result.candidates,
 				loadoutsSimulated = result.loadoutsSimulated + 1, // the baseline run
@@ -87,7 +95,12 @@ class CraftAdvisorService(
 		)
 	}
 
-	private fun recommendation(outcome: CandidateOutcome, rank: Int) = AdvisorRecommendationView(
+	private fun recommendation(
+		outcome: CandidateOutcome,
+		rank: Int,
+		catalog: Map<String, Item>,
+		bankStock: Map<String, Int>?,
+	) = AdvisorRecommendationView(
 		rank = rank,
 		setSize = outcome.candidate.setSize,
 		items = outcome.candidate.items.map { candidate ->
@@ -98,6 +111,8 @@ class CraftAdvisorService(
 				quantity = candidate.quantity,
 				craftableNow = candidate.craftableNow,
 				missingMaterials = candidate.availability.missing,
+				craftSkill = candidate.item.craft?.skill?.name?.lowercase(),
+				recipe = recipeOf(candidate, catalog, bankStock),
 			)
 		},
 		battles = outcome.battles,
@@ -105,6 +120,27 @@ class CraftAdvisorService(
 		winRate = outcome.winRate,
 		meanTurns = outcome.meanTurns,
 	)
+
+	/**
+	 * The proposed item's direct recipe, scaled by the recommended quantity, with
+	 * what the bank can pay of each material. An unreadable bank reports zero
+	 * banked (never a false "craftable now").
+	 */
+	private fun recipeOf(
+		candidate: CraftCandidate,
+		catalog: Map<String, Item>,
+		bankStock: Map<String, Int>?,
+	): List<AdvisorMaterialView> = candidate.item.craft?.items.orEmpty().map { material ->
+		val quantity = material.quantity * candidate.quantity
+		val banked = minOf(quantity, bankStock?.get(material.code) ?: 0)
+		AdvisorMaterialView(
+			code = material.code,
+			name = catalog[material.code]?.name ?: material.code,
+			quantity = quantity,
+			banked = banked,
+			missing = quantity - banked,
+		)
+	}
 
 	private fun report(
 		query: AdvisorQuery,
@@ -126,6 +162,7 @@ class CraftAdvisorService(
 			character = query.characterName,
 			maxSetSize = query.setSize,
 			craftableNow = query.onlyCraftableNow,
+			gear = query.gearOverlay,
 		),
 		seed = seed,
 		baselineWinnable = baselineWinnable,

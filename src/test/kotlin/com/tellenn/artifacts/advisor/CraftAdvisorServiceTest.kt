@@ -140,6 +140,58 @@ class CraftAdvisorServiceTest {
 		assertTrue(report.recommendations.isEmpty())
 	}
 
+	@Test
+	fun `the gear overlay dresses the baseline, is echoed and is never proposed again`() = runTest {
+		val stick = advisorItem("wooden_stick", effects = listOf(attack(10)))
+		val armed = cloud.copy(weaponSlot = "wooden_stick", attackFire = 10)
+		val service = service(
+			character = armed,
+			items = listOf(stick, sword),
+			bank = bank(mapOf("copper_ore" to 5)),
+		)
+
+		val report = service.advise(AdvisorQuery(monster = "chicken", seed = 1, gear = mapOf("weapon" to "iron_sword")))
+
+		assertEquals(mapOf("weapon" to "iron_sword"), report.query.gear)
+		assertTrue(report.baselineWinnable, "the overlaid sword is what the baseline fights with")
+		assertTrue(report.recommendations.flatMap { it.items }.none { it.code == "iron_sword" })
+	}
+
+	@Test
+	fun `a recommendation carries its recipe with banked and missing units`() = runTest {
+		val ore = advisorItem("copper_ore", type = "resource")
+		val service = service(items = listOf(sword, ore), bank = bank(mapOf("copper_ore" to 5)))
+
+		val report = service.advise(AdvisorQuery(monster = "chicken", seed = 42))
+
+		val item = report.recommendations.first().items.single()
+		assertEquals("weaponcrafting", item.craftSkill)
+		val line = item.recipe.single()
+		assertEquals("copper_ore", line.code)
+		assertEquals("copper ore", line.name)
+		assertEquals(2, line.quantity)
+		assertEquals(2, line.banked)
+		assertEquals(0, line.missing)
+	}
+
+	@Test
+	fun `an unreadable bank reports the recipe unbanked`() = runTest {
+		val service = service(bank = bank(null), evaluator = upgradeStub())
+
+		val report = service.advise(AdvisorQuery(monster = "chicken", seed = 3))
+
+		val line = report.recommendations.first().items.single().recipe.single()
+		assertEquals(0, line.banked)
+		assertEquals(2, line.missing)
+	}
+
+	@Test
+	fun `an unknown gear slot is rejected before any read`() {
+		assertFailsWith<IllegalArgumentException> {
+			AdvisorQuery(monster = "chicken", gear = mapOf("utility1" to "fire_boost_potion")).validated()
+		}
+	}
+
 	// --- fixtures ---
 
 	/** The service over a scripted game API; the monster catalog answers the monster read. */

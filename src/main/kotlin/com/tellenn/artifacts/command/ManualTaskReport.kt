@@ -10,6 +10,9 @@ enum class ManualTaskState {
 	/** The runner's pass is executing it. */
 	RUNNING,
 
+	/** Materials were delegated to the crew's pool: the order waits and retries on later passes. */
+	WAITING,
+
 	/** The order succeeded (climbed, fought, sold…) and its outcome was banked. */
 	DONE,
 

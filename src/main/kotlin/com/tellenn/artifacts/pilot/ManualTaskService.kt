@@ -1,12 +1,14 @@
 package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.command.GeAction
@@ -19,6 +21,7 @@ import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
+import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
@@ -66,6 +69,8 @@ class ManualTaskService(
 	private val movement: MovementService,
 	private val bank: BankService,
 	private val production: ProductionService,
+	/** The one material-acquisition ladder a craft order runs (bank first, then the crew's pool). */
+	private val materialCrafter: MaterialCrafter,
 	private val taskGear: TaskGearService,
 	private val roaming: RoamingCombatService,
 	private val merchant: MerchantService,
@@ -166,9 +171,15 @@ class ManualTaskService(
 				detail = "cancelled by the front-end",
 				finishedAt = Instant.now(),
 			)
-			reports[index] to queued.runner
+			reports[index] to queued
 		}
-		val (report, runner) = cancelled
+		val (report, queuedOrder) = cancelled
+		val runner = queuedOrder.runner
+		if (queuedOrder.order == ManualOrder.CRAFT) {
+			// The crew must stop working a goal nobody wants: open chunks go,
+			// a locked one finishes and banks.
+			queuedOrder.command.code?.let { bus.releaseGoal(runner, it) }
+		}
 		// Nothing else waits for that runner: drop our interrupt (never another activity's).
 		val stillWaiting = synchronized(lock) { pending.any { it.runner == runner } }
 		if (!stillWaiting && interrupts.reasonOf(runner) == INTERRUPT_REASON) interrupts.clear(runner)
@@ -210,8 +221,16 @@ class ManualTaskService(
 		val startedAt = System.nanoTime()
 		var outcome = "done"
 		try {
-			val detail = run(name, queued.order, queued.command)
-			update(queued.id) { it.copy(state = ManualTaskState.DONE, detail = detail, finishedAt = Instant.now()) }
+			val result = run(name, queued.order, queued.command)
+			if (result.waiting) {
+				outcome = "waiting"
+				update(queued.id) { it.copy(state = ManualTaskState.WAITING, detail = result.detail) }
+				// The order stays pending, behind anything else queued: it retries
+				// next pass and never blocks the lane.
+				synchronized(lock) { pending.addLast(queued) }
+				return false
+			}
+			update(queued.id) { it.copy(state = ManualTaskState.DONE, detail = result.detail, finishedAt = Instant.now()) }
 		} catch (cancelled: CancellationException) {
 			outcome = "cancelled"
 			update(queued.id) { it.copy(state = ManualTaskState.FAILED, detail = "cancelled", finishedAt = Instant.now()) }
@@ -243,19 +262,47 @@ class ManualTaskService(
 	/** Orders still waiting for a runner — a live queue depth for the gauges (roadmap #20). */
 	fun pendingCount(): Int = synchronized(lock) { pending.size }
 
-	/** Execute one order for [runner]; returns the report's summary. */
-	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): String {
+	/** What one order run produced: its final detail, or a wait for the crew's materials. */
+	private data class RunOutcome(val detail: String, val waiting: Boolean = false)
+
+	/** Execute one order for [runner]; returns the report's summary or its wait. */
+	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): RunOutcome {
 		val character = gameApi.docs.characters.get(runner)
 		bus.lockedBy(runner)?.let { bus.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
 		return when (order) {
-			ManualOrder.GATHER -> gather(character, command)
-			ManualOrder.FIGHT -> fight(character, command)
-			ManualOrder.GROUP_UP -> assemble(character, command)
-			ManualOrder.GRIND -> grind(character, command)
-			ManualOrder.MERCHANT_SELL -> sell(character, command)
-			ManualOrder.MERCHANT_BUY -> buy(character, command)
-			ManualOrder.GRAND_EXCHANGE -> grandExchange(character, command)
+			ManualOrder.GATHER -> RunOutcome(gather(character, command))
+			ManualOrder.FIGHT -> RunOutcome(fight(character, command))
+			ManualOrder.GROUP_UP -> RunOutcome(assemble(character, command))
+			ManualOrder.GRIND -> RunOutcome(grind(character, command))
+			ManualOrder.CRAFT -> craft(character, command)
+			ManualOrder.MERCHANT_SELL -> RunOutcome(sell(character, command))
+			ManualOrder.MERCHANT_BUY -> RunOutcome(buy(character, command))
+			ManualOrder.GRAND_EXCHANGE -> RunOutcome(grandExchange(character, command))
 		}
+	}
+
+	/**
+	 * Craft the ordered item through the one acquisition ladder: banked
+	 * materials craft now; a producible shortfall is delegated to the shared
+	 * pool and the order waits for it (returning to the lane's back so the job
+	 * keeps running meanwhile). Only a craft that can never proceed fails.
+	 */
+	private suspend fun craft(character: Character, command: ManualCommand): RunOutcome {
+		val code = checkNotNull(command.code)
+		val quantity = command.quantity ?: 1
+		val before = bank.contents()[code] ?: 0
+		if (before >= quantity) return RunOutcome("already in bank: $before ×\"$code\"")
+		val crafted = materialCrafter.craft(character, code, quantity)
+		if (crafted != null) {
+			val gained = (bank.contents()[code] ?: 0) - before
+			return RunOutcome("crafted $gained ×\"$code\"")
+		}
+		val queued = bus.queue()
+			.filter { it.requester == character.name && it.goal == code }
+			.map { it.itemCode }
+			.distinct()
+		check(queued.isNotEmpty()) { "cannot acquire the materials for \"$code\" this pass" }
+		return RunOutcome("waiting for materials: ${queued.joinToString()}", waiting = true)
 	}
 
 	/** Gather the ordered item at its resource (one full bag when no quantity), then bank. */
@@ -430,6 +477,22 @@ class ManualTaskService(
 			}
 
 			ManualOrder.FIGHT, ManualOrder.GROUP_UP, ManualOrder.GRIND -> nameOf(CharacterRole.FIGHTER)
+
+			ManualOrder.CRAFT -> {
+				val code = checkNotNull(command.code)
+				val item = try {
+					gameApi.docs.items.get(code)
+				} catch (unknown: GameApiException) {
+					throw IllegalArgumentException("unknown item \"$code\"")
+				}
+				val skill = item.craft?.skill
+					?: throw IllegalArgumentException("\"$code\" has no recipe to craft")
+				when (skill) {
+					CraftSkill.ALCHEMY, CraftSkill.COOKING -> nameOf(CharacterRole.ALCHEMIST_COOK)
+					else -> nameOf(CharacterRole.CRAFTER)
+				}
+			}
+
 			ManualOrder.MERCHANT_SELL, ManualOrder.MERCHANT_BUY, ManualOrder.GRAND_EXCHANGE ->
 				nameOf(CharacterRole.ALCHEMIST_COOK)
 		}

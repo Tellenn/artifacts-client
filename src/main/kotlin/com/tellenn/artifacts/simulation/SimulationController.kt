@@ -25,12 +25,31 @@ import org.springframework.web.server.ResponseStatusException
 @RequestMapping("/simulation")
 class SimulationController(
 	private val simulations: SimulationService,
+	private val gearPlans: GearPlanService,
 ) {
 
 	@PostMapping("/local")
 	fun simulateLocally(@RequestBody request: SimulationRequest): SimulationView = try {
 		request.validated()
 		runBlocking { simulations.simulate(request) }
+	} catch (invalid: IllegalArgumentException) {
+		throw ResponseStatusException(HttpStatus.BAD_REQUEST, invalid.message)
+	} catch (failed: GameApiException) {
+		throw ResponseStatusException(
+			if (failed.statusCode == HttpStatus.NOT_FOUND.value()) HttpStatus.NOT_FOUND else HttpStatus.BAD_GATEWAY,
+			failed.message,
+		)
+	}
+
+	/**
+	 * The bank gear plan for one character against one monster: a read-only
+	 * ranking the front uses to edit the loadout or take the best set in one
+	 * click. No simulation and no game action run here.
+	 */
+	@PostMapping("/gear-plan")
+	fun gearPlan(@RequestBody request: GearPlanRequest): GearPlanView = try {
+		request.validated()
+		runBlocking { gearPlans.plan(request.characterName, request.monsterCode) }
 	} catch (invalid: IllegalArgumentException) {
 		throw ResponseStatusException(HttpStatus.BAD_REQUEST, invalid.message)
 	} catch (failed: GameApiException) {

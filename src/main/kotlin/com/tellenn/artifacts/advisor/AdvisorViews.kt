@@ -6,6 +6,20 @@ data class AdvisorQueryView(
 	val character: String,
 	val maxSetSize: Int,
 	val craftableNow: Boolean,
+	/** The equipment overlay the baseline was dressed with (empty when none). */
+	val gear: Map<String, String> = emptyMap(),
+)
+
+/** One recipe material of a proposed item, with what the bank can pay of it. */
+data class AdvisorMaterialView(
+	val code: String,
+	val name: String,
+	/** Units needed for the recommended quantity (recipe units × stack). */
+	val quantity: Int,
+	/** Units the bank holds, capped at [quantity]. */
+	val banked: Int,
+	/** [quantity] − [banked] (the whole quantity when the bank is unknown). */
+	val missing: Int,
 )
 
 /** One proposed item: an equipment piece in its slot, or a potion stack. */
@@ -18,6 +32,10 @@ data class AdvisorItemView(
 	val craftableNow: Boolean,
 	/** Direct recipe materials the bank cannot cover (empty when craftable now). */
 	val missingMaterials: Map<String, Int>,
+	/** The catalog craft skill, lowercase (`weaponcrafting`, `alchemy`, …); null without a recipe. */
+	val craftSkill: String? = null,
+	/** Every direct recipe material with its required, banked and missing quantities. */
+	val recipe: List<AdvisorMaterialView> = emptyList(),
 )
 
 /** One ranked loadout with its simulated outcome. */

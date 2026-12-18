@@ -1529,3 +1529,57 @@ Decisions:
 Landed: the `advisor/` package (`AdvisorController`, `AdvisorQuery`,
 `AdvisorReportView`, `CraftAdvisorService`, `CandidatePool`, `LoadoutSearch`,
 `AdvisorRanking`, `SimulatedBattleEvaluator`) with its tests.
+
+## 25. Advisor-driven loadout and craft loop
+
+**Status:** done (v1)
+
+Closes the loop from a losing simulation to real crew work:
+`POST /simulation/local` now echoes the loadout it actually fought with (all 13
+equipment slots with their worn/overlay source and the potion stacks);
+`POST /simulation/gear-plan` ranks the bank's equippable items per slot against
+the monster (the same `GearScoring.combatAgainst` the crew uses) so the front
+can edit the loadout slot by slot or take the best set in one click;
+`POST /advisor/crafts` accepts the same gear overlay, answers for the loadout
+just simulated and returns every recommended item's recipe (materials with
+required / banked / missing units) for the "you could win if you got that"
+hover window; and `POST /commands/craft` is a new manual order that tells the
+crafter to build an item. The full specification lives in
+`specs/003-advisor-craft-loop/`.
+
+Decisions:
+- **The loadout comes from the backend**, never reconstructed by the front: it
+  is the only place that knows the resolved overlay, the empty slots and the
+  potion substitution. Names resolve from the catalog cache (no extra reads).
+- **One slot list, one score, in Kotlin** (`simulation/GearLoadout` +
+  `GearScoring`): the front's TypeScript mirror is deleted, so a resistant
+  monster is ranked correctly and the two sides cannot drift.
+- **The plan is read-only**: bank and catalog reads plus scoring, no equip,
+  withdrawal or move; stock is consumed greedily across the ring and artifact
+  slots so one bank unit never serves two slots.
+- **The advisor is an explicit action after a loss** (`losses > 0`), never
+  automatic: a pair search can take minutes, the operator chooses to spend it.
+- **The advisor answers for the same loadout**: its query carries the gear
+  overlay (potions stay candidate-based, out of scope).
+- **The recipe rides the advisor answer** instead of a second catalog call;
+  `missingMaterials` stays as the 001 summary.
+- **The craft is a manual order, not a new queue**: `ManualOrder.CRAFT` reuses
+  the lane's interrupt, report, idempotency, cancellation and Manual priority.
+  A craft that delegated materials reports `WAITING` and returns to the lane's
+  back (so the job keeps running), retrying until the materials land or the
+  operator cancels.
+- **Bank-first, no dual supply**: the order runs the existing
+  `MaterialCrafter.craft` ladder (refine, delegate to the shared pool, only
+  then merchant-buy or self-gather what nobody supplies).
+- **Cancel releases the goal's open chunks** (`InterCharacterBus.releaseGoal`)
+  and never touches a locked one: the in-flight action finishes and banks.
+- **In memory**: the craft order queue drops on restart, like every manual
+  order; the pool's chunks expire on their own.
+
+Landed: `simulation/GearLoadout`, the loadout block of `SimulationView`,
+`simulation/GearPlanService` + `POST /simulation/gear-plan`,
+`AdvisorQuery.gear`, `AdvisorItemView.craftSkill/recipe`,
+`ManualOrder.CRAFT` + `ManualTaskState.WAITING`, the craft path in
+`pilot/ManualTaskService` and `engine/InterCharacterBus.releaseGoal`, and the
+front's `GearEditor` / `AdvisorPanel` / `RecipeTooltip` wired into
+`SimulationForm`.

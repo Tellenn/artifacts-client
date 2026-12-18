@@ -2,6 +2,7 @@ package com.tellenn.artifacts.advisor
 
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.simulation.GearLoadout
 
 /**
  * A combat craft advisor query: which craftable item(s) would let
@@ -17,6 +18,8 @@ data class AdvisorQuery(
 	val maxSetSize: Int? = null,
 	val craftableNow: Boolean? = null,
 	val seed: Long? = null,
+	/** Equipment overlay (slot wire name → item code) on top of the live snapshot, like the simulation's. */
+	val gear: Map<String, String>? = null,
 ) {
 
 	/** The requested monster code, required. */
@@ -35,6 +38,10 @@ data class AdvisorQuery(
 	val onlyCraftableNow: Boolean
 		get() = craftableNow ?: false
 
+	/** The equipment overlay applied to the baseline, empty by default. */
+	val gearOverlay: Map<String, String>
+		get() = gear.orEmpty()
+
 	/** Reject an unusable query before any game read or simulation. */
 	fun validated(): AdvisorQuery {
 		monsterCode
@@ -44,6 +51,12 @@ data class AdvisorQuery(
 		}
 		require(setSize in 1..MAX_SET_SIZE) {
 			"maxSetSize must be between 1 and $MAX_SET_SIZE (was $setSize)"
+		}
+		gearOverlay.forEach { (slot, code) ->
+			require(slot in GearLoadout.SLOTS) {
+				"unknown gear slot '$slot' (expected one of ${GearLoadout.SLOTS.keys.joinToString()})"
+			}
+			require(code.isNotBlank()) { "gear item code for '$slot' must not be blank" }
 		}
 		return this
 	}

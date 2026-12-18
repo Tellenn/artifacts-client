@@ -128,6 +128,69 @@ class CommandControllerTest @Autowired constructor(
 	}
 
 	@Test
+	fun `a craft command is accepted and queued`() {
+		val command = ManualCommand(code = "iron_sword", quantity = 1)
+		stub(ManualOrder.CRAFT, command)
+
+		mockMvc.post("/commands/craft") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"code":"iron_sword","quantity":1}"""
+		}.andExpect {
+			status { isAccepted() }
+			jsonPath("$.order") { value("CRAFT") }
+			jsonPath("$.command.code") { value("iron_sword") }
+			jsonPath("$.state") { value("QUEUED") }
+		}
+
+		verifyOrder(ManualOrder.CRAFT, command)
+	}
+
+	@Test
+	fun `a craft without an item is rejected with 400 and never queued`() {
+		mockMvc.post("/commands/craft") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"quantity":1}"""
+		}.andExpect {
+			status { isBadRequest() }
+		}
+
+		verifyNoInteractions(manualTasks)
+	}
+
+	@Test
+	fun `the craft family serves only craft orders, waiting included`() {
+		val craft = ManualTaskReport(
+			id = 9,
+			order = ManualOrder.CRAFT,
+			command = ManualCommand(code = "iron_sword"),
+			runner = "Renoir",
+			state = ManualTaskState.WAITING,
+			submittedAt = submittedAt,
+			detail = "waiting for materials: copper_ore",
+		)
+		val gather = ManualTaskReport(
+			id = 8,
+			order = ManualOrder.GATHER,
+			command = ManualCommand(code = "copper_ore"),
+			runner = "Tellenn",
+			state = ManualTaskState.DONE,
+			submittedAt = submittedAt,
+			finishedAt = submittedAt,
+		)
+		`when`(manualTasks.reports()).thenReturn(listOf(craft, gather))
+
+		mockMvc.get("/commands/craft") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			jsonPath("$[0].order") { value("CRAFT") }
+			jsonPath("$[0].state") { value("WAITING") }
+			jsonPath("$[0].detail") { value("waiting for materials: copper_ore") }
+			jsonPath("$[1]") { doesNotExist() }
+		}
+	}
+
+	@Test
 	fun `an incomplete GE command is rejected with 400 and never queued`() {
 		mockMvc.post("/commands/grand-exchange") {
 			contentType = MediaType.APPLICATION_JSON

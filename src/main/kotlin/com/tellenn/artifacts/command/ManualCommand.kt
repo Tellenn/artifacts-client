@@ -10,6 +10,8 @@ package com.tellenn.artifacts.command
  * - [ManualOrder.FIGHT] — [monster] (the target; a boss becomes a group-up);
  * - [ManualOrder.GROUP_UP] — [monster] (the boss to assemble the crew on);
  * - [ManualOrder.GRIND] — [monster], [code] (the drop to count) and [quantity];
+ * - [ManualOrder.CRAFT] — [code] (the item to craft) and optional [quantity]
+ *   (default 1: missing materials are delegated to the shared pool);
  * - [ManualOrder.MERCHANT_SELL] / [ManualOrder.MERCHANT_BUY] — [npc], [code]
  *   and [quantity];
  * - [ManualOrder.GRAND_EXCHANGE] — [action] plus [orderId]/[quantity] for
@@ -53,6 +55,11 @@ data class ManualCommand(
 				text(monster, "monster")
 				text(code, "code")
 				positive(quantity, "quantity")
+			}
+
+			ManualOrder.CRAFT -> {
+				text(code, "code")
+				quantity?.let { require(it > 0) { "quantity must be positive (was $it)" } }
 			}
 
 			ManualOrder.MERCHANT_SELL, ManualOrder.MERCHANT_BUY -> {
@@ -108,6 +115,9 @@ enum class ManualOrder {
 
 	/** Fight one specific monster until a quantity of a named drop is banked. */
 	GRIND,
+
+	/** Craft a quantity of one item, delegating any missing materials to the shared pool. */
+	CRAFT,
 
 	/** Sell a quantity of an item to a specific NPC merchant. */
 	MERCHANT_SELL,

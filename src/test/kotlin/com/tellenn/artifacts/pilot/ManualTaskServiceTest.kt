@@ -13,6 +13,8 @@ import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.DepositWithdrawGoldRequest
 import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
@@ -27,6 +29,7 @@ import com.tellenn.artifacts.api.model.npc.NpcMerchantBuyRequest
 import com.tellenn.artifacts.api.model.npc.NpcTransactionActionData
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.Drop
 import com.tellenn.artifacts.api.model.shared.DropRate
@@ -46,6 +49,7 @@ import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
 import com.tellenn.artifacts.services.MaterialCostEstimator
+import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
@@ -112,6 +116,20 @@ class ManualTaskServiceTest {
 		code = "merchant_dust", npc = "merchant", currency = "gold", buyPrice = 3, sellPrice = 1,
 	)
 
+	private val ironSword = Item(
+		name = "Iron Sword", code = "iron_sword", level = 1, type = "weapon", subtype = "",
+		description = "A sword.", tradeable = true,
+		craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper_ore", 1)), quantity = 1),
+	)
+
+	private val healthPotion = Item(
+		name = "Health Potion", code = "health_potion", level = 1, type = "utility", subtype = "potion",
+		description = "A potion.", tradeable = true,
+		craft = Craft(skill = CraftSkill.ALCHEMY, level = 1, items = listOf(SimpleItem("copper_ore", 1)), quantity = 1),
+	)
+
+	private val itemCatalog = listOf(ironSword, healthPotion).associateBy { it.code }
+
 	private fun <T> envelope(serializer: KSerializer<T>, value: T): String =
 		json.encodeToString(GameEnvelope.serializer(serializer), GameEnvelope(value))
 
@@ -122,22 +140,27 @@ class ManualTaskServiceTest {
 		val service: ManualTaskService,
 		val requests: MutableList<Pair<String, String?>>,
 		val interrupts: InterruptFlag,
+		val bus: InterCharacterBus,
+		val bankStock: MutableMap<String, Int>,
 	)
 
 	/**
 	 * A scripted account: every character starts on map 1 empty-handed (Aerith
 	 * carries 5 merchant dust), the world hosts one bank, merchant and copper
 	 * rocks tile, and actions update the character and bank state so the next
-	 * read sees their result.
+	 * read sees their result. [materialCrafter] is what a craft order runs.
 	 */
-	private fun script(): Script {
+	private fun script(
+		materialCrafter: MaterialCrafter = MaterialCrafter { character, _, _ -> character },
+		bankStock: MutableMap<String, Int> = mutableMapOf(),
+		bus: InterCharacterBus = InterCharacterBus(),
+	): Script {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val states = mutableMapOf<String, Character>()
 		fun stateOf(name: String): Character = states.getOrPut(name) { sampleCharacter(name = name, x = 0, y = 0, mapId = 1) }
 		states["Aerith"] = stateOf("Aerith").copy(
 			inventory = listOf(InventorySlot(slot = 1, code = "merchant_dust", quantity = 5)),
 		)
-		val bankStock = mutableMapOf<String, Int>()
 
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
@@ -161,6 +184,11 @@ class ManualTaskServiceTest {
 					val drop = request.url.parameters["drop"]
 					val matching = listOf(copperRocks).filter { drop == null || it.drops.any { d -> d.code == drop } }
 					respond(page(Resource.serializer(), matching))
+				}
+
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					respond(envelope(Item.serializer(), itemCatalog.getValue(code)))
 				}
 
 				path.startsWith("monsters/") -> {
@@ -260,7 +288,6 @@ class ManualTaskServiceTest {
 		val bank = BankService(gameApi, PassthroughBankState(gameApi))
 		val interrupts = InterruptFlag()
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
-		val bus = InterCharacterBus()
 		val service = ManualTaskService(
 			gameApi = gameApi,
 			movement = movement,
@@ -268,6 +295,7 @@ class ManualTaskServiceTest {
 			production = ProductionService(
 				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
 			),
+			materialCrafter = materialCrafter,
 			taskGear = taskGear,
 			roaming = RoamingCombatService(
 				gameApi, movement, CombatService(gameApi), bank, taskGear, world,
@@ -278,7 +306,7 @@ class ManualTaskServiceTest {
 			bus = bus,
 			interrupts = interrupts,
 		)
-		return Script(service, requests, interrupts)
+		return Script(service, requests, interrupts, bus, bankStock)
 	}
 
 	@Test
@@ -483,6 +511,105 @@ class ManualTaskServiceTest {
 		assertFailsWith<IllegalArgumentException> {
 			service.submit(ManualOrder.FIGHT, ManualCommand(monster = "chicken"), idempotencyKey = "k1")
 		}
+	}
+
+	@Test
+	fun `craft orders route by recipe skill`() = runTest {
+		val (service, _, _) = script()
+
+		assertEquals("Renoir", service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword")).runner)
+		assertEquals("Aerith", service.submit(ManualOrder.CRAFT, ManualCommand(code = "health_potion")).runner)
+	}
+
+	@Test
+	fun `a craft with banked materials is crafted and done`() = runTest {
+		val stock = mutableMapOf<String, Int>()
+		val (service, _, _, _, _) = script(
+			materialCrafter = { character, code, _ -> stock.merge(code, 1, Int::plus); character },
+			bankStock = stock,
+		)
+		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
+
+		assertTrue(service.step("Renoir"))
+
+		val done = service.report(report.id)!!
+		assertEquals(ManualTaskState.DONE, done.state)
+		assertEquals("crafted 1 ×\"iron_sword\"", done.detail)
+		assertNotNull(done.finishedAt)
+	}
+
+	@Test
+	fun `a craft with missing materials waits, keeps the job running, and retries`() = runTest {
+		val stock = mutableMapOf<String, Int>()
+		val bus = InterCharacterBus()
+		var delegated = false
+		val crafter = MaterialCrafter { character, code, _ ->
+			if (!delegated) {
+				bus.queueWork(character.name, "copper_ore", 3, goal = code)
+				delegated = true
+				null
+			} else {
+				stock.merge(code, 1, Int::plus)
+				character
+			}
+		}
+		val (service, _, _, _, _) = script(materialCrafter = crafter, bankStock = stock, bus = bus)
+		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
+
+		assertFalse(service.step("Renoir"), "a waiting order does not claim the pass: the job still runs")
+		val waiting = service.report(report.id)!!
+		assertEquals(ManualTaskState.WAITING, waiting.state)
+		assertTrue(waiting.detail!!.contains("waiting for materials: copper_ore"), waiting.detail)
+		assertTrue(bus.queue().any { it.goal == "iron_sword" }, "the shortfall is on the crafting bus")
+
+		assertTrue(service.step("Renoir"), "the retry crafts once the materials are there")
+		assertEquals(ManualTaskState.DONE, service.report(report.id)!!.state)
+	}
+
+	@Test
+	fun `cancelling a waiting craft releases its pool chunks`() = runTest {
+		val bus = InterCharacterBus()
+		val (service, _, _, _, _) = script(
+			materialCrafter = { character, code, _ ->
+				bus.queueWork(character.name, "copper_ore", 3, goal = code)
+				null
+			},
+			bus = bus,
+		)
+		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
+		assertFalse(service.step("Renoir"))
+
+		val cancelled = service.cancel(report.id)
+
+		assertNotNull(cancelled)
+		assertEquals(ManualTaskState.CANCELLED, cancelled.state)
+		assertTrue(bus.queue().none { it.goal == "iron_sword" }, "the crew stops working a cancelled goal")
+	}
+
+	@Test
+	fun `a craft for an item already banked completes without crafting`() = runTest {
+		val (service, _, _, _, _) = script(
+			materialCrafter = { _, _, _ -> error("must not craft") },
+			bankStock = mutableMapOf("iron_sword" to 1),
+		)
+		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
+
+		assertTrue(service.step("Renoir"))
+
+		assertEquals(ManualTaskState.DONE, service.report(report.id)!!.state)
+		assertTrue(service.report(report.id)!!.detail!!.contains("already in bank"))
+	}
+
+	@Test
+	fun `a craft that cannot be acquired fails with the cause`() = runTest {
+		val (service, _, _, _, _) = script(materialCrafter = { _, _, _ -> null })
+		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
+
+		assertTrue(service.step("Renoir"))
+
+		val failed = service.report(report.id)!!
+		assertEquals(ManualTaskState.FAILED, failed.state)
+		assertTrue(failed.detail!!.contains("cannot acquire"), failed.detail)
 	}
 
 	@Test

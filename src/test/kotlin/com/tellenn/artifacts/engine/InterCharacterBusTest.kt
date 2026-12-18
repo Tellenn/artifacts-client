@@ -76,6 +76,25 @@ class InterCharacterBusTest {
 	}
 
 	@Test
+	fun `releasing a goal drops its open chunks and keeps the locked ones`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "copper", 90, goal = "sword") // 80 + 10
+		bus.queueWork("Renoir", "copper", 5, goal = "cake")
+		val locked = assertNotNull(bus.claim("Tellenn") { it.goal == "sword" })
+
+		bus.releaseGoal("Renoir", "sword")
+
+		assertEquals(
+			listOf(locked.id),
+			bus.queue().filter { it.goal == "sword" }.map { it.id },
+			"the open sword chunk is gone, the locked one finishes its work",
+		)
+		assertEquals(ChunkState.LOCKED, bus.queue().single { it.goal == "sword" }.state)
+		assertTrue(bus.queue().any { it.goal == "cake" }, "another goal's need is untouched")
+		assertTrue(bus.progress().none { it.goal == "sword" }, "the released need's ledger entry is pruned")
+	}
+
+	@Test
 	fun `claiming a specific chunk never steals another character's lock`() {
 		val bus = InterCharacterBus()
 		bus.queueWork("Renoir", "copper", 10)

@@ -26,6 +26,9 @@ class SimulationControllerTest @Autowired constructor(
 	@MockitoBean
 	private lateinit var simulations: SimulationService
 
+	@MockitoBean
+	private lateinit var gearPlans: GearPlanService
+
 	private val view = SimulationView(
 		characterName = "Cloud",
 		monsterName = "Chicken",
@@ -52,6 +55,13 @@ class SimulationControllerTest @Autowired constructor(
 			drops = mapOf("chicken_wing" to 1),
 			log = emptyList(),
 		),
+		loadout = SimulationLoadoutView(
+			slots = listOf(
+				LoadoutSlotView(slot = "weapon", code = "iron_sword", name = "Iron Sword", source = LoadoutSource.OVERLAY),
+				LoadoutSlotView(slot = "ring2", code = null, name = null, source = LoadoutSource.WORN),
+			),
+			potions = listOf(PotionStackView(code = "fire_boost_potion", name = "Fire Boost Potion", quantity = 2)),
+		),
 	)
 
 	@Test
@@ -74,6 +84,10 @@ class SimulationControllerTest @Autowired constructor(
 			jsonPath("$.executionMillis") { value(12) }
 			jsonPath("$.drops.chicken_wing") { value(2) }
 			jsonPath("$.sampleBattle.won") { value(true) }
+			jsonPath("$.loadout.slots[0].slot") { value("weapon") }
+			jsonPath("$.loadout.slots[0].source") { value("OVERLAY") }
+			jsonPath("$.loadout.slots[1].source") { value("WORN") }
+			jsonPath("$.loadout.potions[0].quantity") { value(2) }
 		}
 	}
 
@@ -128,6 +142,60 @@ class SimulationControllerTest @Autowired constructor(
 			content = """{"character":"Cloud"}"""
 		}.andExpect {
 			status { isBadRequest() }
+		}
+	}
+
+	@Test
+	fun `a gear plan is served per slot`() {
+		val plan = GearPlanView(
+			character = "Cloud",
+			monster = "chicken",
+			monsterName = "Chicken",
+			bankKnown = true,
+			slots = listOf(
+				GearSlotPlanView(
+					slot = "weapon",
+					type = "weapon",
+					worn = GearOptionView("wooden_stick", "Wooden Stick", 1, 3, 0),
+					options = listOf(GearOptionView("iron_sword", "Iron Sword", 5, 24, 1)),
+					best = "iron_sword",
+				),
+			),
+		)
+		runBlocking { `when`(gearPlans.plan("Cloud", "chicken")).thenReturn(plan) }
+
+		mockMvc.post("/simulation/gear-plan") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"character":"Cloud","monster":"chicken"}"""
+		}.andExpect {
+			status { isOk() }
+			jsonPath("$.bankKnown") { value(true) }
+			jsonPath("$.slots[0].best") { value("iron_sword") }
+			jsonPath("$.slots[0].options[0].score") { value(24) }
+		}
+	}
+
+	@Test
+	fun `a gear plan without a monster is rejected with 400`() {
+		mockMvc.post("/simulation/gear-plan") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"character":"Cloud"}"""
+		}.andExpect {
+			status { isBadRequest() }
+		}
+	}
+
+	@Test
+	fun `a gear plan for an unknown character is mapped to 404`() {
+		runBlocking {
+			`when`(gearPlans.plan("Nobody", "chicken")).thenThrow(GameApiException(statusCode = 404))
+		}
+
+		mockMvc.post("/simulation/gear-plan") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"character":"Nobody","monster":"chicken"}"""
+		}.andExpect {
+			status { isNotFound() }
 		}
 	}
 

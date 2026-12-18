@@ -15,7 +15,7 @@ package com.tellenn.artifacts.simulation
  * - [includeLogs] — keep the sample battle's turn-by-turn narration in the
  *   response (dropped by default to keep it light);
  * - [gear] — optional equipment overlay: slot wire name → item code, on top of
- *   the live snapshot (see [GEAR_SLOTS]); a slot left out keeps what is worn;
+ *   the live snapshot (see [GearLoadout.SLOTS]); a slot left out keeps what is worn;
  * - [potions] — optional utility loadout (potion code → equipped quantity)
  *   replacing the equipped one (at most two stacks, as the game has two
  *   utility slots).
@@ -55,8 +55,8 @@ data class SimulationRequest(
 		monsterCode
 		require(runCount in 1..MAX_RUNS) { "runs must be between 1 and $MAX_RUNS (was $runCount)" }
 		gearOverlay.forEach { (slot, code) ->
-			require(slot in GEAR_SLOTS) {
-				"unknown gear slot '$slot' (expected one of ${GEAR_SLOTS.keys.joinToString()})"
+			require(slot in GearLoadout.SLOTS) {
+				"unknown gear slot '$slot' (expected one of ${GearLoadout.SLOTS.keys.joinToString()})"
 			}
 			require(code.isNotBlank()) { "gear item code for '$slot' must not be blank" }
 		}
@@ -80,26 +80,28 @@ data class SimulationRequest(
 
 		/** Upper bound per request: the engine runs one coroutine per battle. */
 		const val MAX_RUNS = 10_000
+	}
+}
 
-		/**
-		 * The equipment slots [gear] accepts, keyed by the wire name the front
-		 * sends, valued by the item type each slot holds. Utility slots are not
-		 * here: use [potions] for those.
-		 */
-		val GEAR_SLOTS: Map<String, String> = linkedMapOf(
-			"weapon" to "weapon",
-			"rune" to "rune",
-			"shield" to "shield",
-			"helmet" to "helmet",
-			"body_armor" to "body_armor",
-			"leg_armor" to "leg_armor",
-			"boots" to "boots",
-			"ring1" to "ring",
-			"ring2" to "ring",
-			"amulet" to "amulet",
-			"artifact1" to "artifact",
-			"artifact2" to "artifact",
-			"artifact3" to "artifact",
-		)
+/**
+ * The body of `POST /simulation/gear-plan`: whose bank gear to rank, against
+ * which monster. Both fields are required; every field is optional in the type
+ * so Jackson can build it without a Kotlin module.
+ */
+data class GearPlanRequest(
+	val character: String? = null,
+	val monster: String? = null,
+) {
+
+	val characterName: String
+		get() = requireNotNull(character?.takeIf { it.isNotBlank() }) { "character must not be blank" }
+
+	val monsterCode: String
+		get() = requireNotNull(monster?.takeIf { it.isNotBlank() }) { "monster must not be blank" }
+
+	fun validated(): GearPlanRequest {
+		characterName
+		monsterCode
+		return this
 	}
 }

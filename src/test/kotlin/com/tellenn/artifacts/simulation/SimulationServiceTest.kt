@@ -41,7 +41,7 @@ class SimulationServiceTest {
 
 	private val catalog = mapOf(
 		"wooden_stick" to gear("wooden_stick", "weapon", SimpleEffect("attack_fire", 10, "A stick.")),
-		"iron_sword" to gear("iron_sword", "weapon", SimpleEffect("attack_fire", 110, "A sword.")),
+		"iron_sword" to gear("iron_sword", "weapon", SimpleEffect("attack_fire", 110, "A sword."), name = "Iron Sword"),
 		"copper_ore" to gear("copper_ore", "resource"),
 		"fire_boost_potion" to gear("fire_boost_potion", "utility", SimpleEffect("boost_dmg_fire", 10, "Hot.")),
 	)
@@ -100,6 +100,46 @@ class SimulationServiceTest {
 	}
 
 	@Test
+	fun `the loadout echoes every slot of the live snapshot`() = runTest {
+		val service = scripted()
+
+		val view = service.simulate(SimulationRequest(character = "Cloud", monster = "chicken", runs = 2, seed = 1))
+
+		assertEquals(GearLoadout.SLOTS.keys.toList(), view.loadout.slots.map { it.slot })
+		val weapon = view.loadout.slots.first { it.slot == "weapon" }
+		assertEquals("wooden_stick", weapon.code)
+		assertEquals("wooden_stick", weapon.name)
+		assertEquals(LoadoutSource.WORN, weapon.source)
+		val empty = view.loadout.slots.first { it.slot == "ring2" }
+		assertEquals(null, empty.code)
+		assertEquals(LoadoutSource.WORN, empty.source)
+		assertEquals(emptyList(), view.loadout.potions)
+	}
+
+	@Test
+	fun `the loadout marks only the overridden slots and lists the potion stacks`() = runTest {
+		val service = scripted()
+
+		val view = service.simulate(
+			SimulationRequest(
+				character = "Cloud",
+				monster = "chicken",
+				runs = 2,
+				seed = 1,
+				gear = mapOf("weapon" to "iron_sword"),
+				potions = mapOf("fire_boost_potion" to 2),
+			),
+		)
+
+		val slots = view.loadout.slots.associateBy { it.slot }
+		assertEquals("iron_sword", slots.getValue("weapon").code)
+		assertEquals("Iron Sword", slots.getValue("weapon").name, "the name comes from the cached catalog")
+		assertEquals(LoadoutSource.OVERLAY, slots.getValue("weapon").source)
+		assertEquals(LoadoutSource.WORN, slots.getValue("shield").source)
+		assertEquals(listOf(PotionStackView("fire_boost_potion", "fire_boost_potion", 2)), view.loadout.potions)
+	}
+
+	@Test
 	fun `an unknown gear slot is rejected before any game read`() = runTest {
 		val service = scripted()
 
@@ -152,11 +192,30 @@ class SimulationServiceTest {
 			}
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
-		return SimulationService(GameApi(GameApiConfig(), http))
+		return SimulationService(GameApi(GameApiConfig(), http), FakeCatalog(catalog.values.toList()))
 	}
 
-	private fun gear(code: String, type: String, effect: SimpleEffect? = null) = Item(
-		name = code,
+	private class FakeCatalog(private val entries: List<Item>) : com.tellenn.artifacts.catalog.CatalogCache {
+		override suspend fun items(): List<Item> = entries
+		override suspend fun monsters() = error("unused")
+		override suspend fun resources() = error("unused")
+		override suspend fun npcs() = error("unused")
+		override suspend fun npcItems() = error("unused")
+		override suspend fun putItem(item: Item) = error("unused")
+		override suspend fun putMonster(monster: com.tellenn.artifacts.api.model.monster.Monster) = error("unused")
+		override suspend fun putResource(resource: com.tellenn.artifacts.api.model.resource.Resource) = error("unused")
+		override suspend fun putNpc(npc: com.tellenn.artifacts.api.model.npc.NPC) = error("unused")
+		override suspend fun replace(
+			items: List<Item>,
+			monsters: List<com.tellenn.artifacts.api.model.monster.Monster>,
+			resources: List<com.tellenn.artifacts.api.model.resource.Resource>,
+			npcs: List<com.tellenn.artifacts.api.model.npc.NPC>,
+			npcItems: List<com.tellenn.artifacts.api.model.npc.NPCItem>,
+		) = error("unused")
+	}
+
+	private fun gear(code: String, type: String, effect: SimpleEffect? = null, name: String = code) = Item(
+		name = name,
 		code = code,
 		level = 1,
 		type = type,

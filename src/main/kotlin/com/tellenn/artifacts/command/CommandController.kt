@@ -31,6 +31,8 @@ import kotlin.time.Duration.Companion.seconds
  * - `POST /commands/fight` `{monster}`
  * - `POST /commands/group-up` `{monster}` (the boss to assemble the crew on)
  * - `POST /commands/grind` `{monster, code, quantity}`
+ * - `POST /commands/craft` `{code, quantity?, character?}` (missing materials are
+ *   delegated to the shared pool; the order waits and retries until they land)
  * - every order accepts an optional `character` overriding the role routing,
  *   and an `Idempotency-Key` header (a retried submission replays the original
  *   report instead of queuing twice);
@@ -100,6 +102,16 @@ class CommandController(
 		@RequestBody command: ManualCommand,
 		@RequestHeader(name = IDEMPOTENCY_KEY, required = false) key: String?,
 	): ManualTaskReport = submitManual(ManualOrder.GRIND, command, key)
+
+	@PostMapping("/craft")
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	fun craft(
+		@RequestBody command: ManualCommand,
+		@RequestHeader(name = IDEMPOTENCY_KEY, required = false) key: String?,
+	): ManualTaskReport = submitManual(ManualOrder.CRAFT, command, key)
+
+	@GetMapping("/craft")
+	fun craftReports(): List<ManualTaskReport> = reportsOf(ManualOrder.CRAFT)
 
 	@GetMapping("/manual")
 	fun manualReports(): List<ManualTaskReport> = manualTasks.reports()

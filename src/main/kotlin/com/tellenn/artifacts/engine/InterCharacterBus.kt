@@ -292,6 +292,20 @@ class InterCharacterBus(
 		}
 	}
 
+	/**
+	 * Drop a goal's OPEN chunks and its need ledger entries: the requester
+	 * cancelled the goal. LOCKED chunks stay untouched — a character is
+	 * mid-work and finishes it (its completion recreates the ledger entry it
+	 * reports into).
+	 */
+	fun releaseGoal(requester: String, goal: String) {
+		synchronized(poolLock) {
+			chunks.removeAll { it.requester == requester && it.goal == goal && it.state == ChunkState.OPEN }
+			ledger.keys.removeAll { it.requester == requester && it.goal == goal }
+		}
+		log.info("{} released the pool need for \"{}\".", requester, goal)
+	}
+
 	/** Drop a chunk without working it (unservable, or already covered elsewhere). */
 	fun drop(chunkId: Long) = synchronized(poolLock) {
 		val index = chunks.indexOfFirst { it.id == chunkId }
