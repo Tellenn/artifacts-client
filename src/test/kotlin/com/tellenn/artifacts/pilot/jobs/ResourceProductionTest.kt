@@ -164,6 +164,7 @@ class ResourceProductionTest {
 		characterLevel: Int = 1,
 		extraTrees: List<Resource> = emptyList(),
 		extraItems: List<Item> = emptyList(),
+		initialCarrying: List<InventorySlot> = emptyList(),
 	): Scripted {
 		val requests = mutableListOf<String>()
 		val crafts = mutableListOf<String>()
@@ -179,7 +180,7 @@ class ResourceProductionTest {
 		val catalog = listOf(ashPlank) + extraItems
 		val itemsByCode = (catalog + ashWood).associateBy { it.code }
 		var at: GameMap = ashTree
-		var carrying: List<InventorySlot> = emptyList()
+		var carrying: List<InventorySlot> = initialCarrying
 		val bus = InterCharacterBus()
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
@@ -189,7 +190,7 @@ class ResourceProductionTest {
 				path == "characters/Kepo" -> respond(
 					json.encodeToString(
 						GameEnvelope.serializer(Character.serializer()),
-						GameEnvelope(kepo(emptyList(), woodcuttingLevel, characterLevel)),
+						GameEnvelope(kepo(carrying, woodcuttingLevel, characterLevel)),
 					),
 				)
 
@@ -256,11 +257,14 @@ class ResourceProductionTest {
 						it.x == moved.x && it.y == moved.y && (moved.mapId == null || it.mapId == moved.mapId)
 					} ?: at
 					visited += at.skin
+					// The bank flows assume a 20-unit bag; the work position keeps
+					// the test's 5-unit bag so gathering stops at 80%.
+					val maxItems = if (at == bank) 20 else capacity
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(MoveActionData.serializer()),
 							GameEnvelope(
-								MoveActionData(cooldown(), destination = at, path = emptyList(), character = kepo(carrying, woodcuttingLevel, characterLevel)),
+								MoveActionData(cooldown(), destination = at, path = emptyList(), character = kepo(carrying, woodcuttingLevel, characterLevel).copy(inventoryMaxItems = maxItems)),
 							),
 						),
 					)
@@ -394,23 +398,22 @@ class ResourceProductionTest {
 			listOf(
 				"characters/Kepo",
 				"my/bank/items", // the equip re-check
-				"my/bank/items", // the banked-units count, before the work
 				// the claim's spec is the default one — the requested item IS this gatherer's product
+				"items/ash_plank", // the recipe: size the craft batch
+				"resources", // the material's gather tile
 				"maps",
 				"my/Kepo/action/move",
-				// 80% of the 5-slot bag: 4 gathers, the fifth slot stays for the plank
+				// the batch's materials fit under the unload threshold: 4 wood for 4 planks
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
 				"my/Kepo/action/gathering",
-				"items/ash_plank",
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/crafting",
 				"maps",
 				"my/Kepo/action/move",
 				"my/Kepo/action/bank/deposit/item",
-				"my/bank/items", // the banked-units count, after the work
 			),
 			requests,
 		)
@@ -463,6 +466,70 @@ class ResourceProductionTest {
 		assertNull(bus.lockedBy("Kepo"), "8 units banked over two bags — the chunk completed and released")
 		assertEquals(emptyList(), bus.queue())
 		assertEquals(2, requests.count { it == "my/Kepo/action/crafting" }, "one craft per bag-pass")
+	}
+
+	@Test
+	fun `a small chunk gathers only its need, not a bag`() = runTest {
+		val scripted = script()
+		scripted.bus.queueWork("Renoir", "ash_wood", 3)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(
+			3,
+			scripted.requests.count { it == "my/Kepo/action/gathering" },
+			"3 units needed, 3 gathered — not the bag's 80%",
+		)
+		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertEquals(3, scripted.bank["ash_wood"])
+	}
+
+	@Test
+	fun `carried units count toward the chunk`() = runTest {
+		val scripted = script(initialCarrying = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 2)))
+		scripted.bus.queueWork("Renoir", "ash_wood", 5)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(
+			3,
+			scripted.requests.count { it == "my/Kepo/action/gathering" },
+			"2 units already in the bag: only 3 more are gathered",
+		)
+		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertEquals(5, scripted.bank["ash_wood"])
+	}
+
+	@Test
+	fun `a chunk already covered by carried units banks without gathering`() = runTest {
+		val scripted = script(initialCarrying = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 4)))
+		scripted.bus.queueWork("Renoir", "ash_wood", 3)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertEquals(
+			0,
+			scripted.requests.count { it == "my/Kepo/action/gathering" },
+			"the bag already covers the need: no gather action at all",
+		)
+		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertEquals(4, scripted.bank["ash_wood"], "everything is banked, the surplus included")
+	}
+
+	@Test
+	fun `a crafted chunk caps its crafts at the remaining product units`() = runTest {
+		val scripted = script()
+		scripted.bus.queueWork("Renoir", "ash_plank", 2)
+
+		scripted.production.pass("Kepo", defaultSpec)
+
+		assertNull(scripted.bus.lockedBy("Kepo"), "2 planks complete the 2-unit chunk in one pass")
+		assertEquals(2, scripted.bank["ash_plank"])
+		assertEquals(
+			2,
+			scripted.requests.count { it == "my/Kepo/action/gathering" },
+			"only the 2 wood the 2 planks need, not a bag",
+		)
 	}
 
 	@Test

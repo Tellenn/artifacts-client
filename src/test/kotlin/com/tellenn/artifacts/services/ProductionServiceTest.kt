@@ -70,24 +70,21 @@ class ProductionServiceTest {
 	private fun gameApi(copperCost: Int = 3): Pair<GameApi, MutableList<Pair<String, String?>>> {
 		val dagger = dagger(copperCost)
 		val requests = mutableListOf<Pair<String, String?>>()
-		var moves = 0
-		var harvested = 0
 
 		/** What the scripted character holds in its bag at this point of the flow. */
 		var carrying: List<InventorySlot> = emptyList()
-		val moveTargets = listOf(resource, workshop, bank)
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			requests += path to (request.body as? TextContent)?.text
 			when {
 				path == "my/Kepo/action/move" -> {
-					val target = moveTargets[moves]
-					moves++
+					val destination = (request.body as? TextContent)?.text.orEmpty()
+					val target = listOf(resource, workshop, bank)
+						.first { "\"x\":${it.x},\"y\":${it.y}" in destination }
 					// A move to the bank keeps the 20-unit bag the bank flows
 					// assume; the work position keeps the test's 5-unit bag so
 					// gathering stops at 80%.
-					val destination = (request.body as? TextContent)?.text.orEmpty()
-					val maxItems = if ("\"x\":${bank.x},\"y\":${bank.y}" in destination) 20 else capacity
+					val maxItems = if (target == bank) 20 else capacity
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(MoveActionData.serializer()),
@@ -108,10 +105,7 @@ class ProductionServiceTest {
 				}
 
 				path == "my/Kepo/action/gathering" -> {
-					harvested++
-					carrying = (0 until harvested).map {
-						InventorySlot(slot = it, code = "copper", quantity = 1)
-					}
+					carrying = carrying + InventorySlot(slot = carrying.size, code = "copper", quantity = 1)
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(SkillActionData.serializer()),
@@ -121,12 +115,7 @@ class ProductionServiceTest {
 									details = SkillDetails(xp = 1, items = listOf(Drop(code = "copper", quantity = 1))),
 									character = at(
 										resource,
-										sampleCharacter(
-											name = "Kepo",
-											inventory = (0 until harvested).map {
-												InventorySlot(slot = it, code = "copper", quantity = 1)
-											},
-										),
+										sampleCharacter(name = "Kepo", inventory = carrying),
 									),
 								),
 							),
@@ -195,19 +184,22 @@ class ProductionServiceTest {
 					),
 				)
 
-				path == "my/Kepo/action/bank/deposit/item" -> respond(
-					json.encodeToString(
-						GameEnvelope.serializer(BankItemActionData.serializer()),
-						GameEnvelope(
-							BankItemActionData(
-								cooldown = cooldown(),
-								items = emptyList(),
-								bank = listOf(SimpleItem(code = "copper_dagger", quantity = 1)),
-								character = at(bank, sampleCharacter(name = "Kepo"), maxItems = 20),
+				path == "my/Kepo/action/bank/deposit/item" -> {
+					carrying = emptyList()
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(BankItemActionData.serializer()),
+							GameEnvelope(
+								BankItemActionData(
+									cooldown = cooldown(),
+									items = emptyList(),
+									bank = listOf(SimpleItem(code = "copper_dagger", quantity = 1)),
+									character = at(bank, sampleCharacter(name = "Kepo"), maxItems = 20),
+								),
 							),
 						),
-					),
-				)
+					)
+				}
 
 				else -> error("unexpected path: $path")
 			}
@@ -430,6 +422,34 @@ class ProductionServiceTest {
 			requests.map { it.first },
 		)
 		assertTrue(after.inventory.isEmpty())
+	}
+
+	@Test
+	fun `gathering reports every action and every bank trip to the caller`() = runTest {
+		val (gameApi, _) = gameApi()
+		val character = sampleCharacter(name = "Kepo").copy(inventoryMaxItems = capacity)
+		val production = ProductionService(
+			MovementService(gameApi, emptyWorld()),
+			GatheringService(gameApi),
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			CraftService(gameApi),
+			RecyclingService(gameApi),
+		)
+		val seen = mutableListOf<Int>()
+
+		production.gather(
+			character,
+			position = resource,
+			itemCode = "copper",
+			quantity = 6,
+			onProgress = { seen += InventoryFill.carried(it, "copper") },
+		)
+
+		assertEquals(
+			listOf(1, 2, 3, 4, 0, 1, 2),
+			seen,
+			"the carried count climbs, drops at the bank trip (its 4 units deposited), then climbs again",
+		)
 	}
 
 	// --- fixtures ---

@@ -261,6 +261,21 @@ class RoamingCombatServiceTest {
 	}
 
 	@Test
+	fun `grinding reports every fight and bank trip to the caller`() = runTest {
+		val (service, _) = script(fighter(), listOf(monster("chicken")), listOf(start, nearChicken, farChicken))
+		val seen = mutableListOf<Int>()
+
+		service.grind(
+			fighter(),
+			"chicken_wing",
+			quantity = 5,
+			onProgress = { seen += InventoryFill.carried(it, "chicken_wing") },
+		)
+
+		assertEquals(listOf(3, 6, 0), seen, "the loot climbs per fight and empties at the final bank")
+	}
+
+	@Test
 	fun `a boss is never a roam target`() = runTest {
 		val (service, requests) = script(
 			fighter(),

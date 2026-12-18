@@ -51,6 +51,8 @@ data class WorkChunkView(
 	val goal: String?,
 	/** Units the claimer banked so far — live progress. */
 	val banked: Int,
+	/** Units the claimer carries right now (a display estimate, never completion). */
+	val carried: Int,
 	/** "OPEN" or "LOCKED". */
 	val state: String,
 	/** The lock: the gatherer working this chunk, null while open. */

@@ -225,10 +225,15 @@ class ResourceProduction(
 
 	/**
 	 * Work a pool chunk — the one already locked by this character (a chunk
-	 * spans several bag-passes, the lock persists across passes), or the next
+	 * spans several passes, the lock persists across passes), or the next
 	 * OPEN one it can actually gather ([claimable]). [fallback] is the pass's
 	 * own spec when it has one: a chunk asking for its product is served by
 	 * it.
+	 *
+	 * The pass is bounded by the chunk's remaining need (quantity − banked −
+	 * carried), not by the bag: a small chunk costs a small pass. Delivery is
+	 * reported from the character's own snapshots ([ChunkDelivery]), never
+	 * from the shared bank's delta.
 	 *
 	 * No claim-time bank check: the open work already mirrors the
 	 * requester's *current* shortfall (reconciled from the bank at queue
@@ -252,17 +257,75 @@ class ResourceProduction(
 				}
 		}
 
+		var current = character
+		val delivery = ChunkDelivery(bus, chunk)
+		delivery.observe(current)
+		val carried = InventoryFill.carried(current, chunk.itemCode)
+		val remaining = chunk.remaining(carried)
+		// gather's quota is a total to hold, carried units included: the chunk's
+		// whole need, not the remaining new units.
+		val need = (chunk.quantity - chunk.banked).coerceAtLeast(0)
 		log.info(
-			"{} works {}'s chunk: {}/{} ×\"{}\" banked — this pass banks one bag.",
-			character.name, chunk.requester, chunk.banked, chunk.quantity, chunk.itemCode,
+			"{} works {}'s chunk: {}/{} ×\"{}\" banked, {} left after what it carries.",
+			character.name, chunk.requester, chunk.banked, chunk.quantity, chunk.itemCode, remaining,
 		)
 		objective.say("Je récolte ${chunk.itemCode} pour ${chunk.requester}")
-		val before = bank.contents()[chunk.itemCode] ?: 0
-		val tile = movement.nearestTile(character, contentCode = spec.resource)
-		production.work(character, tile, spec.product?.let { ProductionService.CraftSpec(it) })
-		val banked = (bank.contents()[chunk.itemCode] ?: 0) - before
-		if (banked > 0) bus.banked(chunk.id, banked)
+
+		if (remaining > 0) {
+			current = if (spec.product == chunk.itemCode) {
+				serveCrafts(current, chunk.itemCode, remaining, delivery)
+			} else {
+				val tile = movement.nearestTile(current, contentCode = spec.resource)
+				production.gather(current, tile, chunk.itemCode, need, delivery::observe)
+			}
+		}
+
+		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = bank.depositAll(current)
+		delivery.observe(current)
 		return true
+	}
+
+	/**
+	 * Serve a chunk of a crafted item: gather the materials of at most
+	 * [remaining] crafts, make one batch from the bag, and let [delivery]
+	 * report the products as they land.
+	 *
+	 * The batch is sized so its materials stay under the bag's unload
+	 * threshold (`(target - occupied) / perCraft`): a mid-gather bank trip
+	 * would deposit materials the craft then lacks. When the bag leaves no
+	 * room for one craft, the pass banks and ends; the next pass starts on an
+	 * empty bag. Surplus materials are banked by the caller.
+	 */
+	private suspend fun serveCrafts(
+		character: Character,
+		product: String,
+		remaining: Int,
+		delivery: ChunkDelivery,
+	): Character {
+		val recipe = craft.recipe(product)
+		val perCraft = recipe.items.sumOf { it.quantity }
+		check(perCraft > 0) { "\"$product\" lists no materials — its chunk cannot be sized." }
+		val room = (InventoryFill.target(character) - InventoryFill.occupied(character)).coerceAtLeast(0)
+		val crafts = minOf(remaining, room / perCraft)
+		if (crafts <= 0) return character
+
+		var current = character
+		for (material in craft.materials(recipe, crafts)) {
+			val resource = checkNotNull(costs.resourceDropping(material.code)) {
+				"\"$product\" needs \"${material.code}\" but no resource drops it."
+			}
+			val tile = movement.nearestTile(current, contentCode = resource.code)
+			current = production.gather(current, tile, material.code, material.quantity, delivery::observe)
+		}
+		val craftable = recipe.items.minOf { InventoryFill.carried(current, it.code) / it.quantity }
+		val batch = minOf(crafts, craftable)
+		if (batch > 0) {
+			current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
+			current = craft.craft(current, product, batch)
+			delivery.observe(current)
+		}
+		return current
 	}
 
 	/**

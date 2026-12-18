@@ -54,6 +54,27 @@ class ObjectiveServiceTest {
 	}
 
 	@Test
+	fun `a locked chunk shows carried progress capped at its quantity`() {
+		bus.queueWork("Renoir", "iron_ore", 17)
+		val chunk = assertNotNull(bus.claim("Renoir"))
+		bus.carried(chunk.id, 41)
+
+		val view = service().objective("Renoir")
+
+		assertEquals("Je récolte iron_ore pour Renoir (17/17)", view.label)
+	}
+
+	@Test
+	fun `the label counts banked and carried together`() {
+		bus.queueWork("Renoir", "iron_ore", 17)
+		val chunk = assertNotNull(bus.claim("Renoir"))
+		bus.banked(chunk.id, 10)
+		bus.carried(chunk.id, 5)
+
+		assertEquals("Je récolte iron_ore pour Renoir (15/17)", service().objective("Renoir").label)
+	}
+
+	@Test
 	fun `a manual order outranks a work chunk`() {
 		bus.queueWork("Renoir", "copper", 80)
 		bus.claim("Tellenn")

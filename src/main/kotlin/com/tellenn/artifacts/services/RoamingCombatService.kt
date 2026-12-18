@@ -54,8 +54,17 @@ class RoamingCombatService(
 	 * Grind [quantity] units of [itemCode] for [character]: fight the nearest
 	 * winnable monster dropping it, banking bags as they fill, and end at the
 	 * bank with everything deposited. Returns the post-bank character.
+	 *
+	 * [onProgress] receives the post-action character after every fight and
+	 * every bank trip: the caller observes the loot land and bank without
+	 * trusting a shared bank delta. It cannot alter the run.
 	 */
-	suspend fun grind(character: Character, itemCode: String, quantity: Int): Character {
+	suspend fun grind(
+		character: Character,
+		itemCode: String,
+		quantity: Int,
+		onProgress: (Character) -> Unit = {},
+	): Character {
 		require(quantity > 0) { "Cannot grind $quantity × \"$itemCode\": the quantity must be positive." }
 		val monsters = monstersDropping(itemCode)
 		check(monsters.isNotEmpty()) { "No monster drops \"$itemCode\" — there is nothing to grind." }
@@ -71,7 +80,7 @@ class RoamingCombatService(
 			"{} grinds {} ×\"{}\": fighting \"{}\" at map {} ({},{}).",
 			dressed.name, quantity, itemCode, monsterCode, target.mapId, target.x, target.y,
 		)
-		return grindAt(dressed, target, monsterCode, itemCode, quantity)
+		return grindAt(dressed, target, monsterCode, itemCode, quantity, onProgress)
 	}
 
 	/**
@@ -80,7 +89,13 @@ class RoamingCombatService(
 	 * the target, and the same simulation gate decides whether it is fought at
 	 * all. Returns the post-bank character.
 	 */
-	suspend fun grindMonster(character: Character, monsterCode: String, itemCode: String, quantity: Int): Character {
+	suspend fun grindMonster(
+		character: Character,
+		monsterCode: String,
+		itemCode: String,
+		quantity: Int,
+		onProgress: (Character) -> Unit = {},
+	): Character {
 		require(quantity > 0) { "Cannot grind $quantity × \"$itemCode\": the quantity must be positive." }
 		val monster = gameApi.docs.monsters.get(monsterCode)
 		check(monster.type == MonsterType.NORMAL || monster.type == MonsterType.ELITE) {
@@ -100,7 +115,7 @@ class RoamingCombatService(
 			"{} grinds {} ×\"{}\": fighting \"{}\" at map {} ({},{}).",
 			dressed.name, quantity, itemCode, monsterCode, target.mapId, target.x, target.y,
 		)
-		return grindAt(dressed, target, monsterCode, itemCode, quantity)
+		return grindAt(dressed, target, monsterCode, itemCode, quantity, onProgress)
 	}
 
 	/**
@@ -139,14 +154,19 @@ class RoamingCombatService(
 		monsterCode: String,
 		itemCode: String,
 		quantity: Int,
+		onProgress: (Character) -> Unit,
 	): Character {
-		var current = movement.travelTo(character, target)
+		var current = character
+		// Already carrying the quota (an interrupted pass, a leftover bag): the
+		// trip to the monster would be wasted, go straight to the bank.
+		if (carried(current, itemCode) < quantity) current = movement.travelTo(current, target)
 		var banked = 0
 		var dryBags = 0
 		while (banked + carried(current, itemCode) < quantity) {
 			if (!InventoryFill.isNearFull(current)) {
 				current = restIfWounded(current)
 				current = combat.fight(current)
+				onProgress(current)
 				continue
 			}
 			val inBag = carried(current, itemCode)
@@ -162,11 +182,14 @@ class RoamingCombatService(
 			}
 			current = movement.moveToNearestAvailableBank(current)
 			current = bank.depositAll(current, depositGold = false)
+			onProgress(current)
 			if (banked + carried(current, itemCode) >= quantity) break
 			current = movement.travelTo(current, target)
 		}
 		current = movement.moveToNearestAvailableBank(current)
-		return bank.depositAll(current)
+		current = bank.depositAll(current)
+		onProgress(current)
+		return current
 	}
 
 	/**
@@ -240,8 +263,7 @@ class RoamingCombatService(
 	}
 
 	/** How many units of [itemCode] the character carries (summed across slots). */
-	private fun carried(character: Character, itemCode: String): Int =
-		character.inventory.filter { it.isOccupied && it.code == itemCode }.sumOf { it.quantity }
+	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)
 
 	companion object {
 		/** Battles the gate runs; the local engine is cheap and needs no API calls. */

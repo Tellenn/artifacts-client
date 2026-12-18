@@ -24,6 +24,13 @@ object InventoryFill {
 	fun occupied(character: Character): Int =
 		character.inventory.filter { it.isOccupied }.sumOf { it.quantity }
 
+	/**
+	 * Units of [itemCode] carried across every slot: a stack counts its whole
+	 * quantity, and the empty slots the API lists contribute nothing.
+	 */
+	fun carried(character: Character, itemCode: String): Int =
+		character.inventory.filter { it.isOccupied && it.code == itemCode }.sumOf { it.quantity }
+
 	/** Free item units in the bag. */
 	fun freeSlots(character: Character): Int =
 		(character.inventoryMaxItems - occupied(character)).coerceAtLeast(0)

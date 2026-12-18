@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicLong
  * character: whoever can serve it claims it (the lock), so the work is never
  * tied to one crew member. Chunks are [InterCharacterBus.CHUNK_UNITS] units
  * (a bag's worth for most characters), and their whole lifecycle — open,
- * locked with owner and banked progress — is observable through
+ * locked with owner, banked and carried progress — is observable through
  * [InterCharacterBus.queue].
  */
 data class WorkChunk(
@@ -29,8 +29,20 @@ data class WorkChunk(
 	val claimedBy: String? = null,
 	/** Units the claimer banked so far — live progress. */
 	val banked: Int = 0,
+	/**
+	 * Units of [itemCode] the claimer currently holds, for the report's live
+	 * progress. Display only: reconcile and completion never read it.
+	 */
+	val carried: Int = 0,
 	val createdAt: Instant,
-)
+) {
+
+	/** Units still to deliver: the need minus what is banked or already in hand. */
+	fun remaining(carried: Int): Int = (quantity - banked - carried).coerceAtLeast(0)
+
+	/** What the front shows: delivered or in hand, never past the need. */
+	val secured: Int get() = minOf(quantity, banked + carried)
+}
 
 /** A chunk's lifecycle: open for claiming, locked by a gatherer. */
 enum class ChunkState {
@@ -262,9 +274,25 @@ class InterCharacterBus(
 
 	/** Lock the chunk at [index] to [claimer]. Call under [poolLock]. */
 	private fun lock(index: Int, claimer: String): WorkChunk {
-		val locked = chunks[index].copy(state = ChunkState.LOCKED, claimedBy = claimer)
+		val locked = chunks[index].copy(state = ChunkState.LOCKED, claimedBy = claimer, carried = 0)
 		chunks[index] = locked
 		return locked
+	}
+
+	/**
+	 * Record the units of the chunk's item [claimer] currently carries, for
+	 * the report's live progress. Display only: [queueWork] reconcile and
+	 * completion never read it. A chunk that is gone or no longer locked
+	 * (released, completed, expired) is a no-op.
+	 */
+	fun carried(chunkId: Long, units: Int) = synchronized(poolLock) {
+		pruneExpired()
+		val index = chunks.indexOfFirst { it.id == chunkId }
+		if (index < 0) return@synchronized
+		val chunk = chunks[index]
+		if (chunk.state != ChunkState.LOCKED) return@synchronized
+		val updated = chunk.copy(carried = units.coerceAtLeast(0))
+		if (updated != chunk) chunks[index] = updated
 	}
 
 	/**
@@ -281,7 +309,10 @@ class InterCharacterBus(
 		val need = ledger.getOrPut(NeedKey(chunk.requester, chunk.itemCode, chunk.goal)) { NeedLedger() }
 		need.delivered += units
 		need.updatedAt = clock.instant()
-		val updated = chunk.copy(banked = chunk.banked + units)
+		val updated = chunk.copy(
+			banked = chunk.banked + units,
+			carried = (chunk.carried - units).coerceAtLeast(0),
+		)
 		if (updated.banked >= updated.quantity) {
 			chunks.removeAt(index)
 			log.info("{} completed {}'s chunk: {} ×\"{}\" banked.", updated.claimedBy, updated.requester, updated.quantity, updated.itemCode)
@@ -399,7 +430,7 @@ class InterCharacterBus(
 		val index = chunks.indexOfFirst { it.id == chunkId }
 		if (index < 0) return@synchronized
 		val chunk = chunks[index]
-		val released = chunk.copy(state = ChunkState.OPEN, claimedBy = null)
+		val released = chunk.copy(state = ChunkState.OPEN, claimedBy = null, carried = 0)
 		chunks[index] = released
 		log.info(
 			"{} released {} ×\"{}\" ({} banked) back to the pool.",

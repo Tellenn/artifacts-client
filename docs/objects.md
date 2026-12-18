@@ -240,13 +240,18 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   upstream.
 - **Shape (v2):** `WorkChunk` — `requester`, `itemCode`,
   `quantity` (chunks hold 80 units), `state` (`OPEN` / `LOCKED`),
-  `claimedBy` (the lock: the crew member working it), `banked` (live
-  progress), `createdAt` (30-minute TTL, pruned lazily). The pool is
+  `claimedBy` (the lock: the crew member working it), `banked` (units
+  delivered), `carried` (units the claimer holds right now — a display
+  estimate, never part of reconcile or completion), `createdAt` (30-minute
+  TTL, pruned lazily). The pool is
   **free**: a chunk is not addressed to a character, any crew member able to
   serve it claims it (a gatherer whose skill level covers the resource, the
   fighter for monster drops). The requester reconciles the OPEN chunks to its
   current shortfall every pass; a chunk completes (lock releases) when its
-  quantity is banked. A character that cannot serve a chunk **releases** it
+  quantity is banked. A serving pass is bounded by the chunk's remaining need
+  (`quantity − banked − carried`): the bag is only the upper bound. Progress
+  is reported from the serving character's own snapshots, never a shared bank
+  delta. A character that cannot serve a chunk **releases** it
   (lock cleared, progress kept) and remembers the item until restart instead of
   dropping the crew's need; whoever can still serves it. The bank is the
   hand-off — there is no ack message.
@@ -493,7 +498,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   lane, raid run, event lane, job engine; one entry per character and kind,
   cleared at pass end). `report/ObjectiveService` resolves them at read time
   and derives `WORK` from the bus's locked chunk (item, requester,
-  `banked/quantity`, labelled `Je récolte …`). The job engine hands each pass a
+  `min(quantity, banked + carried)/quantity`, labelled `Je récolte …`). The job engine hands each pass a
   `PassObjective` reporter: the label starts at the job's `passLabel` and the
   job replaces it with its branch's first-person intent (`Je fais une tâche`,
   `Je récolte <resource> pour fabriquer <product>`, …), last label wins.

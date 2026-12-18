@@ -16,7 +16,9 @@ import java.util.concurrent.ConcurrentHashMap
  * Serves one combat chunk of the shared work pool (roadmap #4): the chunk the
  * character already locked (a chunk spans passes) or the first OPEN chunk only
  * combat can supply (a monster drop). The material is ground with
- * [RoamingCombatService] and the banked progress reported on the chunk.
+ * [RoamingCombatService] and the banked progress reported on the chunk from
+ * the character's own snapshots ([ChunkDelivery]), never from a shared bank
+ * delta.
  *
  * A character that cannot serve a chunk (no winnable monster, a dry bag…)
  * hands it **back to the pool** instead of destroying it, and never claims
@@ -30,7 +32,6 @@ import java.util.concurrent.ConcurrentHashMap
 @Service
 class CombatChunkWork(
 	private val bus: InterCharacterBus,
-	private val bank: BankService,
 	private val costs: MaterialCostEstimator,
 	private val roaming: RoamingCombatService,
 ) {
@@ -58,14 +59,17 @@ class CombatChunkWork(
 	suspend fun serve(character: Character, objective: PassObjective = PassObjective.NONE): Outcome {
 		val chunk = bus.lockedBy(character.name) ?: claimMonsterDrop(character.name) ?: return Outcome.NONE
 		// The chunk's material is a monster drop by construction (only combat
-		// supplies what no resource drops): grind it, then report what landed in
-		// the bank so the chunk's progress stays observable.
+		// supplies what no resource drops): grind it, reporting the loot from
+		// the character's own snapshots so the progress stays observable.
 		objective.say("Je chasse ${chunk.itemCode} pour ${chunk.requester}")
-		val before = bank.contents()[chunk.itemCode] ?: 0
+		val delivery = ChunkDelivery(bus, chunk)
+		delivery.observe(character)
 		return try {
-			roaming.grind(character, chunk.itemCode, chunk.quantity - chunk.banked)
-			val gained = (bank.contents()[chunk.itemCode] ?: 0) - before
-			if (gained > 0) bus.banked(chunk.id, gained)
+			val need = chunk.quantity - chunk.banked
+			// grind counts the carried loot too: an already-covered need is a
+			// bank trip, no wasted travel to the monster.
+			if (need > 0) roaming.grind(character, chunk.itemCode, need, delivery::observe)
+			else bus.banked(chunk.id, 0)
 			Outcome.WORKED
 		} catch (cancelled: CancellationException) {
 			throw cancelled

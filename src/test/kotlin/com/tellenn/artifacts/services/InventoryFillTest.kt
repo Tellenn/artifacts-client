@@ -60,4 +60,21 @@ class InventoryFillTest {
 		assertEquals(5, InventoryFill.freeSlots(stacked))
 		assertTrue(InventoryFill.isNearFull(stacked), "95 of 100 units is past the 80% threshold")
 	}
+
+	@Test
+	fun `the item-level carried count sums stacks and ignores empty slots`() {
+		val character = sampleCharacter(
+			name = "Kepo",
+			inventory = listOf(
+				InventorySlot(slot = 0, code = "iron_ore", quantity = 17),
+				InventorySlot(slot = 1, code = "iron_ore", quantity = 24),
+				InventorySlot(slot = 2, code = "ash_wood", quantity = 5),
+				InventorySlot(slot = 3, code = "", quantity = 0),
+			),
+		)
+
+		assertEquals(41, InventoryFill.carried(character, "iron_ore"), "two stacks of the same item add up")
+		assertEquals(5, InventoryFill.carried(character, "ash_wood"))
+		assertEquals(0, InventoryFill.carried(character, "copper"), "an absent item is zero, not an error")
+	}
 }

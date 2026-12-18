@@ -12,7 +12,8 @@ import org.springframework.stereotype.Service
  * label per character, at read time from live state only:
  *
  *  1. a running manual order (the manual lane publishes it);
- *  2. a locked work chunk (the bus's lock: item, requester, banked progress);
+ *  2. a locked work chunk (the bus's lock: item, requester, banked and
+ *     carried progress);
  *  3. an armed raid participant (the raid run publishes it);
  *  4. a world event being served (the event lane publishes it);
  *  5. the job's current pass (the job engine publishes it);
@@ -34,7 +35,7 @@ class ObjectiveService(
 		val work = bus.lockedBy(name)?.let { chunk ->
 			TrackedObjective(
 				kind = ObjectiveKind.WORK,
-				label = "Je récolte ${chunk.itemCode} pour ${chunk.requester} (${chunk.banked}/${chunk.quantity})",
+				label = "Je récolte ${chunk.itemCode} pour ${chunk.requester} (${chunk.secured}/${chunk.quantity})",
 				updatedAt = chunk.createdAt,
 			)
 		}

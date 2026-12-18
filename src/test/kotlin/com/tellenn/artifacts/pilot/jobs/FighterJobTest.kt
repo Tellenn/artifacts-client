@@ -7,9 +7,9 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskManagementService
@@ -18,6 +18,9 @@ import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
 import kotlinx.coroutines.test.runTest
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.eq
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
@@ -32,6 +35,12 @@ class FighterJobTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 	private val cloud = sampleCharacter(name = "Cloud")
+
+	/** A non-null stand-in for Mockito's `any()` matcher on a Kotlin non-null parameter. */
+	private fun <T> anyValue(): T = any() as T
+
+	/** A non-null stand-in for Mockito's `eq()` matcher on a Kotlin non-null parameter. */
+	private fun <T> eqValue(value: T): T = eq(value) as T
 
 	private fun gameApi(): GameApi {
 		val engine = MockEngine { request ->
@@ -59,20 +68,23 @@ class FighterJobTest {
 	}
 
 	@Test
-	fun `a monster-drop chunk is ground first and its banked progress reported`() = runTest {
+	fun `a monster-drop chunk is ground first and its progress reported from the fighter's own snapshots`() = runTest {
 		val api = gameApi()
 		val bus = InterCharacterBus()
 		bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
-		val bank = mock(BankService::class.java)
-		doReturn(emptyMap<String, Int>(), mapOf("chicken_wing" to 10)).`when`(bank).contents()
-		doReturn(cloud).`when`(roaming).grind(cloud, "chicken_wing", 10)
-		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+		doAnswer { invocation ->
+			val progress = invocation.getArgument<(Character) -> Unit>(3)
+			progress(cloud.copy(inventory = listOf(InventorySlot(slot = 0, code = "chicken_wing", quantity = 10))))
+			progress(cloud) // the bank trip empties the bag
+			cloud
+		}.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 
 		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
-		verify(roaming).grind(cloud, "chicken_wing", 10)
+		verify(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
 		verify(taskManagement, never()).work(cloud)
 		assertEquals(emptyList(), bus.queue(), "the banked quantity completes the chunk")
 	}
@@ -84,11 +96,10 @@ class FighterJobTest {
 		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
-		val bank = mock(BankService::class.java)
-		doReturn(emptyMap<String, Int>()).`when`(bank).contents()
-		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
+		doThrow(IllegalStateException("No winnable monster"))
+			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 		doReturn(cloud).`when`(taskManagement).work(cloud)
-		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 
 		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
@@ -103,15 +114,14 @@ class FighterJobTest {
 		val bus = InterCharacterBus()
 		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
 		val roaming = mock(RoamingCombatService::class.java)
-		val bank = mock(BankService::class.java)
-		doReturn(emptyMap<String, Int>()).`when`(bank).contents()
-		doThrow(IllegalStateException("No winnable monster")).`when`(roaming).grind(cloud, "blue_slimeball", 2)
-		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+		doThrow(IllegalStateException("No winnable monster"))
+			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 
 		combatChunks.serve(cloud)
 		combatChunks.serve(cloud)
 
-		verify(roaming, times(1)).grind(cloud, "blue_slimeball", 2)
+		verify(roaming, times(1)).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 	}
 
 	@Test
@@ -119,11 +129,10 @@ class FighterJobTest {
 		val bus = InterCharacterBus()
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
-		val bank = mock(BankService::class.java)
 		doReturn(cloud).`when`(taskManagement).work(cloud)
 
 		val api = gameApi()
-		val combatChunks = CombatChunkWork(bus, bank, MaterialCostEstimator(api), roaming)
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
 
 		verify(taskManagement).work(cloud)

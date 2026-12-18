@@ -11,7 +11,8 @@ import org.springframework.stereotype.Service
  * Work order per pass:
  *  1. **help the crew** (roadmap #4/#8) — a monster-drop material chunk queued
  *     by the crafter is served first, through [CombatChunkWork]: grind it
- *     (nearest winnable monster, fight, bank) and report the banked progress;
+ *     (nearest winnable monster, fight, bank) and report its progress from
+ *     the character's own snapshots;
  *  2. **task** — otherwise the task cycle: keep a task, check the local battle
  *     simulator before ever fighting, grind the task's monster, rest under
  *     55% HP, complete and bank ([TaskManagementService]).

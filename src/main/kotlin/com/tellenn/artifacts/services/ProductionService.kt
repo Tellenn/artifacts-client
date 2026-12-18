@@ -107,12 +107,17 @@ class ProductionService(
 	 * inventory when it returns. Fails loudly when a full bag holds none of
 	 * [itemCode] — the tile does not yield it, and looping would bank junk
 	 * forever.
+	 *
+	 * [onProgress] receives the post-action character after **every** gather
+	 * action and **every** bank trip of the run: the caller observes the
+	 * carried units climb and drop without guessing. It cannot alter the run.
 	 */
 	suspend fun gather(
 		character: Character,
 		position: GameMap,
 		itemCode: String,
 		quantity: Int,
+		onProgress: (Character) -> Unit = {},
 	): Character {
 		require(quantity > 0) { "Cannot gather $quantity × \"$itemCode\": the quantity must be positive." }
 		var current = movement.moveTo(character, position)
@@ -120,6 +125,7 @@ class ProductionService(
 		while (banked + carried(current, itemCode) < quantity) {
 			if (!gathering.isNearFull(current)) {
 				current = gathering.gather(current)
+				onProgress(current)
 				continue
 			}
 			val inBag = carried(current, itemCode)
@@ -129,14 +135,14 @@ class ProductionService(
 			banked += inBag
 			current = movement.moveToNearestAvailableBank(current)
 			current = bank.depositAll(current, depositGold = false)
+			onProgress(current)
 			current = movement.moveTo(current, position)
 		}
 		return current
 	}
 
 	/** How many units of [itemCode] the character carries (summed across slots). */
-	private fun carried(character: Character, itemCode: String): Int =
-		character.inventory.filter { it.isOccupied && it.code == itemCode }.sumOf { it.quantity }
+	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)
 
 	/**
 	 * Bank-first crafting (the deferred #8 follow-up): withdraw what the

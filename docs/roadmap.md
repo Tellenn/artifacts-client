@@ -249,11 +249,13 @@ completed by banking. Over-gathering stops by construction:
   (requester, item, **goal**): a chunk carries the final item it serves, so
   two goals needing the same material keep their own shortfalls instead of
   overwriting each other, and the pool reads as *who* asked for *what*.
-- **Locked on claim** — a character works one chunk at a time, one bag-pass
-  per job pass, reporting banked units (a bank read before and after the
-  pass — the delta is its work); the lock persists across passes and
-  releases when the quantity is banked. **The lock and the banked progress
-  are observable** on the chunk.
+- **Locked on claim** — a character works one chunk at a time, reporting
+  banked units from its own action results (a carried-units drop on a
+  deposit), never from a shared bank delta; the pass is bounded by the
+  chunk's remaining need (quantity − banked − carried), the bag being only
+  the upper bound. The lock persists across passes and
+  releases when the quantity is banked. **The lock, the banked progress and
+  the live carried estimate are observable** on the chunk.
 - **A hint may preempt** — queueing a chunk may name a wake candidate (the
   role best placed to produce it): its one-shot interrupt is flagged (the
   timegate consumes it before the next action) unless it already holds a
@@ -272,6 +274,15 @@ completed by banking. Over-gathering stops by construction:
   again, expiring with the chunks): the front shows an advancement
   ("80/240") instead of only the remaining total. Both are exposed by the
   report API (#6).
+
+**Decision (2026-12-18):** a chunk pass is bounded by the chunk's remaining
+need; the bag is only the upper bound. The earlier v2 text said "one bag-pass
+per job pass" and measured progress as a bank delta before/after. A 17-unit
+need then cost a whole bag and read `0/17` while its ore sat in the bag, and a
+concurrent withdrawal of the same item could cancel the delta. The serving
+pass now counts what it already carries, gathers only up to the need, and
+reports from its own snapshots; `carried` is a display-only chunk field, never
+part of reconcile or completion.
 
 Consumption: a gatherer's pass (`ResourceProduction`) claims/continues a
 chunk it can serve first — the chunk's item is served by the default spec

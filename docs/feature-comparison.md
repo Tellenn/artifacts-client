@@ -188,7 +188,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
   materials; delegatable shortfalls queued as chunks; task fallback when nothing was
   crafted.
 - Work-chunk pool: free chunks reconciled to the current shortfall, claimed by whoever can serve them, locks that
-  persist across passes, observable banked progress, 30-minute lazy expiry, release
+  persist across passes, observable banked and carried progress, 30-minute lazy expiry, release
   with progress.
 - Group-up: call state machine (REQUESTED → READY → FIGHTING, 30-minute TTL),
   interrupt flagging, travel, combat gear, leader verification, participants fight.

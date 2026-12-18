@@ -6,6 +6,23 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 — Running a simulation crashed the page when the backend predated the loadout echo
+
+- **Symptom:** on `/simulation` (artifacts-front), pressing `Simuler`
+  replaced the page with Next.js's "This page couldn't load" error page; the
+  console showed `Cannot read properties of undefined (reading 'slots')`.
+- **Root cause:** `SimulationResult` rendered `view.loadout.slots`
+  unconditionally. `loadout` was added to `POST /simulation/local` by spec 003,
+  so a backend instance started before that change answers without it and the
+  render throws inside the client component.
+- **Fix:** the result guards the optional blocks (`loadout`, `sampleBattle.log`,
+  `drops`) and shows an explicit "Stuff simulé indisponible" note instead of
+  crashing; restarting the backend restores the full echo.
+- **Regression test:** `artifacts-front/e2e/simulation.spec.ts` "une réponse
+  sans loadout (backend plus ancien) ne fait pas tomber la page" (the mock
+  backend serves the pre-003 shape via `/__control`), plus the normal-run test
+  asserting the loadout list.
+
 ## 2026-12-18 — The gear plan named one artifact as best in several slots
 
 - **Symptom:** `POST /simulation/gear-plan` with two copies of one artifact in
@@ -22,6 +39,35 @@ yet.
 - **Regression test:** `GearPlanServiceTest` "three artifact slots never reuse
   one artifact even with stock" and "a worn artifact is not planned for another
   slot".
+
+## 2026-12-18 — A 17-unit chunk cost a whole bag and read `0/17` while its ore sat in the bag
+
+- **Symptom:** Renoir showed `Je récolte iron_ore pour Renoir (0/17)` while
+  already carrying 41 `iron_ore`, and kept gathering a whole bag for the
+  17-unit need.
+- **Root cause:** two holes in the chunk-serving path.
+  `ResourceProduction.serveChunk` ran a full `ProductionService.work` pass
+  (gather to the bag's 80% unload threshold) and never consulted the chunk's
+  remaining need; and the objective label read only `chunk.banked`, which
+  moves after the bank trip. Progress was also a shared bank delta
+  (before/after), which a concurrent withdrawal of the same item can cancel.
+- **Fix:** the serving pass is bounded by `quantity − banked − carried`
+  (carried units count first; a covered chunk banks without gathering), and
+  delivery is reported from the character's own snapshots
+  (`ChunkDelivery`): a carried-units drop on a deposit is the delivered
+  amount, clamped to the need, and it keeps the chunk's display-only
+  `carried` field current. The objective and queue views show
+  `min(quantity, banked + carried)/quantity`.
+- **Regression tests:** `ResourceProductionTest` "a small chunk gathers only
+  its need, not a bag", "carried units count toward the chunk", "a chunk
+  already covered by carried units banks without gathering", "a crafted chunk
+  caps its crafts at the remaining product units"; `ObjectiveServiceTest` "a
+  locked chunk shows carried progress capped at its quantity", "the label
+  counts banked and carried together"; `InterCharacterBusTest` "carried units
+  are display-only - reconcile and completion still count banked";
+  `ProductionServiceTest` "gathering reports every action and every bank trip
+  to the caller"; `FighterJobTest` "a monster-drop chunk is ground first and
+  its progress reported from the fighter's own snapshots".
 
 ## 2026-12-18 — The hunting miner idled 10 minutes per pass on a full bag (fight 497)
 

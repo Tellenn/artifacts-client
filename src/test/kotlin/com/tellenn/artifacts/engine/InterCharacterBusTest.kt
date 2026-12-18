@@ -153,6 +153,51 @@ class InterCharacterBusTest {
 	}
 
 	@Test
+	fun `carried units are display-only - reconcile and completion still count banked`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "iron_ore", 17)
+		val chunk = bus.claim("Renoir")!!
+
+		bus.carried(chunk.id, 41)
+
+		val live = bus.lockedBy("Renoir")!!
+		assertEquals(41, live.carried, "the claimer's bag is observable live")
+		assertEquals(17, live.secured, "the display never exceeds the need")
+		assertEquals(0, live.remaining(41), "the need is covered by what is carried")
+
+		bus.queueWork("Renoir", "iron_ore", 17)
+		assertEquals(ChunkState.LOCKED, bus.queue().single().state, "reconcile counts banked, not carried: the locked chunk still covers the need")
+		assertNotNull(bus.lockedBy("Renoir"), "carried alone never completes a chunk")
+
+		assertTrue(bus.banked(chunk.id, 17), "the banked report completes it")
+		assertNull(bus.lockedBy("Renoir"))
+	}
+
+	@Test
+	fun `releasing a lock clears its carried estimate`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "iron_ore", 17)
+		val chunk = bus.claim("Kepo")!!
+		bus.carried(chunk.id, 10)
+
+		bus.release(chunk.id)
+
+		assertEquals(0, bus.queue().single().carried, "the next claimer has a different bag")
+	}
+
+	@Test
+	fun `carried progress on a chunk that is gone or open is a no-op`() {
+		val bus = InterCharacterBus()
+		bus.queueWork("Renoir", "iron_ore", 17)
+		val open = bus.queue().single()
+
+		bus.carried(open.id, 5)
+		bus.carried(999, 5)
+
+		assertEquals(0, bus.queue().single().carried, "only the lock holder's live bag is recorded")
+	}
+
+	@Test
 	fun `delivered progress is cumulative - a completed chunk stays counted`() {
 		val bus = InterCharacterBus()
 		bus.queueWork("Renoir", "copper", 200, goal = "copper_bar")
