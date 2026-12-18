@@ -102,6 +102,23 @@ class ObjectiveServiceTest {
 	}
 
 	@Test
+	fun `an error replaces the idle fallback until another objective is published`() {
+		tracker.publish("Tellenn", ObjectiveKind.ERROR, "Erreur : HTTP 497 (497): The character's inventory is full.")
+
+		val failed = service().objective("Tellenn")
+
+		assertEquals("ERROR", failed.kind)
+		assertEquals("Erreur : HTTP 497 (497): The character's inventory is full.", failed.label)
+		assertNotNull(failed.updatedAt)
+
+		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
+		tracker.clear("Tellenn", ObjectiveKind.JOB)
+
+		assertEquals("IDLE", service().objective("Tellenn").kind, "a new activity dropped the stale error")
+		assertEquals("Au repos", service().objective("Tellenn").label)
+	}
+
+	@Test
 	fun `the crew list covers every roster member in order`() {
 		val objectives = service().objectives()
 

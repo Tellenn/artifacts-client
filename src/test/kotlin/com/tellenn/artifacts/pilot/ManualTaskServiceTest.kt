@@ -146,6 +146,7 @@ class ManualTaskServiceTest {
 		val interrupts: InterruptFlag,
 		val bus: InterCharacterBus,
 		val bankStock: MutableMap<String, Int>,
+		val objectives: ObjectiveTracker,
 	)
 
 	/**
@@ -320,6 +321,7 @@ class ManualTaskServiceTest {
 		val movement = MovementService(gameApi, world)
 		val bank = BankService(gameApi, PassthroughBankState(gameApi))
 		val interrupts = InterruptFlag()
+		val objectives = ObjectiveTracker()
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
 		val service = ManualTaskService(
 			gameApi = gameApi,
@@ -339,8 +341,9 @@ class ManualTaskServiceTest {
 			costs = MaterialCostEstimator(gameApi),
 			bus = bus,
 			interrupts = interrupts,
+			objectives = objectives,
 		)
-		return Script(service, requests, interrupts, bus, bankStock)
+		return Script(service, requests, interrupts, bus, bankStock, objectives)
 	}
 
 	@Test
@@ -731,6 +734,22 @@ class ManualTaskServiceTest {
 		assertNotNull(report.finishedAt)
 
 		assertFalse(service.step("Cloud"), "no retry: the order is gone")
+	}
+
+	@Test
+	fun `a failed order publishes its cause instead of leaving the character idle`() = runTest {
+		val script = script()
+		script.service.submit(
+			ManualOrder.GRIND,
+			ManualCommand(monster = "chicken", code = "wolf_fang", quantity = 1),
+		)
+
+		assertTrue(script.service.step("Cloud"))
+
+		val error = script.objectives.resolve("Cloud")
+		assertEquals(ObjectiveKind.ERROR, error?.kind)
+		assertTrue(error!!.label.startsWith("Erreur : "), error.label)
+		assertTrue(error.label.contains("does not drop"), "the cause is the order's failure: ${error.label}")
 	}
 
 	private fun cooldown() = Cooldown(

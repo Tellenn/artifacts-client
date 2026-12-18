@@ -6,6 +6,42 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 — A failed pass showed "Au repos" for its whole retry wait, hiding the cause
+
+- **Symptom:** a character whose pass failed (e.g. the full-bag 497) showed
+  `Au repos` in the report for the entire 10-minute retry; the cause was only
+  in the logs and `api_errors`.
+- **Root cause:** the objective tracker had no failure entry. The pass cleared
+  its `JOB` label in a `finally`, `JobEngine` slept the retry delay, and the
+  read side fell back to `IDLE`.
+- **Fix:** `ObjectiveKind.ERROR`, a fallback ranked just above `IDLE`: the job
+  engine's failed pass and a failed manual order publish `Erreur : <cause>`
+  through `causeOf` (an API refusal keeps its HTTP status, code and message),
+  and publishing any other objective drops it so a stale error never lingers.
+- **Regression tests:** `JobEngineTest` "a failed pass shows its error instead
+  of the idle label, and the retry clears it"; `ObjectiveServiceTest` "an
+  error replaces the idle fallback until another objective is published";
+  `ManualTaskServiceTest` "a failed order publishes its cause instead of
+  leaving the character idle".
+
+## 2026-12-18 - Aerith cooked banked piles one unit at a time
+
+- **Symptom:** with big piles in the bank (thousands of units), the cook
+  drained a recipe 1 by 1: every unit was its own craft action and its own
+  bank → workshop → bank round trip, so a pile never seemed to shrink.
+- **Root cause:** `AlchemistCookJob.levelCraft` looped `LEVEL_CYCLES` (5)
+  calls of `MaterialCrafter.craft(..., quantity = 1)`; the material ladder
+  accepts a quantity but the cook never asked for more than one.
+- **Fix:** one batched craft sized by the bank coverage of the recipe (the
+  minimum over its materials of stock / per-craft cost) and by what one
+  bagful carries at `InventoryFill`'s 80% unload threshold, so a pile drains
+  in one round trip. A recipe the bank cannot pay for at all is still
+  attempted once (alchemy acquires its materials).
+- **Regression test:** `StarterJobsTest` "the alchemist-cook cooks banked
+  ingredients only cooking uses before anything else" (3 banked chickens →
+  one craft of 3) and "the cook rotates every payable recipe instead of
+  repeating the first" (each pile cooked in one bag-sized batch).
+
 ## 2026-12-18 - Aerith kept harvesting sunflowers with 7000 in the bank
 
 - **Symptom:** the alchemist looped at the sunflower field although the bank

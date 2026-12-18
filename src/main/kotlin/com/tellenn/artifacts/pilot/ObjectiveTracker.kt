@@ -9,8 +9,8 @@ import java.util.concurrent.ConcurrentHashMap
  * The kinds of activity a character objective can come from (roadmap #23), in
  * resolution priority order: the declaration order IS the priority, the first
  * one wins. [MANUAL], [RAID], [EVENT] and [JOB] are published by the lanes that
- * steer a character; [WORK] is resolved from the bus's chunk lock and [IDLE]
- * is the fallback when nothing is running.
+ * steer a character; [WORK] is resolved from the bus's chunk lock, [ERROR] is
+ * the last failure and [IDLE] is the fallback when nothing is running.
  */
 enum class ObjectiveKind {
 	/** A running manual order (#12). */
@@ -27,6 +27,12 @@ enum class ObjectiveKind {
 
 	/** The job's current pass (or the endgame / group-up step replacing it). */
 	JOB,
+
+	/**
+	 * The last pass failed: its precise cause replaces the idle fallback
+	 * until the character publishes another objective.
+	 */
+	ERROR,
 
 	/** Nothing is running. */
 	IDLE,
@@ -46,6 +52,10 @@ data class TrackedObjective(
  * lingers. **Derived, not stored** — in-memory only, rebuilt with the loops
  * after a restart; [com.tellenn.artifacts.report.ObjectiveService] resolves the
  * winner by priority at read time.
+ *
+ * [ObjectiveKind.ERROR] is a fallback, not a lane: publishing any other kind
+ * drops it, so a failure's cause shows only while the character has nothing
+ * newer to show (typically the retry wait after a failed pass).
  */
 @Service
 class ObjectiveTracker {
@@ -57,8 +67,9 @@ class ObjectiveTracker {
 
 	/** Record that [character] is doing something of [kind], labelled [label]. */
 	fun publish(character: String, kind: ObjectiveKind, label: String) {
-		entries.computeIfAbsent(character) { ConcurrentHashMap() }[kind] =
-			TrackedObjective(kind, label, clock.instant())
+		val byKind = entries.computeIfAbsent(character) { ConcurrentHashMap() }
+		if (kind != ObjectiveKind.ERROR) byKind.remove(ObjectiveKind.ERROR)
+		byKind[kind] = TrackedObjective(kind, label, clock.instant())
 	}
 
 	/** The activity of [kind] is over for [character]: its label must not linger. */

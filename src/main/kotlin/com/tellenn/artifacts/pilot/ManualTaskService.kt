@@ -250,10 +250,13 @@ class ManualTaskService(
 		} catch (failure: Exception) {
 			// No retry policy: a failed manual order is reported and dropped; the job resumes.
 			outcome = "failed"
+			val cause = causeOf(failure)
 			log.error("{}: manual {} order {} failed: {}", name, queued.order, queued.id, failure.message, failure)
 			update(queued.id) {
-				it.copy(state = ManualTaskState.FAILED, detail = causeOf(failure), finishedAt = Instant.now())
+				it.copy(state = ManualTaskState.FAILED, detail = cause, finishedAt = Instant.now())
 			}
+			// Shown instead of the idle fallback until the next activity starts.
+			objectives?.publish(name, ObjectiveKind.ERROR, "Erreur : $cause")
 		} finally {
 			objectives?.clear(name, ObjectiveKind.MANUAL)
 			metrics.manualOrder(queued.order.label(), outcome, (System.nanoTime() - startedAt).nanoseconds)

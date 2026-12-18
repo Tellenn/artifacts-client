@@ -2,6 +2,7 @@ package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.pilot.CharacterRole
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
@@ -9,7 +10,9 @@ import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableStockService
 import com.tellenn.artifacts.services.CookRotation
+import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.HuntFallback
+import com.tellenn.artifacts.services.InventoryFill
 import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.TaskGearService
 import org.springframework.stereotype.Service
@@ -20,8 +23,9 @@ import org.springframework.stereotype.Service
  * Every pass, in order:
  *  0. **cook what the bank offers** ([AlchemistLevelPlanner.cookChoices]): a
  *     cooking recipe the bank can fully pay for, with no ingredient another
- *     trade uses, is cooked right away - there is no food reserve target, and
- *     a rotation works every payable recipe so no pile starves;
+ *     trade uses, is cooked right away in one batch sized by the bank stock
+ *     and the bag ([levelCraft]) - there is no food reserve target, and a
+ *     rotation works every payable recipe so no pile starves;
  *  1. **keep the crew's potion reserve stocked** (#21,
  *     [ConsumableStockService.restockPotions]): a potion under half its target
  *     is brewed back up through the shared material ladder;
@@ -44,6 +48,7 @@ class AlchemistCookJob(
 	private val work: ResourceProduction,
 	private val stock: ConsumableStockService,
 	private val brewer: MaterialCrafter,
+	private val craft: CraftService,
 	private val levelPlanner: AlchemistLevelPlanner,
 	private val taskGear: TaskGearService,
 	private val bank: BankService,
@@ -62,7 +67,7 @@ class AlchemistCookJob(
 		val bankStock = bank.contents()
 		objective.say("Je ravitaille l'équipe")
 		val cook = rotation.next(levelPlanner.cookChoices(character, bankStock).orEmpty())
-		if (cook != null && levelCraft(character, cook.code)) {
+		if (cook != null && levelCraft(character, cook.code, bankStock)) {
 			rotation.record(cook.code)
 			objective.say("Je cuisine ${cook.code}")
 			return
@@ -87,7 +92,7 @@ class AlchemistCookJob(
 				objective.say("Je prépare ${activity.code}")
 				// Cooking only consumes the bank: with no ingredients there is
 				// nothing to craft, so the starter pass takes over.
-				if (!levelCraft(character, activity.code)) starterOrTask(name, character, bankStock, objective)
+				if (!levelCraft(character, activity.code, bankStock)) starterOrTask(name, character, bankStock, objective)
 			}
 			null -> starterOrTask(name, character, bankStock, objective)
 		}
@@ -119,17 +124,34 @@ class AlchemistCookJob(
 
 	/**
 	 * Craft the leveling recipe through the material ladder, dressed for the
-	 * XP (wisdom gear), up to [LEVEL_CYCLES] times or until materials run out
-	 * (the next pass re-plans). Returns whether at least one craft landed.
+	 * XP (wisdom gear), in **one batch**: as many crafts as the bank can pay
+	 * for right now and one bagful carries at the shared unload threshold
+	 * ([bagBatches]). A banked pile drains in one craft action (one
+	 * bank/workshop round trip) instead of one unit per trip. A recipe the
+	 * bank cannot pay for at all is attempted once, so alchemy can still
+	 * acquire its materials. Returns whether the craft landed.
 	 */
-	private suspend fun levelCraft(character: Character, code: String): Boolean {
-		var current = taskGear.equipWisdomGear(character)
-		var crafted = false
-		repeat(LEVEL_CYCLES) {
-			current = brewer.craft(current, code, 1) ?: return crafted
-			crafted = true
-		}
-		return crafted
+	private suspend fun levelCraft(character: Character, code: String, stock: Map<String, Int>): Boolean {
+		val recipe = craft.recipe(code)
+		val payable = recipe.items.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: Int.MAX_VALUE
+		val batch = minOf(payable, bagBatches(character, recipe)).coerceAtLeast(1)
+		return brewer.craft(taskGear.equipWisdomGear(character), code, batch) != null
+	}
+
+	/**
+	 * How many crafts of [recipe] one bagful carries: the peak between the
+	 * material units going in and the product units coming out, per craft,
+	 * against the room left under [InventoryFill]'s 80% unload threshold.
+	 * Zero when the bag has no room for a batch (the craft is still attempted
+	 * once, and the ladder fails loudly if not even one fits).
+	 */
+	private fun bagBatches(character: Character, recipe: Craft): Int {
+		val perCraft = maxOf(
+			recipe.items.sumOf { it.quantity },
+			(recipe.quantity ?: 1).coerceAtLeast(1),
+		)
+		val room = InventoryFill.target(character) - InventoryFill.occupied(character)
+		return (room / perCraft).coerceAtLeast(0)
 	}
 
 	companion object {
@@ -142,8 +164,5 @@ class AlchemistCookJob(
 
 		/** The starter resource's drop: what the gather guard measures against the bank. */
 		const val STARTER_ITEM = "sunflower"
-
-		/** Crafts per leveling pass: bounded, the next pass re-plans. */
-		const val LEVEL_CYCLES = 5
 	}
 }

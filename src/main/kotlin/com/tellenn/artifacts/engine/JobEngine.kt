@@ -10,6 +10,7 @@ import com.tellenn.artifacts.pilot.WorldEventPriority
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.remainingCooldown
+import com.tellenn.artifacts.command.causeOf
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.ObjectiveKind
 import com.tellenn.artifacts.pilot.ObjectiveTracker
@@ -125,6 +126,9 @@ class JobEngine(
 				throw cancelled
 			} catch (failure: Exception) {
 				val wait = retryWait(failure)
+				// The front shows the precise cause instead of the idle fallback
+				// during the retry wait; the next pass's own label drops it.
+				objectives?.publish(definition.name, ObjectiveKind.ERROR, "Erreur : ${causeOf(failure)}")
 				log.warn(
 					"{} ({}): pass {} failed: {} — retrying in {}.",
 					definition.name, definition.role, attempt, failure.message, wait,

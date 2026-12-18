@@ -28,7 +28,7 @@ forever while the bank holds 7000:
    `ConsumableStockService.restockFood` cooks only when a food is under half of
    `FoodStockPlanner.TARGET` (100). With every food at target, the quick-cook
    step is the only consumer left, and it cooks one recipe (the top-ranked one)
-   for at most `LEVEL_CYCLES` crafts; piles of fish or raw chicken another
+   for at most a bounded batch of crafts; piles of fish or raw chicken another
    recipe would use sit untouched.
 
 Paths: `pilot/jobs/AlchemistCookJob.kt`, `pilot/jobs/ResourceProduction.kt`,
@@ -127,7 +127,7 @@ gather); idling after the block (rejected by the operator - run a task pass).
 - **Zero XP is not a veto:** a cooking candidate whose XP has run out is kept
   when it produces food, so ingredients never sit merely because the recipe
   stopped teaching.
-- **Bounded batch:** `LEVEL_CYCLES` crafts per pass; the next pass continues.
+- **Bounded batch:** one craft action of as many units as the bank pays for and one bagful carries at the 80% unload threshold; the next pass continues.
 
 **Rationale:** "cook what you see available in the bank that is easy to make"
 is exactly bank-paid recipes, and a target would only make the cook wait.

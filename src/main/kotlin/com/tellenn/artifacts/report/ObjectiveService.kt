@@ -17,7 +17,8 @@ import org.springframework.stereotype.Service
  *  3. an armed raid participant (the raid run publishes it);
  *  4. a world event being served (the event lane publishes it);
  *  5. the job's current pass (the job engine publishes it);
- *  6. otherwise idle.
+ *  6. the last failure's cause (a lane published it);
+ *  7. otherwise idle.
  *
  * Nothing is persisted: the tracker is in-memory and rebuilt with the loops.
  */

@@ -99,7 +99,7 @@ tests under `src/test/kotlin/com/tellenn/artifacts/`, docs under `docs/`.
 - [x] T017 [US4] Delete `FoodStockPlanner` and `ConsumableStockService.restockFood` with their call sites and tests in `src/main/kotlin/com/tellenn/artifacts/services/FoodStockPlanner.kt`, `src/main/kotlin/com/tellenn/artifacts/services/ConsumableStockService.kt`, `src/test/kotlin/com/tellenn/artifacts/services/FoodStockPlannerTest.kt` and `src/test/kotlin/com/tellenn/artifacts/services/ConsumableStockServiceTest.kt`.
 - [x] T018 [US4] Update `CraftPlanner.bankCookChoices` to keep zero-XP food candidates and return the payable list the rotation consumes in `src/main/kotlin/com/tellenn/artifacts/services/CraftPlanner.kt`.
 - [x] T019 [US4] Add `CookRotation` per `data-model.md` `CookRotation.worked` (least-worked first, then XP/s, then code) with unit tests in `src/main/kotlin/com/tellenn/artifacts/services/CookRotation.kt` and `src/test/kotlin/com/tellenn/artifacts/services/CookRotationTest.kt`.
-- [x] T020 [US4] Wire the rotation into the pass: cook the next simple recipe for up to `LEVEL_CYCLES` crafts and name it in the objective, in `src/main/kotlin/com/tellenn/artifacts/pilot/jobs/AlchemistCookJob.kt`.
+- [x] T020 [US4] Wire the rotation into the pass: cook the next simple recipe in one bank- and bag-sized batch and name it in the objective, in `src/main/kotlin/com/tellenn/artifacts/pilot/jobs/AlchemistCookJob.kt`.
 - [x] T021 [P] [US4] Add the `StarterJobsTest` cases "two payable recipes are both cooked over passes" and "a fish shared with alchemy is never cooked" in `src/test/kotlin/com/tellenn/artifacts/pilot/jobs/StarterJobsTest.kt`.
 
 **Checkpoint**: all four stories are independently green.

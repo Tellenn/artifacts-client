@@ -1414,7 +1414,10 @@ reserve and its half trigger are gone (`FoodStockPlanner` and
 cook what the bank offers, not wait for a number.
 `CraftPlanner.bankCookChoices` keeps every bank-paid recipe (zero-XP food
 included, shared ingredients still excluded) and `AlchemistCookJob` works them
-in rotation (`CookRotation`); the potion reserve policy is unchanged. The same
+in rotation (`CookRotation`); the potion reserve policy is unchanged. Cooking
+is batched: one craft action of as many units as the bank pays for and the bag
+carries at the 80% unload threshold, instead of repeated one-unit crafts. The
+same
 change makes her leveling ranking bank-aware
 (`MaterialCostEstimator.secondsPerUnit(code, stock)`: a banked unit costs a
 withdrawal, not a gather), stops the raw sunflower harvest when the bank covers
@@ -1472,7 +1475,9 @@ resolved at read time from state the engine already holds, in priority order:
 5. the job's current pass → its live first-person objective (`"Je fais une
    tâche"`, `"Je récolte ash_wood pour fabriquer ash_plank"`), each job saying
    what it actually does as the pass picks a branch;
-6. idle → `"Au repos"`.
+6. the last failure → `"Erreur : <cause>"` (replaces the idle fallback during
+   a retry wait, dropped by the next activity);
+7. idle → `"Au repos"`.
 
 Shape:
 
@@ -1498,11 +1503,14 @@ Decisions:
 
 Landed: `pilot/ObjectiveTracker` is the seam (one entry per character and
 `ObjectiveKind`, priority = declaration order `MANUAL → WORK → RAID → EVENT →
-JOB → IDLE`, each publisher clearing its entry in a `finally` so no label
-outlives its pass). `report/ObjectiveService` resolves the view: the tracker's
-highest entry, or a locked work chunk read straight off the bus (item,
-requester, banked progress, its `createdAt` as the timestamp), or `Au repos`
-(null timestamp). `GET /report/objectives` serves the five
+JOB → ERROR → IDLE`, each publisher clearing its entry in a `finally` so no
+label outlives its pass). `ERROR` is a fallback, not a lane: a failed pass
+(the job engine's retry wait) or a failed manual order publishes
+`Erreur : <cause>`, and publishing any other kind drops it, so the cause shows
+instead of `Au repos` only while nothing newer runs. `report/ObjectiveService`
+resolves the view: the tracker's highest entry, or a locked work chunk read
+straight off the bus (item, requester, banked progress, its `createdAt` as the
+timestamp), or `Au repos` (null timestamp). `GET /report/objectives` serves the five
 `CharacterObjectiveView`s in roster order and `GET /report/status` embeds the
 same label per loop. Publishers: the manual lane (`Ordre manuel : <order>
 <detail>` while an order runs), the raid run (`Raid <name> (<phase>)`), the

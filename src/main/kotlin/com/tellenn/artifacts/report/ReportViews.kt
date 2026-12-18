@@ -33,7 +33,7 @@ data class LoopStatus(
  */
 data class CharacterObjectiveView(
 	val character: String,
-	/** "MANUAL", "WORK", "RAID", "EVENT", "JOB" or "IDLE" (priority order). */
+	/** "MANUAL", "WORK", "RAID", "EVENT", "JOB", "ERROR" or "IDLE" (priority order). */
 	val kind: String,
 	/** One short human label, e.g. "Je récolte copper pour Renoir (0/80)". */
 	val label: String,

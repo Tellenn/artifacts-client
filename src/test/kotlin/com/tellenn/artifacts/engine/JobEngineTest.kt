@@ -6,6 +6,7 @@ import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.pilot.ObjectiveKind
 import com.tellenn.artifacts.pilot.ObjectiveTracker
 import com.tellenn.artifacts.pilot.achievements.EndgameService
 import com.tellenn.artifacts.pilot.jobs.CharacterJob
@@ -14,8 +15,10 @@ import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
@@ -189,6 +192,30 @@ class JobEngineTest {
 
 		assertEquals("Je travaille", seen.first(), "the label is live during the pass")
 		assertNull(tracker.resolve("Tellenn"), "the label is cleared at pass end")
+	}
+
+	@Test
+	fun `a failed pass shows its error instead of the idle label, and the retry clears it`() = runTest {
+		val tracker = ObjectiveTracker()
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			when (attempt) {
+				1 -> throw GameApiException(497, GameError(497, "The character's inventory is full."))
+				else -> throw CancellationException("stop")
+			}
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		runCurrent()
+
+		val error = tracker.resolve("Tellenn")
+		assertEquals(ObjectiveKind.ERROR, error?.kind, "the retry wait shows the failure, not Au repos")
+		assertEquals("Erreur : HTTP 497 (497): The character's inventory is full.", error?.label)
+
+		advanceTimeBy(600_000)
+		runCurrent()
+
+		assertNull(tracker.resolve("Tellenn"), "the retried pass replaced and cleared the error")
 	}
 
 	@Test

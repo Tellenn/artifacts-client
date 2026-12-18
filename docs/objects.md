@@ -499,7 +499,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Shape:** `CharacterObjectiveView` (`character`, `kind`, `label`,
   `updatedAt`) served by `GET /report/objectives`, the same label embedded per
   loop in `GET /report/status`. `kind` is one of `MANUAL`, `WORK`, `RAID`,
-  `EVENT`, `JOB`, `IDLE` — resolution priority in that order.
+  `EVENT`, `JOB`, `ERROR`, `IDLE` — resolution priority in that order.
 - **Sources:** `pilot/ObjectiveTracker` holds the published labels (manual
   lane, raid run, event lane, job engine; one entry per character and kind,
   cleared at pass end). `report/ObjectiveService` resolves them at read time
@@ -508,8 +508,9 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   `PassObjective` reporter: the label starts at the job's `passLabel` and the
   job replaces it with its branch's first-person intent (`Je fais une tâche`,
   `Je récolte <resource> pour fabriquer <product>`, …), last label wins.
-  `IDLE` is the `Au repos` fallback with a null `updatedAt`. Nothing is
-  persisted.
+  `IDLE` is the `Au repos` fallback with a null `updatedAt`; `ERROR` carries
+  the last failure's cause (`Erreur : …`) and is dropped as soon as the
+  character publishes another objective. Nothing is persisted.
 - **Status:** pinned for roadmap #23.
 
 ---
