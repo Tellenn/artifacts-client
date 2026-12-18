@@ -9,6 +9,7 @@ import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -22,14 +23,14 @@ class AlchemistLevelPlannerTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
-	private fun recipe(code: String, skill: CraftSkill, level: Int = 1) = Item(
+	private fun recipe(code: String, skill: CraftSkill, level: Int = 1, materials: List<SimpleItem> = emptyList()) = Item(
 		name = code,
 		code = code,
 		level = level,
 		type = "consumable",
 		subtype = "food",
 		description = "Craftable.",
-		craft = Craft(skill = skill, level = level, items = emptyList(), quantity = 1),
+		craft = Craft(skill = skill, level = level, items = materials, quantity = 1),
 		tradeable = true,
 	)
 
@@ -129,6 +130,24 @@ class AlchemistLevelPlannerTest {
 			planner.next(aerith),
 			"cooking is 3.1, fishing 3.9: the lower progress is trained",
 		)
+	}
+
+	@Test
+	fun `consumable units count what her craftable recipes could spend`() = runTest {
+		val aerith = sampleCharacter("Aerith").copy(alchemyLevel = 10, cookingLevel = 10)
+		val planner = planner(
+			alchemy = listOf(
+				recipe("health_potion", CraftSkill.ALCHEMY, level = 1, materials = listOf(SimpleItem("sunflower", 2))),
+				recipe("high_potion", CraftSkill.ALCHEMY, level = 50, materials = listOf(SimpleItem("sunflower", 9))),
+			),
+		)
+
+		assertEquals(
+			2 * ConsumableStockService.MAX_CRAFTS_PER_PASS,
+			planner.consumableUnits(aerith, "sunflower"),
+			"only the craftable recipe counts, at its units per craft times the pass bound",
+		)
+		assertEquals(0, planner.consumableUnits(aerith, "iron_ore"), "no recipe uses it")
 	}
 
 	@Test

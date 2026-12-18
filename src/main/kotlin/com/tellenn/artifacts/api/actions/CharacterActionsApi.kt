@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.ActionApiBase
 import com.tellenn.artifacts.api.CharacterTimegates
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.action.CraftingRequest
+import com.tellenn.artifacts.api.model.action.DeleteItemActionData
 import com.tellenn.artifacts.api.model.action.EquipActionData
 import com.tellenn.artifacts.api.model.action.EquipRequest
 import com.tellenn.artifacts.api.model.action.FightRequest
@@ -16,7 +17,7 @@ import com.tellenn.artifacts.api.model.action.SkillActionData
 import com.tellenn.artifacts.api.model.action.TransitionActionData
 import com.tellenn.artifacts.api.model.action.UnequipRequest
 import com.tellenn.artifacts.api.model.action.UseItemActionData
-import com.tellenn.artifacts.api.model.action.UseItemRequest
+import com.tellenn.artifacts.api.model.action.ItemActionRequest
 import com.tellenn.artifacts.api.model.combat.FightActionData
 
 /**
@@ -61,7 +62,13 @@ class CharacterActionsApi(
 	/** "Use an item as a consumable." */
 	suspend fun use(character: String, code: String, quantity: Int): UseItemActionData =
 		act(character) {
-			http.post("my/$character/action/use", http.encode(UseItemRequest(code, quantity)))
+			http.post("my/$character/action/use", http.encode(ItemActionRequest(code, quantity)))
+		}
+
+	/** "Delete an item from your character's inventory." */
+	suspend fun delete(character: String, code: String, quantity: Int): DeleteItemActionData =
+		act(character) {
+			http.post("my/$character/action/delete", http.encode(ItemActionRequest(code, quantity)))
 		}
 
 	/** "Start a fight against a monster on the character's map." */

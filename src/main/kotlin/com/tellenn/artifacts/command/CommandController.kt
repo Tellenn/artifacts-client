@@ -33,6 +33,8 @@ import kotlin.time.Duration.Companion.seconds
  * - `POST /commands/grind` `{monster, code, quantity}`
  * - `POST /commands/craft` `{code, quantity?, character?}` (missing materials are
  *   delegated to the shared pool; the order waits and retries until they land)
+ * - `POST /commands/bank-use` / `POST /commands/bank-destroy` `{code, quantity, character?}`
+ *   (the units are withdrawn from the shared bank, then used or destroyed)
  * - every order accepts an optional `character` overriding the role routing,
  *   and an `Idempotency-Key` header (a retried submission replays the original
  *   report instead of queuing twice);
@@ -112,6 +114,20 @@ class CommandController(
 
 	@GetMapping("/craft")
 	fun craftReports(): List<ManualTaskReport> = reportsOf(ManualOrder.CRAFT)
+
+	@PostMapping("/bank-use")
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	fun bankUse(
+		@RequestBody command: ManualCommand,
+		@RequestHeader(name = IDEMPOTENCY_KEY, required = false) key: String?,
+	): ManualTaskReport = submitManual(ManualOrder.BANK_USE, command, key)
+
+	@PostMapping("/bank-destroy")
+	@ResponseStatus(HttpStatus.ACCEPTED)
+	fun bankDestroy(
+		@RequestBody command: ManualCommand,
+		@RequestHeader(name = IDEMPOTENCY_KEY, required = false) key: String?,
+	): ManualTaskReport = submitManual(ManualOrder.BANK_DESTROY, command, key)
 
 	@GetMapping("/manual")
 	fun manualReports(): List<ManualTaskReport> = manualTasks.reports()

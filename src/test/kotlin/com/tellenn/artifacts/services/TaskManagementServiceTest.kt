@@ -6,6 +6,8 @@ import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.GameError
+import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
@@ -35,6 +37,9 @@ import com.tellenn.artifacts.api.model.task.RewardActionData
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
+import com.tellenn.artifacts.engine.ChunkState
+import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.pilot.jobs.CrewHelpGuard
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -44,6 +49,7 @@ import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 class TaskManagementServiceTest {
 
@@ -71,6 +77,8 @@ class TaskManagementServiceTest {
 		drawTasks: List<ScriptedTask>,
 		fightHp: List<Int>,
 		monsters: Map<String, Monster>,
+		interrupts: InterruptFlag = InterruptFlag(),
+		onFight: (Int) -> Unit = {},
 	): Pair<TaskManagementService, MutableList<String>> {
 		// The sim gate fetches concurrently, so the request log is written from several
 		// coroutines: a plain mutable list loses entries (flaky exact-chain assertions).
@@ -162,6 +170,7 @@ class TaskManagementServiceTest {
 
 				path == "my/Cloud/action/fight" -> {
 					fights++
+					onFight(fights)
 					val hp = fightHp[fights - 1]
 					respond(
 						envelope(
@@ -237,7 +246,7 @@ class TaskManagementServiceTest {
 			}
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
-		val gameApi = GameApi(GameApiConfig(), http)
+		val gameApi = GameApi(GameApiConfig(), http, interrupts)
 		val movement = MovementService(gameApi, emptyWorld())
 		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
 		val taskGear = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi))
@@ -522,6 +531,50 @@ class TaskManagementServiceTest {
 		doReturn(done).`when`(combat).fight(progressed)
 
 		assertEquals(done, service.fightTask(atStart))
+	}
+
+	@Test
+	fun `an open crew chunk queued mid-task unwinds the pass at the next action`() = runTest {
+		val bus = InterCharacterBus()
+		val interrupts = InterruptFlag()
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 3)),
+			fightHp = listOf(70, 70, 70),
+			monsters = mapOf("chicken" to chicken),
+			interrupts = interrupts,
+			onFight = { fought -> if (fought == 1) bus.queueWork("Renoir", "chicken_wing", 10) },
+		)
+		interrupts.requestStanding("Cloud", CrewHelpGuard.REASON) { bus.queue().any { it.state == ChunkState.OPEN } }
+
+		assertFailsWith<PassInterrupted> { service.work(cloud(at = start)) }
+
+		assertEquals(1, requests.count { it == "my/Cloud/action/fight" }, "the pass unwinds before the next fight")
+		assertEquals(0, requests.count { it == "my/Cloud/action/task/cancel" }, "the task is kept")
+		assertEquals(0, requests.count { it == "my/Cloud/action/task/complete" }, "the reward is untouched")
+	}
+
+	@Test
+	fun `a completed task is collected before the guard helps`() = runTest {
+		val bus = InterCharacterBus()
+		val interrupts = InterruptFlag()
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 1)),
+			fightHp = listOf(70),
+			monsters = mapOf("chicken" to chicken),
+			interrupts = interrupts,
+			onFight = { bus.queueWork("Renoir", "chicken_wing", 10) },
+		)
+		val guard = CrewHelpGuard("Cloud", interrupts) { bus.queue().any { it.state == ChunkState.OPEN } }
+		guard.activate()
+
+		val after = service.work(cloud(at = start)) { guard.pause() }
+
+		assertEquals(bank.mapId, after.mapId, "the pass ended at the bank")
+		assertEquals(1, requests.count { it == "my/Cloud/action/task/complete" }, "the reward was collected")
+		assertEquals(CrewHelpGuard.State.PAUSED, guard.state)
+		guard.clear()
 	}
 
 	// --- fixtures ---

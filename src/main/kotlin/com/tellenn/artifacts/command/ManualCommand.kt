@@ -14,6 +14,9 @@ package com.tellenn.artifacts.command
  *   (default 1: missing materials are delegated to the shared pool);
  * - [ManualOrder.MERCHANT_SELL] / [ManualOrder.MERCHANT_BUY] — [npc], [code]
  *   and [quantity];
+ * - [ManualOrder.BANK_USE] / [ManualOrder.BANK_DESTROY] — [code] and
+ *   [quantity] (the units withdrawn from the shared bank, then used or
+ *   destroyed by the runner);
  * - [ManualOrder.GRAND_EXCHANGE] — [action] plus [orderId]/[quantity] for
  *   order actions, [code]/[quantity]/[price] for placements (see [GeAction]).
  *
@@ -64,6 +67,11 @@ data class ManualCommand(
 
 			ManualOrder.MERCHANT_SELL, ManualOrder.MERCHANT_BUY -> {
 				text(npc, "npc")
+				text(code, "code")
+				positive(quantity, "quantity")
+			}
+
+			ManualOrder.BANK_USE, ManualOrder.BANK_DESTROY -> {
 				text(code, "code")
 				positive(quantity, "quantity")
 			}
@@ -127,6 +135,12 @@ enum class ManualOrder {
 
 	/** One Grand Exchange action (buy, fill, place or cancel an order). */
 	GRAND_EXCHANGE,
+
+	/** Use a quantity of a bank item on the runner. */
+	BANK_USE,
+
+	/** Destroy a quantity of a bank item. */
+	BANK_DESTROY,
 	;
 
 	/** Lower-case name for messages, e.g. "merchant_sell". */

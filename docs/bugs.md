@@ -6,6 +6,31 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 - Aerith kept harvesting sunflowers with 7000 in the bank
+
+- **Symptom:** the alchemist looped at the sunflower field although the bank
+  held 7000 sunflowers and potions or food could be brewed; piles of fish and
+  raw chicken stayed uncooked.
+- **Root cause:** three holes in her pass choice. (1)
+  `CraftPlanner.grindChoices` priced every material at its acquisition cost
+  through `MaterialCostEstimator`, blind to banked stock, so a bank-paid
+  recipe could lose the ranking. (2) `AlchemistCookJob`'s last branch was an
+  unconditional raw gather (`ResourceProduction` with `product = null` skips
+  the refinement and leveling paths), with no bank check. (3) The food
+  reserve waited on `FoodStockPlanner.TARGET`, so at target the quick cook
+  worked only one recipe.
+- **Fix:** `MaterialCostEstimator.secondsPerUnit(code, stock)` prices a
+  banked unit as a 1 s withdrawal; `AlchemistLevelPlanner.consumableUnits`
+  derives how much her craftable recipes can consume; `ResourceProduction.pass`
+  takes a `gatherDefault` guard and reports whether it worked; a blocked pass
+  runs one task; the food target is removed and `AlchemistCookJob` rotates
+  every bank-paid recipe (`CookRotation`).
+- **Regression test:** `StarterJobsTest` "the alchemist does not gather what
+  the bank covers - one task pass instead", "the alchemist brews a bankable
+  potion and never gathers in that pass" and "the cook rotates every payable
+  recipe instead of repeating the first"; `CraftPlannerTest` "a recipe the
+  bank can pay ranks before one that must be acquired"; `CookRotationTest`.
+
 ## 2026-12-18 — Gear scores ranked a losing weapon above the one that wins every fight
 
 - **Symptom:** the gear plan against a wolf kept `iron_dagger` (score 50)

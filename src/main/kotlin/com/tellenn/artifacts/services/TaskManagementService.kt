@@ -73,6 +73,14 @@ class TaskManagementService(
 	override suspend fun work(character: Character): Character = cycle(character, maxFights = Int.MAX_VALUE)
 
 	/**
+	 * Fighter pass with a hook run just before the reward trip of a completed
+	 * task: the caller stands its mid-task guard down so a finished task is
+	 * always collected first (specs/010-fighter-crew-help).
+	 */
+	suspend fun work(character: Character, beforeReward: () -> Unit): Character =
+		cycle(character, maxFights = Int.MAX_VALUE, beforeReward = beforeReward)
+
+	/**
 	 * One bounded kill of the same cycle ([maxFights] = 1): the task is kept
 	 * across passes and completed only when the kill ends it. A caller waiting
 	 * on something else trains instead of leaving for a whole task pass, and
@@ -80,7 +88,7 @@ class TaskManagementService(
 	 */
 	override suspend fun train(character: Character): Character = cycle(character, maxFights = 1)
 
-	private suspend fun cycle(character: Character, maxFights: Int): Character {
+	private suspend fun cycle(character: Character, maxFights: Int, beforeReward: () -> Unit = {}): Character {
 		val bounded = maxFights < Int.MAX_VALUE
 		var current = ensureTasked(character)
 		repeat(MAX_DRAWS) { draw ->
@@ -94,7 +102,10 @@ class TaskManagementService(
 			}
 			if (isFightable(current)) {
 				var fought = fightTask(current, maxFights)
-				if (fought.taskProgress >= fought.taskTotal) return finishTask(fought)
+				if (fought.taskProgress >= fought.taskTotal) {
+					beforeReward()
+					return finishTask(fought)
+				}
 				if (bounded && InventoryFill.isNearFull(fought)) {
 					// A training stretch spans many passes: keep the bag from
 					// filling mid-task (the loot is banked, the task kept).

@@ -136,4 +136,46 @@ class CharacterTimegateTest {
 
 		assertTrue(currentTime >= 2_900, "expected the external cooldown to be waited out (±delay rounding), got ${currentTime}ms")
 	}
+
+	@Test
+	fun `a standing check refuses the next action while it applies, without being consumed`() = runTest {
+		val interrupts = InterruptFlag()
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
+		var applies = true
+		interrupts.requestStanding("Cloud", "crew help") { applies }
+		var ran = false
+
+		assertFailsWith<PassInterrupted> { gate.execute { ran = true; cooled(Instant.now()) } }
+		assertFalse(ran, "the refused action must never fire")
+		assertEquals("crew help", interrupts.standingReasonOf("Cloud"), "standing is not consumed")
+
+		applies = false
+		gate.execute { ran = true; cooled(Instant.now()) }
+		assertTrue(ran, "the action runs once the check no longer applies")
+	}
+
+	@Test
+	fun `clearing a standing check lifts the refusal`() = runTest {
+		val interrupts = InterruptFlag()
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
+		interrupts.requestStanding("Cloud", "crew help") { true }
+		interrupts.clearStanding("Cloud", "crew help")
+		var ran = false
+
+		gate.execute { ran = true; cooled(Instant.now()) }
+
+		assertTrue(ran)
+	}
+
+	@Test
+	fun `a failing standing check never blocks the action`() = runTest {
+		val interrupts = InterruptFlag()
+		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
+		interrupts.requestStanding("Cloud", "crew help") { error("catalog down") }
+		var ran = false
+
+		gate.execute { ran = true; cooled(Instant.now()) }
+
+		assertTrue(ran, "a broken check is treated as not applying")
+	}
 }

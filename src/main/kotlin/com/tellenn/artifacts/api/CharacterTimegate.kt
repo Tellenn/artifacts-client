@@ -68,6 +68,11 @@ class CharacterTimegate internal constructor(
 			interrupts.clear(character)
 			throw PassInterrupted(character, reason)
 		}
+		// A standing request is not consumed: it refuses every action while it
+		// applies, and its owner clears it when the pass ends.
+		interrupts.standingReasonOf(character)?.let { reason ->
+			throw PassInterrupted(character, reason)
+		}
 		readyAt?.let { waitUntil(it) }
 		val result = executeRetryingOnCooldown(block)
 		markReadyAt(result.cooldown.expirationInstant.plus(safetyMargin))

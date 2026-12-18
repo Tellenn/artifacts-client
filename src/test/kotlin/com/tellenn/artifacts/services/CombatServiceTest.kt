@@ -6,7 +6,7 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.RestActionData
 import com.tellenn.artifacts.api.model.action.UseItemActionData
-import com.tellenn.artifacts.api.model.action.UseItemRequest
+import com.tellenn.artifacts.api.model.action.ItemActionRequest
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.FightActionData
@@ -91,7 +91,7 @@ class CombatServiceTest {
 			requests += path to body
 			when (path) {
 				"my/${character.name}/action/use" -> {
-					val use = json.decodeFromString(UseItemRequest.serializer(), checkNotNull(body))
+					val use = json.decodeFromString(ItemActionRequest.serializer(), checkNotNull(body))
 					val heal = checkNotNull(food[use.code]).heal
 					val held = state.holding().toMutableMap()
 					held.merge(use.code, -use.quantity, Int::plus)

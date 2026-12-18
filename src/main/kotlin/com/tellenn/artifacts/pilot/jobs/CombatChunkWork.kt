@@ -43,6 +43,30 @@ class CombatChunkWork(
 	 */
 	private val unservable: MutableMap<String, MutableSet<String>> = ConcurrentHashMap()
 
+	/**
+	 * Whether only monsters supply an item, cached per code: the answer is
+	 * stable for the process, and the fighter's yield guard asks it on every
+	 * action boundary, so it must not cost a game read each time.
+	 */
+	private val monsterDrops: MutableMap<String, Boolean> = ConcurrentHashMap()
+
+	/**
+	 * Whether [character] has combat work worth serving right now: an OPEN
+	 * chunk of a monster-drop item it has not already failed, with no chunk
+	 * lock of its own in flight. Cheap by design (in memory after the first
+	 * classification): the full winnability gate stays in [serve], which is
+	 * where a chunk is actually claimed.
+	 */
+	suspend fun canServe(character: String): Boolean {
+		val chunks = bus.queue()
+		if (chunks.any { it.state == ChunkState.LOCKED && it.claimedBy == character }) return false
+		return chunks.any { chunk ->
+			chunk.state == ChunkState.OPEN &&
+				unservable[character]?.contains(chunk.itemCode) != true &&
+				isMonsterDrop(chunk.itemCode)
+		}
+	}
+
 	/** How one serve attempt ended. */
 	enum class Outcome {
 		/** A chunk was worked and its banked progress reported. */
@@ -97,11 +121,19 @@ class CombatChunkWork(
 	private suspend fun claimMonsterDrop(name: String): WorkChunk? {
 		for (chunk in bus.queue()) {
 			if (chunk.state != ChunkState.OPEN) continue
-			if (costs.resourceDropping(chunk.itemCode) != null) continue
+			if (!isMonsterDrop(chunk.itemCode)) continue
 			if (unservable[name]?.contains(chunk.itemCode) == true) continue
 			return bus.claim(name, chunk.id)
 		}
 		return null
+	}
+
+	/** Whether only monsters supply [itemCode] - cached, see [monsterDrops]. */
+	private suspend fun isMonsterDrop(itemCode: String): Boolean {
+		monsterDrops[itemCode]?.let { return it }
+		val onlyMonsters = costs.resourceDropping(itemCode) == null
+		monsterDrops[itemCode] = onlyMonsters
+		return onlyMonsters
 	}
 
 	private fun markUnservable(name: String, itemCode: String) {

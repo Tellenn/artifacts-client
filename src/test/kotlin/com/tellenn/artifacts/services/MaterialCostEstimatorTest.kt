@@ -108,6 +108,42 @@ class MaterialCostEstimatorTest {
 	}
 
 	@Test
+	fun `a banked unit costs a withdrawal, not its gather`() = runTest {
+		val api = gameApi(
+			items = emptyMap(),
+			resources = listOf(resource("copper_rocks", level = 1, drops = listOf("copper"))),
+		)
+
+		assertEquals(
+			1.0,
+			MaterialCostEstimator(api).secondsPerUnit("copper", stock = mapOf("copper" to 500)),
+			"the bank already holds it: a withdrawal beats a 30s gather",
+		)
+	}
+
+	@Test
+	fun `a recipe mixes banked and fresh materials`() = runTest {
+		val api = gameApi(
+			items = mapOf(
+				"copper_bar" to item(
+					"copper_bar",
+					Craft(skill = CraftSkill.MINING, level = 1, items = listOf(SimpleItem("copper", 2), SimpleItem("coal", 1))),
+				),
+			),
+			resources = listOf(
+				resource("copper_rocks", level = 1, drops = listOf("copper")),
+				resource("coal_rocks", level = 4, drops = listOf("coal")),
+			),
+		)
+
+		// 2 copper banked (1s each) + 1 coal gathered (29 + 2s) + one 5s craft.
+		assertEquals(
+			38.0,
+			MaterialCostEstimator(api).secondsPerUnit("copper_bar", stock = mapOf("copper" to 10)),
+		)
+	}
+
+	@Test
 	fun `an item with no recipe and no resource is unknown and pessimistic`() = runTest {
 		val api = gameApi(
 			items = mapOf("chicken_wing" to item("chicken_wing")),

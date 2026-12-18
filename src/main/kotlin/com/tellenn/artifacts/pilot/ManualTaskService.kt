@@ -19,6 +19,7 @@ import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.command.causeOf
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
+import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MaterialCrafter
@@ -68,6 +69,7 @@ class ManualTaskService(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val bank: BankService,
+	private val bankItems: BankItemActionService,
 	private val production: ProductionService,
 	/** The one material-acquisition ladder a craft order runs (bank first, then the crew's pool). */
 	private val materialCrafter: MaterialCrafter,
@@ -278,6 +280,8 @@ class ManualTaskService(
 			ManualOrder.MERCHANT_SELL -> RunOutcome(sell(character, command))
 			ManualOrder.MERCHANT_BUY -> RunOutcome(buy(character, command))
 			ManualOrder.GRAND_EXCHANGE -> RunOutcome(grandExchange(character, command))
+			ManualOrder.BANK_USE -> RunOutcome(bankItem(character, command, destroy = false))
+			ManualOrder.BANK_DESTROY -> RunOutcome(bankItem(character, command, destroy = true))
 		}
 	}
 
@@ -465,6 +469,22 @@ class ManualTaskService(
 	}
 
 	/**
+	 * Withdraw the ordered units at the bank, then destroy or use them there.
+	 * The service owns the round trip and the recovery; the order only reports
+	 * its summary.
+	 */
+	private suspend fun bankItem(character: Character, command: ManualCommand, destroy: Boolean): String {
+		val code = checkNotNull(command.code)
+		val quantity = checkNotNull(command.quantity)
+		val errand = if (destroy) {
+			bankItems.destroy(character, code, quantity)
+		} else {
+			bankItems.use(character, code, quantity)
+		}
+		return errand.summary
+	}
+
+	/**
 	 * The crew member that runs [order]: the explicit [ManualCommand.character]
 	 * when the caller named one, else the role owning the activity.
 	 */
@@ -495,6 +515,8 @@ class ManualTaskService(
 
 			ManualOrder.MERCHANT_SELL, ManualOrder.MERCHANT_BUY, ManualOrder.GRAND_EXCHANGE ->
 				nameOf(CharacterRole.ALCHEMIST_COOK)
+
+			ManualOrder.BANK_USE, ManualOrder.BANK_DESTROY -> nameOf(CharacterRole.ALCHEMIST_COOK)
 		}
 		val override = command.character ?: return owner
 		require(CharacterRoster.byName(override) != null) {

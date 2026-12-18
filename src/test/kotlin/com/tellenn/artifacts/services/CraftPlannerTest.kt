@@ -399,6 +399,42 @@ class CraftPlannerTest {
 	}
 
 	@Test
+	fun `a recipe the bank can pay ranks before one that must be acquired`() = runTest {
+		val cheap = item(
+			"a_cheap",
+			type = "weapon",
+			level = 1,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("copper", 1))),
+		)
+		val heavy = item(
+			"z_heavy",
+			type = "weapon",
+			level = 2,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 2, items = listOf(SimpleItem("copper", 2))),
+		)
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(cheap, heavy),
+				"gearcrafting" to emptyList(),
+				"jewelrycrafting" to emptyList(),
+			),
+		)
+		val seasoned = renoir.copy(weaponcraftingLevel = 5)
+		val planner = planner(api)
+
+		assertEquals(
+			"a_cheap",
+			planner.grindChoices(seasoned, listOf(CraftSkill.WEAPONCRAFTING)).first().code,
+			"with an empty bank the material-light recipe wins",
+		)
+		assertEquals(
+			"z_heavy",
+			planner.grindChoices(seasoned, listOf(CraftSkill.WEAPONCRAFTING), mapOf("copper" to 100)).first().code,
+			"with copper banked the richer recipe wins: banked units cost a withdrawal, not a gather",
+		)
+	}
+
+	@Test
 	fun `the opportunistic cook takes the banked recipe whose ingredients nothing else uses`() = runTest {
 		val chicken = item(
 			"cooked_chicken",
@@ -449,6 +485,28 @@ class CraftPlannerTest {
 			emptyList(),
 			planner(api).bankCookChoices(aerith, emptyMap()).map { it.code },
 			"an empty bank cooks nothing",
+		)
+	}
+
+	@Test
+	fun `a food recipe whose xp has run out is still a cook candidate`() = runTest {
+		val oldSoup = item(
+			"old_soup",
+			type = "consumable",
+			level = 1,
+			subtype = "food",
+			craft = Craft(skill = CraftSkill.COOKING, level = 1, items = listOf(SimpleItem("gudgeon", 1))),
+		)
+		val api = gameApi(
+			catalog = mapOf("cooking" to listOf(oldSoup)),
+			extraItems = defaultExtraItems + ("gudgeon" to item("gudgeon", type = "resource", level = 1)),
+		)
+		val veteran = sampleCharacter("Aerith").copy(cookingLevel = 20)
+
+		assertEquals(
+			listOf("old_soup"),
+			planner(api).bankCookChoices(veteran, mapOf("gudgeon" to 5)).map { it.code },
+			"the recipe no longer teaches at 20, but the banked fish still becomes food",
 		)
 	}
 

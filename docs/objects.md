@@ -92,6 +92,13 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   is kept exact by each bank action's server-confirmed delta, and any failed
   bank call resyncs it from `/my/bank/items` + `/my/bank`. The game stays the
   source of truth.
+- **Operator actions (#12 follow-up):** the bank view can destroy or use a
+  stack through `POST /commands/bank-destroy` / `POST /commands/bank-use`
+  (`{code, quantity, character?}`). A crew member banks first, withdraws
+  exactly the requested units (a request the bag cannot hold is refused with
+  what would fit), runs the character `delete`/`use` action, and re-banks the
+  units when it fails; the error names the units left in the bag when even
+  that fails. A use is never retried (it could double-apply).
 - **Status:** pinned — pinned (models `Bank`, `Gold`, `DataPage<SimpleItem>` bank items; local `BankStateRecord` cache landed)
 
 ## NPC / merchant
@@ -180,16 +187,18 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   submission) and an optional `character` overriding the routing. Orders:
   `GATHER` (code, optional quantity), `FIGHT` (monster), `GROUP_UP`
   (monster), `GRIND` (monster, code, quantity), `MERCHANT_SELL` /
-  `MERCHANT_BUY` (npc, code, quantity), `GRAND_EXCHANGE` (action +
+  `MERCHANT_BUY` (npc, code, quantity), `BANK_USE` / `BANK_DESTROY` (code,
+  quantity), `GRAND_EXCHANGE` (action +
   orderId/quantity or code/quantity/price, see
   [GeAction](#geaction-grand-exchange-order)). Held in one in-memory FIFO by
   `ManualTaskService`; submitted at `POST /commands/...` (`grand-exchange`,
-  `merchant-buy`, `merchant-sell`, `gather`, `fight`, `group-up`, `grind`).
+  `merchant-buy`, `merchant-sell`, `gather`, `fight`, `group-up`, `grind`,
+  `bank-use`, `bank-destroy`).
 - **Routing:** gather → the gatherer of the resource's skill (mining → miner,
   woodcutting → woodworker, alchemy → alchemist; fishing falls back to the
   alchemist, the manual lane's odd-job runner); fight/grind → the fighter;
-  merchant errands and GE → the alchemist. An explicit `character` (a roster
-  name) wins over the role.
+  merchant errands, GE and bank item actions → the alchemist. An explicit
+  `character` (a roster name) wins over the role.
 - **Report:** `ManualTaskReport` (`id`, `order`, `command`, `runner`, `state`
   `QUEUED`/`RUNNING`/`DONE`/`FAILED`/`CANCELLED`, `submittedAt`, `finishedAt`,
   `detail`), served newest-first at `GET /commands/manual`, the last 50 kept;
@@ -198,8 +207,8 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   `DELETE /commands/manual/{id}` cancels a queued one. A POST's
   `Idempotency-Key` header replays the original report on a retry.
 - **Upstream:** none of its own beyond the actions it drives (gathering,
-  fight, `npc/buy`/`npc/sell`, the Grand Exchange actions, the group-up call
-  for bosses).
+  fight, `npc/buy`/`npc/sell`, `action/use`/`action/delete` for bank item
+  actions, the Grand Exchange actions, the group-up call for bosses).
 - **Status:** local object, wired (manual v1, no retry, in-memory).
 
 ## Raid / BossEncounter
@@ -408,17 +417,14 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   wounded: the least-wasteful units covering the missing HP are eaten first
   (batched per item code — eating is one 3s action however many units it
   consumes), rest heals only the remainder at 1s per 1% missing HP.
-- **Notes:** cooked by the alchemist's food stock (#21): `FoodStockPlanner`
-  keeps every cookable food at 100 in the bank (half trigger, banked
-  ingredients first) and `ConsumableStockService.restockFood` cooks one food
-  per pass through the material ladder. A cooking craft only consumes the
-  bank: no delegation, no gathering and no merchant buy for its ingredients,
-  so it is skipped (retried next pass) when the bank is short. It is also
-  skipped when another, non-cooking recipe uses one of its ingredients: a
-  shared material is never consumed by food. At the start of her pass, before
-  the stock policy, Aerith also cooks what the bank fully pays for and nothing
-  else uses (`CraftPlanner.bankCookChoices` via
-  `AlchemistLevelPlanner.quickCook`), even when the stock is at its target.
+- **Notes:** cooked by the alchemist (#21/009): `CraftPlanner.bankCookChoices`
+  lists every cooking recipe the bank fully pays for and whose ingredients no
+  other trade uses, and `AlchemistCookJob` works them in rotation
+  (`CookRotation`) - there is no food reserve target, the batch is bounded per
+  pass, and a zero-XP recipe is kept since its product is still food. A
+  cooking craft only consumes the bank: no delegation, no gathering and no
+  merchant buy for its ingredients, so it is skipped (retried next pass) when
+  the bank is short. A shared material is never consumed by food.
 - **Status:** pinned for provisioning v1, recovery consumption and food stock
   (#22, #21).
 

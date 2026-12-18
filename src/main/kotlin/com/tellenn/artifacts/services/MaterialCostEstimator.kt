@@ -28,9 +28,17 @@ class MaterialCostEstimator(
 	private val gameApi: GameApi,
 ) {
 
-	/** Estimated seconds to acquire one unit of [code]. */
-	suspend fun secondsPerUnit(code: String): Double =
-		resolve(code, mutableMapOf(), mutableSetOf())
+	/**
+	 * Estimated seconds to acquire one unit of [code].
+	 *
+	 * [stock] is the shared bank's contents: a unit already banked costs only
+	 * [WITHDRAW_SECONDS] (a withdrawal and the walk to the bank), never its
+	 * gather/fight/recipe chain - stock already held is cheaper than stock to
+	 * acquire. The overlay is a ranking estimate: stock is not decremented
+	 * across recipe branches.
+	 */
+	suspend fun secondsPerUnit(code: String, stock: Map<String, Int> = emptyMap()): Double =
+		resolve(code, stock, mutableMapOf(), mutableSetOf())
 
 	/** The resource whose drops include [code] — who can gather it, and where. */
 	suspend fun resourceDropping(code: String): Resource? =
@@ -38,10 +46,13 @@ class MaterialCostEstimator(
 
 	private suspend fun resolve(
 		code: String,
+		stock: Map<String, Int>,
 		memo: MutableMap<String, Double>,
 		resolving: MutableSet<String>,
 	): Double {
 		memo[code]?.let { return it }
+		// Banked stock is already acquired: only the withdrawal is left.
+		if ((stock[code] ?: 0) > 0) return WITHDRAW_SECONDS.also { memo[code] = it }
 		if (!resolving.add(code)) return UNKNOWN_SECONDS // recipe cycle: cut off pessimistically
 
 		val cost = when {
@@ -56,7 +67,7 @@ class MaterialCostEstimator(
 						val craft = gameApi.docs.items.get(code).craft
 						when {
 							craft != null && craft.items.isNotEmpty() ->
-								CRAFT_SECONDS + craft.items.sumOf { it.quantity * resolve(it.code, memo, resolving) }
+								CRAFT_SECONDS + craft.items.sumOf { it.quantity * resolve(it.code, stock, memo, resolving) }
 
 							droppedByMonster(code) -> MONSTER_FIGHT_SECONDS
 
@@ -86,5 +97,8 @@ class MaterialCostEstimator(
 
 		/** Unknown provenance: expensive enough that the planner avoids depending on it. */
 		private const val UNKNOWN_SECONDS = 60.0
+
+		/** A banked unit: the withdrawal and the walk to the bank, nothing to produce. */
+		private const val WITHDRAW_SECONDS = 1.0
 	}
 }

@@ -19,7 +19,9 @@ class MinerJob(
 
 	override val passLabel: String = "Je mine"
 
-	override suspend fun pass(name: String, objective: PassObjective) = work.pass(name, SPEC, objective)
+	override suspend fun pass(name: String, objective: PassObjective) {
+		work.pass(name, SPEC, objective)
+	}
 
 	companion object {
 		/** Copper rocks → copper bars. Codes pinned from the game encyclopedia. */

@@ -27,6 +27,9 @@ class AlchemistLevelPlanner(
 	/** The trades balanced against each other. */
 	enum class Trade { FISHING, COOKING, ALCHEMY }
 
+	/** The trades whose recipes consume the materials she gathers. */
+	private val trades = listOf(CraftSkill.COOKING, CraftSkill.ALCHEMY)
+
 	/** What to do next to level: fish a resource, or craft an item of a skill. */
 	sealed interface Activity {
 		data class Fish(val resource: String) : Activity
@@ -36,26 +39,38 @@ class AlchemistLevelPlanner(
 	/**
 	 * The next leveling activity: the lowest trade that can be resolved right
 	 * now (a trade with nothing available falls through to the next one), or
-	 * null when none can.
+	 * null when none can. [stock] is the shared bank, priced into the recipe
+	 * ranking so bank-paid recipes come first.
 	 */
-	suspend fun next(character: Character): Activity? =
+	suspend fun next(character: Character, stock: Map<String, Int> = emptyMap()): Activity? =
 		Trade.entries.sortedBy { character.progress(it) }.firstNotNullOfOrNull { trade ->
 			when (trade) {
 				Trade.FISHING -> bestFishingSpot(character)?.let { Activity.Fish(it) }
-				Trade.COOKING -> bestCraft(character, CraftSkill.COOKING)
-				Trade.ALCHEMY -> bestCraft(character, CraftSkill.ALCHEMY)
+				Trade.COOKING -> bestCraft(character, CraftSkill.COOKING, stock)
+				Trade.ALCHEMY -> bestCraft(character, CraftSkill.ALCHEMY, stock)
 			}
 		}
 
 	/**
-	 * The opportunistic cook: the simplest cooking recipe the bank can fully
-	 * pay for, with no ingredient another trade uses, or null when there is
-	 * nothing banked to cook. Unlike [next] it ignores the trade balance and
-	 * the food stock target: usable banked ingredients are cooked right away.
+	 * The simple cooking recipes the bank can fully pay for, best XP per
+	 * estimated second first: the cook works them in rotation. There is no
+	 * food reserve target - what the bank offers is what gets cooked.
 	 */
-	suspend fun quickCook(character: Character, stock: Map<String, Int>): Activity.Craft? =
-		craftPlanner.bankCookChoices(character, stock).firstOrNull()
-			?.let { Activity.Craft(CraftSkill.COOKING, it.code) }
+	suspend fun cookChoices(character: Character, stock: Map<String, Int>): List<GrindCandidate> =
+		craftPlanner.bankCookChoices(character, stock)
+
+	/**
+	 * How many units of [itemCode] her craftable cooking/alchemy recipes could
+	 * consume in one pass (the stock policy's batch bound), 0 when none uses
+	 * it. The gather guard allows a harvest only below it: there is no fixed
+	 * stock cap, a material is gathered for a recipe, never stocked for itself.
+	 */
+	suspend fun consumableUnits(character: Character, itemCode: String): Int =
+		craftPlanner.craftableRecipesUsing(character, trades, itemCode)
+			.maxOfOrNull { item ->
+				item.craft!!.items.filter { it.code == itemCode }.sumOf { it.quantity } *
+					ConsumableStockService.MAX_CRAFTS_PER_PASS
+			} ?: 0
 
 	/** Level plus the fraction of the way to the next one: balance inside a level too. */
 	private fun Character.progress(trade: Trade): Double {
@@ -67,8 +82,8 @@ class AlchemistLevelPlanner(
 		return level + if (maxXp > 0) xp.toDouble() / maxXp else 0.0
 	}
 
-	private suspend fun bestCraft(character: Character, skill: CraftSkill): Activity.Craft? =
-		craftPlanner.grindChoices(character, listOf(skill)).firstOrNull()?.let { Activity.Craft(skill, it.code) }
+	private suspend fun bestCraft(character: Character, skill: CraftSkill, stock: Map<String, Int>): Activity.Craft? =
+		craftPlanner.grindChoices(character, listOf(skill), stock).firstOrNull()?.let { Activity.Craft(skill, it.code) }
 
 	/**
 	 * The highest fishing spot her fishing level unlocks, or null when she

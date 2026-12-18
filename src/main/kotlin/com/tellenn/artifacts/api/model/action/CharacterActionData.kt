@@ -3,6 +3,7 @@ package com.tellenn.artifacts.api.model.action
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.CooledAction
+import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.api.model.item.EquipmentItem
 import com.tellenn.artifacts.api.model.item.Item
@@ -53,6 +54,17 @@ data class UseItemActionData(
 	override val cooldown: Cooldown,
 	/** "Item details." */
 	val item: Item,
+	/** "Player details." */
+	val character: Character,
+) : CooledAction
+
+/** DeleteItemSchema — result of destroying an item. */
+@Serializable
+data class DeleteItemActionData(
+	/** "Cooldown details." */
+	override val cooldown: Cooldown,
+	/** "Item details." */
+	val item: SimpleItem,
 	/** "Player details." */
 	val character: Character,
 ) : CooledAction

@@ -87,15 +87,27 @@ class ResourceProduction(
 		val product: String? = null,
 	)
 
-	/** One pass for the character [name] on [spec], a work chunk, or a hunt; ends banked either way. */
-	suspend fun pass(name: String, spec: Spec, objective: PassObjective = PassObjective.NONE) {
+	/**
+	 * One pass for the character [name] on [spec], a work chunk, or a hunt; ends banked either way.
+	 *
+	 * [gatherDefault] false skips only the final raw gather of [spec]'s resource
+	 * (chunk work, the hunt rule and bank-first refinement still run): a caller
+	 * whose bank already covers the material must not harvest more of it.
+	 * Returns whether the pass did any work.
+	 */
+	suspend fun pass(
+		name: String,
+		spec: Spec,
+		objective: PassObjective = PassObjective.NONE,
+		gatherDefault: Boolean = true,
+	): Boolean {
 		var current = gameApi.docs.characters.get(name)
 		current = taskGear.equipWisdomGear(current)
-		if (serveChunk(current, spec, objective)) return
+		if (serveChunk(current, spec, objective)) return true
 		if (shouldHunt(current)) {
 			objective.say("Je fais une tâche pour rattraper mon niveau")
 			hunt.work(current)
-			return
+			return true
 		}
 		val refined = try {
 			refineFromBank(current, spec, objective)
@@ -108,11 +120,15 @@ class ResourceProduction(
 			current = gameApi.docs.characters.get(name)
 			false
 		}
-		if (refined) return
+		if (refined) return true
 		val leveling = levelingProduct(current, spec)
 		if (leveling != null) {
 			craftForLevel(current, leveling, objective)
-			return
+			return true
+		}
+		if (!gatherDefault) {
+			log.info("{}: the bank already covers \"{}\" — skipping the default gather.", name, spec.resource)
+			return false
 		}
 		objective.say(
 			when (spec.product) {
@@ -122,6 +138,7 @@ class ResourceProduction(
 		)
 		val tile = movement.nearestTile(current, contentCode = spec.resource)
 		production.work(current, tile, spec.product?.let { ProductionService.CraftSpec(it) })
+		return true
 	}
 
 	/**

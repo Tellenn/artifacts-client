@@ -23,9 +23,9 @@ data class UnequipRequest(
 	val quantity: Int = 1,
 )
 
-/** SimpleItemSchema request shape for the use action. */
+/** SimpleItemSchema request shape shared by the use and delete actions. */
 @Serializable
-data class UseItemRequest(
+data class ItemActionRequest(
 	/** "Item code." */
 	val code: String,
 	/** "Item quantity." */

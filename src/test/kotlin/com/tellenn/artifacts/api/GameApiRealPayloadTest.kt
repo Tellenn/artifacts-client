@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.api
 
 import com.tellenn.artifacts.api.model.combat.FightActionData
+import com.tellenn.artifacts.api.model.action.ItemActionRequest
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.effect.Effect
@@ -46,6 +47,16 @@ class GameApiRealPayloadTest {
 		assertEquals("resource", item.type)
 		assertEquals(true, item.tradeable)
 		assertEquals(null, item.craft)
+	}
+
+	@Test
+	fun `the delete action request encodes the upstream SimpleItemSchema`() {
+		val encoded = json.encodeToString(
+			ItemActionRequest.serializer(),
+			ItemActionRequest(code = "copper_ore", quantity = 2),
+		)
+
+		assertEquals("""{"code":"copper_ore","quantity":2}""", encoded)
 	}
 
 	@Test

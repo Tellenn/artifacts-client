@@ -23,7 +23,9 @@ class WoodworkerJob(
 
 	override val passLabel: String = "Je bûcheronne"
 
-	override suspend fun pass(name: String, objective: PassObjective) = work.pass(name, SPEC, objective)
+	override suspend fun pass(name: String, objective: PassObjective) {
+		work.pass(name, SPEC, objective)
+	}
 
 	companion object {
 		/** Ash trees → ash planks. Codes pinned from the game encyclopedia. */

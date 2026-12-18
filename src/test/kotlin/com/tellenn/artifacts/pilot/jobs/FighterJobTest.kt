@@ -4,9 +4,12 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
@@ -29,6 +32,9 @@ import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class FighterJobTest {
@@ -42,7 +48,8 @@ class FighterJobTest {
 	/** A non-null stand-in for Mockito's `eq()` matcher on a Kotlin non-null parameter. */
 	private fun <T> eqValue(value: T): T = eq(value) as T
 
-	private fun gameApi(): GameApi {
+	/** The game API: [resourceDrops] are the item codes a resource drops (empty = everything is a monster drop). */
+	private fun gameApi(resourceDrops: Set<String> = emptySet()): GameApi {
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			when (path) {
@@ -53,13 +60,21 @@ class FighterJobTest {
 					),
 				)
 
-				// No resource drops the chunk items: they are monster drops, the fighter's work.
-				"resources" -> respond(
-					json.encodeToString(
-						DataPage.serializer(Resource.serializer()),
-						DataPage(data = emptyList(), total = 0, page = 1, size = 1, pages = 0),
-					),
-				)
+				"resources" -> {
+					val drop = request.url.parameters["drop"]
+					val data = if (drop in resourceDrops) {
+						listOf(Resource("Gather spot", drop.orEmpty(), GatheringSkill.WOODCUTTING, 1, emptyList()))
+					} else {
+						emptyList()
+					}
+
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Resource.serializer()),
+							DataPage(data = data, total = data.size, page = 1, size = 1, pages = if (data.isEmpty()) 0 else 1),
+						),
+					)
+				}
 
 				else -> error("unexpected path: $path")
 			}
@@ -82,7 +97,7 @@ class FighterJobTest {
 		}.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
 		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 
-		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
+		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
 		verify(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
 		verify(taskManagement, never()).work(cloud)
@@ -98,14 +113,14 @@ class FighterJobTest {
 		val taskManagement = mock(TaskManagementService::class.java)
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
-		doReturn(cloud).`when`(taskManagement).work(cloud)
+		doReturn(cloud).`when`(taskManagement).work(eqValue(cloud), anyValue())
 		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
 
-		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
+		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
 		assertEquals(listOf("blue_slimeball"), bus.queue().map { it.itemCode }, "the crew's need stays in the pool")
 		assertEquals(ChunkState.OPEN, bus.queue().single().state, "released, not locked to the failed character")
-		verify(taskManagement).work(cloud)
+		verify(taskManagement).work(eqValue(cloud), anyValue())
 	}
 
 	@Test
@@ -129,12 +144,133 @@ class FighterJobTest {
 		val bus = InterCharacterBus()
 		val roaming = mock(RoamingCombatService::class.java)
 		val taskManagement = mock(TaskManagementService::class.java)
-		doReturn(cloud).`when`(taskManagement).work(cloud)
+		doReturn(cloud).`when`(taskManagement).work(eqValue(cloud), anyValue())
 
 		val api = gameApi()
 		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
-		FighterJob(api, taskManagement, combatChunks).pass("Cloud")
+		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
-		verify(taskManagement).work(cloud)
+		verify(taskManagement).work(eqValue(cloud), anyValue())
+	}
+
+	@Test
+	fun `the crew-help guard is armed during the task without a wake hint and cleared at pass end`() = runTest {
+		val api = gameApi()
+		val bus = InterCharacterBus()
+		val interrupts = InterruptFlag()
+		val roaming = mock(RoamingCombatService::class.java)
+		val taskManagement = mock(TaskManagementService::class.java)
+		var armedDuringTask = false
+		doAnswer {
+			// The crafter's need appears mid-task, with no wake hint at all.
+			bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+			armedDuringTask = interrupts.hasStanding("Cloud", CrewHelpGuard.REASON)
+			cloud
+		}.`when`(taskManagement).work(eqValue(cloud), anyValue())
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+
+		FighterJob(api, taskManagement, combatChunks, interrupts).pass("Cloud")
+
+		assertTrue(armedDuringTask, "the guard is armed while the task runs")
+		assertNull(interrupts.reasonOf("Cloud"), "no one-shot wake hint was involved")
+		assertFalse(interrupts.hasStanding("Cloud", CrewHelpGuard.REASON), "cleared at pass end")
+	}
+
+	@Test
+	fun `the guard refuses while it can help and pauses before the reward trip`() = runTest {
+		val bus = InterCharacterBus()
+		val interrupts = InterruptFlag()
+		val guard = CrewHelpGuard("Cloud", interrupts) { bus.queue().any { it.state == ChunkState.OPEN } }
+
+		// The one-shot wake hint may have been consumed elsewhere: the guard does not depend on it.
+		interrupts.request("Cloud", "material request")
+		interrupts.clear("Cloud")
+
+		guard.activate()
+		assertNull(interrupts.standingReasonOf("Cloud"), "nothing to help yet")
+
+		bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+		assertEquals(CrewHelpGuard.REASON, interrupts.standingReasonOf("Cloud"))
+
+		guard.pause()
+		assertNull(interrupts.standingReasonOf("Cloud"), "a completed task is collected first")
+
+		guard.clear()
+		assertFalse(interrupts.hasStanding("Cloud", CrewHelpGuard.REASON))
+	}
+
+	@Test
+	fun `the pass after a yield serves the chunk and the task is not touched again`() = runTest {
+		val api = gameApi()
+		val bus = InterCharacterBus()
+		val interrupts = InterruptFlag()
+		val roaming = mock(RoamingCombatService::class.java)
+		val taskManagement = mock(TaskManagementService::class.java)
+		doAnswer {
+			bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+			throw PassInterrupted("Cloud", CrewHelpGuard.REASON)
+		}.`when`(taskManagement).work(eqValue(cloud), anyValue())
+		doAnswer { invocation ->
+			val progress = invocation.getArgument<(Character) -> Unit>(3)
+			progress(cloud.copy(inventory = listOf(InventorySlot(slot = 0, code = "chicken_wing", quantity = 10))))
+			progress(cloud)
+			cloud
+		}.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val fighter = FighterJob(api, taskManagement, combatChunks, interrupts)
+
+		assertFailsWith<PassInterrupted> { fighter.pass("Cloud") }
+		fighter.pass("Cloud")
+
+		verify(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
+		verify(taskManagement, times(1)).work(eqValue(cloud), anyValue())
+		assertEquals(emptyList(), bus.queue(), "the chunk was served")
+	}
+
+	@Test
+	fun `a transient serve failure backs off instead of re-arming the guard at once`() = runTest {
+		val api = gameApi()
+		val bus = InterCharacterBus()
+		bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+		val interrupts = InterruptFlag()
+		val roaming = mock(RoamingCombatService::class.java)
+		doThrow(RuntimeException("network blip"))
+			.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
+		val taskManagement = mock(TaskManagementService::class.java)
+		var armedDuringTask = true
+		doAnswer {
+			armedDuringTask = interrupts.hasStanding("Cloud", CrewHelpGuard.REASON)
+			cloud
+		}.`when`(taskManagement).work(eqValue(cloud), anyValue())
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+
+		FighterJob(api, taskManagement, combatChunks, interrupts).pass("Cloud")
+
+		assertFalse(armedDuringTask, "the pass after a failed serve does not re-arm the guard")
+		assertEquals(ChunkState.OPEN, bus.queue().single().state, "the crew's need stays in the pool")
+	}
+
+	@Test
+	fun `canServe ignores resource chunks, locked chunks and items already failed`() = runTest {
+		val api = gameApi(resourceDrops = setOf("ash_wood"))
+		val bus = InterCharacterBus()
+		val roaming = mock(RoamingCombatService::class.java)
+		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+
+		bus.queueWork(requester = "Renoir", itemCode = "ash_wood", quantity = 10)
+		assertFalse(combatChunks.canServe("Cloud"), "a gatherer's chunk is not combat work")
+
+		bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 10)
+		assertTrue(combatChunks.canServe("Cloud"))
+		bus.claim("Tellenn") { it.itemCode == "chicken_wing" }
+		assertFalse(combatChunks.canServe("Cloud"), "a locked chunk is covered")
+
+		val other = InterCharacterBus()
+		other.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
+		val failing = CombatChunkWork(other, MaterialCostEstimator(api), roaming)
+		doThrow(IllegalStateException("No winnable monster"))
+			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
+		failing.serve(cloud)
+		assertFalse(failing.canServe("Cloud"), "a failed item is never retried")
 	}
 }

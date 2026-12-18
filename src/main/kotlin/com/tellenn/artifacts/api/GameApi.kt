@@ -91,9 +91,9 @@ class GameApi internal constructor(
 	) : this(clock, config, errorRecorder, interrupts, metrics, catalog, snapshots, tracker)
 
 	/** Alternate wiring (e.g. tests with a mock transport): the HTTP base is owned by the caller. */
-	constructor(config: GameApiConfig, http: GameApiHttp) : this(
+	constructor(config: GameApiConfig, http: GameApiHttp, interrupts: InterruptFlag = InterruptFlag()) : this(
 		http,
-		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin),
+		CharacterTimegates(safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
 		ownsHttp = false,
 	)
 

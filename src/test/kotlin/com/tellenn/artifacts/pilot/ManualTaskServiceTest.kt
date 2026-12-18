@@ -5,9 +5,12 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.model.action.DeleteItemActionData
+import com.tellenn.artifacts.api.model.action.ItemActionRequest
 import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.action.MoveRequest
 import com.tellenn.artifacts.api.model.action.SkillActionData
+import com.tellenn.artifacts.api.model.action.UseItemActionData
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.DepositWithdrawGoldRequest
@@ -43,6 +46,7 @@ import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.CraftService
@@ -263,6 +267,35 @@ class ManualTaskServiceTest {
 					respond(envelope(BankGoldActionData.serializer(), BankGoldActionData(cooldown(), Gold(1000), next)))
 				}
 
+				path.endsWith("/action/delete") -> {
+					val name = path.removePrefix("my/").removeSuffix("/action/delete")
+					val probe = json.decodeFromString(ItemActionRequest.serializer(), checkNotNull(body))
+					val next = stateOf(name).copy(inventory = emptyList())
+					states[name] = next
+					respond(
+						envelope(
+							DeleteItemActionData.serializer(),
+							DeleteItemActionData(cooldown(), SimpleItem(probe.code, probe.quantity), next),
+						),
+					)
+				}
+
+				path.endsWith("/action/use") -> {
+					val name = path.removePrefix("my/").removeSuffix("/action/use")
+					val probe = json.decodeFromString(ItemActionRequest.serializer(), checkNotNull(body))
+					val next = stateOf(name).copy(
+						inventory = emptyList(),
+						hp = (stateOf(name).hp + 25).coerceAtMost(stateOf(name).maxHp),
+					)
+					states[name] = next
+					respond(
+						envelope(
+							UseItemActionData.serializer(),
+							UseItemActionData(cooldown(), healthPotion.copy(code = probe.code), next),
+						),
+					)
+				}
+
 				path.endsWith("/action/npc/sell") -> {
 					val name = path.removePrefix("my/").removeSuffix("/action/npc/sell")
 					val request = json.decodeFromString(NpcMerchantBuyRequest.serializer(), checkNotNull(body))
@@ -292,6 +325,7 @@ class ManualTaskServiceTest {
 			gameApi = gameApi,
 			movement = movement,
 			bank = bank,
+			bankItems = BankItemActionService(gameApi, bank, movement),
 			production = ProductionService(
 				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
 			),
@@ -401,6 +435,78 @@ class ManualTaskServiceTest {
 			"the items must be carried before the sell",
 		)
 		assertTrue(paths.contains("my/Aerith/action/bank/deposit/gold"), "the proceeds are banked")
+	}
+
+	@Test
+	fun `bank item orders route to the odd-job runner and honour the override`() = runTest {
+		val (service, _, _) = script()
+
+		assertEquals(
+			"Aerith",
+			service.submit(ManualOrder.BANK_USE, ManualCommand(code = "health_potion", quantity = 1)).runner,
+		)
+		assertEquals(
+			"Kepo",
+			service.submit(ManualOrder.BANK_DESTROY, ManualCommand(code = "iron_ore", quantity = 1, character = "Kepo")).runner,
+			"the caller's character wins over the odd-job runner",
+		)
+	}
+
+	@Test
+	fun `a bank destroy order withdraws and destroys the ordered units`() = runTest {
+		val (service, requests, _, _, bankStock) = script(bankStock = mutableMapOf("iron_ore" to 5))
+		service.submit(ManualOrder.BANK_DESTROY, ManualCommand(code = "iron_ore", quantity = 2))
+
+		assertTrue(service.step("Aerith"))
+
+		val report = service.reports().single()
+		assertEquals(ManualTaskState.DONE, report.state)
+		assertEquals("destroyed 2 ×\"iron_ore\"", report.detail)
+		assertEquals(3, bankStock["iron_ore"])
+		val paths = requests.map { it.first }
+		assertTrue(
+			paths.indexOf("my/Aerith/action/bank/withdraw/item") < paths.indexOf("my/Aerith/action/delete"),
+			"the units must be carried before the delete",
+		)
+	}
+
+	@Test
+	fun `a bank use order withdraws and uses the ordered units`() = runTest {
+		val (service, _, _, _, bankStock) = script(bankStock = mutableMapOf("health_potion" to 2))
+		service.submit(ManualOrder.BANK_USE, ManualCommand(code = "health_potion", quantity = 1))
+
+		assertTrue(service.step("Aerith"))
+
+		val report = service.reports().single()
+		assertEquals(ManualTaskState.DONE, report.state)
+		assertEquals("used 1 ×\"health_potion\"", report.detail)
+		assertEquals(1, bankStock["health_potion"])
+	}
+
+	@Test
+	fun `a queue serves a bank order only after the runner's pass and can cancel it`() = runTest {
+		val (service, _, interrupts) = script(bankStock = mutableMapOf("iron_ore" to 5))
+		val report = service.submit(ManualOrder.BANK_DESTROY, ManualCommand(code = "iron_ore", quantity = 1))
+
+		assertEquals(ManualTaskState.QUEUED, service.report(report.id)!!.state, "it waits while the crew is busy")
+		val cancelled = service.cancel(report.id)
+
+		assertNotNull(cancelled)
+		assertEquals(ManualTaskState.CANCELLED, cancelled.state)
+		assertNull(interrupts.reasonOf("Aerith"), "the pointless interrupt is dropped")
+		assertFalse(service.step("Aerith"), "the order is gone")
+	}
+
+	@Test
+	fun `a bank order resubmitted with the same key runs once`() = runTest {
+		val (service, _, _) = script(bankStock = mutableMapOf("iron_ore" to 5))
+		val command = ManualCommand(code = "iron_ore", quantity = 2)
+
+		val first = service.submit(ManualOrder.BANK_DESTROY, command, idempotencyKey = "bank-1")
+		val replay = service.submit(ManualOrder.BANK_DESTROY, command, idempotencyKey = "bank-1")
+
+		assertEquals(first.id, replay.id)
+		assertEquals(1, service.reports().size, "the retry queued nothing")
 	}
 
 	@Test

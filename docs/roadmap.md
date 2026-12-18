@@ -971,6 +971,7 @@ Execution decisions:
   resumes until the quota is met.
 - **Merchant errands are bank-first.** Buy and sell both bank everything, withdraw what the errand needs (the purchase's currency, the sold items), travel to the merchant and bank the outcome; the listing is re-checked at execution.
 - **GE tasks keep their own pass** (#10): bank everything, withdraw what the action needs, travel to an exchange, act, bank the proceeds.
+- **Bank item actions are manual orders.** `POST /commands/bank-use` and `/commands/bank-destroy` `{code, quantity, character?}` withdraw the ordered units onto the runner at the bank, run the character `action/use` or `action/delete`, and re-bank the units when it fails. A request larger than the free bag is refused with what would fit (no split, no clamp); a stock shortfall fails with what remains; a use is never retried (it could double-apply) and the report names the units left in the bag when even the re-bank fails. Routing defaults to the alchemist (the odd-job runner), overridable like every order.
 
 Open questions: none (sync results, the explicit group-up order and queue
 ergonomics all landed; persistence stays #17's question).
@@ -1407,6 +1408,19 @@ level through their normal gather pass (it already gathers and crafts the skill
 they train); `CraftPlanner.grindChoices(character, skills)` is the seam if they
 ever want a separate craft-leveling step.
 
+**Food target removed, bank-aware pass (009, 2026-12-18).** The 100-unit food
+reserve and its half trigger are gone (`FoodStockPlanner` and
+`ConsumableStockService.restockFood` deleted): the operator wants the cook to
+cook what the bank offers, not wait for a number.
+`CraftPlanner.bankCookChoices` keeps every bank-paid recipe (zero-XP food
+included, shared ingredients still excluded) and `AlchemistCookJob` works them
+in rotation (`CookRotation`); the potion reserve policy is unchanged. The same
+change makes her leveling ranking bank-aware
+(`MaterialCostEstimator.secondsPerUnit(code, stock)`: a banked unit costs a
+withdrawal, not a gather), stops the raw sunflower harvest when the bank covers
+what her recipes consume (no fixed cap; `AlchemistLevelPlanner.consumableUnits`),
+and runs one task pass when the pass has nothing else to do.
+
 ## 22. Consuming food instead of resting
 
 **Status:** landed (recovery); cooking supply is #21
@@ -1673,3 +1687,43 @@ Decisions:
 Landed: `RateLimitHeaders`, `RateLimitTracker` (fed by `GameApiHttp`),
 `RateLimitReportService` + `RateLimitConfig`, `GET /report/rate-limit` on
 `ReportController`, with their tests.
+
+## 28. Fighter helps the crew mid-task
+
+**Status:** done (v1)
+
+The fighter used to look at the shared work pool only at pass boundaries: a
+monster-drop material queued while Cloud ground a task waited for the whole
+task, and the crafter stayed blocked. Now a **standing yield guard** sits on
+the shared interrupt seam for the duration of his task cycle: the timegate
+asks before every action whether an open combat chunk he can serve exists,
+and refuses the next action when it does. The running action completes, the
+pass unwinds, the next pass serves the chunk, and the task resumes - kept
+upstream, no coin, no redraw. A task whose kills are already done is
+collected before any help. The full specification lives in
+`specs/010-fighter-crew-help/`.
+
+Decisions:
+- **Standing, not one-shot** - `InterruptFlag.requestStanding` is a predicate
+  the gate re-asks before every action and never consumes; the owning pass
+  clears it in a finally. The one-shot wake hint from
+  `InterCharacterBus.queueWork` stays as a fast path: the guard is the
+  guarantee, not a replacement (a hint can be consumed by another activity,
+  or never be set).
+- **Cheap capability predicate** - `CombatChunkWork.canServe` reads the
+  in-memory pool, a cached monster-drop classification per item code, the
+  unservable memory and the fighter's own lock; the winnability gate, travel
+  and simulation stay in the serve pass.
+- **No livelock** - a failed serve does not re-arm the guard for that task
+  pass (the next pass retries at the normal cadence), and a permanent
+  failure marks the item unservable until restart.
+- **Reward first** - `TaskManagementService.work(character, beforeReward)`
+  pauses the guard just before `finishTask`, so a completed task is never
+  dropped for help.
+- **No new priority** - the help runs inside the fighter's job pass under the
+  existing ladder; the in-flight action is never abandoned (constitution IV).
+
+Landed: the standing requests on `InterruptFlag`, their evaluation in
+`CharacterTimegate`, `CombatChunkWork.canServe` with its cached classification,
+`CrewHelpGuard` + `FighterJob` registration, and the `beforeReward` hook of
+`TaskManagementService`, with their tests.

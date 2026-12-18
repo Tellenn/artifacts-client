@@ -128,6 +128,56 @@ class CommandControllerTest @Autowired constructor(
 	}
 
 	@Test
+	fun `a valid bank destroy is accepted and queued`() {
+		val command = ManualCommand(code = "iron_ore", quantity = 2)
+		stub(ManualOrder.BANK_DESTROY, command)
+
+		mockMvc.post("/commands/bank-destroy") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"code":"iron_ore","quantity":2}"""
+		}.andExpect {
+			status { isAccepted() }
+			jsonPath("$.order") { value("BANK_DESTROY") }
+			jsonPath("$.command.code") { value("iron_ore") }
+			jsonPath("$.command.quantity") { value(2) }
+			jsonPath("$.state") { value("QUEUED") }
+		}
+
+		verifyOrder(ManualOrder.BANK_DESTROY, command)
+	}
+
+	@Test
+	fun `a valid bank use is accepted and queued`() {
+		val command = ManualCommand(code = "small_health_potion", quantity = 1, character = "Cloud")
+		stub(ManualOrder.BANK_USE, command)
+
+		mockMvc.post("/commands/bank-use") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"code":"small_health_potion","quantity":1,"character":"Cloud"}"""
+		}.andExpect {
+			status { isAccepted() }
+			jsonPath("$.order") { value("BANK_USE") }
+			jsonPath("$.command.code") { value("small_health_potion") }
+			jsonPath("$.command.character") { value("Cloud") }
+			jsonPath("$.state") { value("QUEUED") }
+		}
+
+		verifyOrder(ManualOrder.BANK_USE, command)
+	}
+
+	@Test
+	fun `a bank action without a quantity is rejected with 400 and never queued`() {
+		mockMvc.post("/commands/bank-use") {
+			contentType = MediaType.APPLICATION_JSON
+			content = """{"code":"small_health_potion"}"""
+		}.andExpect {
+			status { isBadRequest() }
+		}
+
+		verifyNoInteractions(manualTasks)
+	}
+
+	@Test
 	fun `a craft command is accepted and queued`() {
 		val command = ManualCommand(code = "iron_sword", quantity = 1)
 		stub(ManualOrder.CRAFT, command)

@@ -331,7 +331,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 
 | Capability | main | v2 | Note |
 |---|:---:|:---:|---|
-| Bank deposit/withdraw/gold/contents | ✅ | ✅ | |
+| Bank deposit/withdraw/gold/contents | ✅ | ✅ | v2 also destroys/uses bank stacks through manual orders (withdraw → act → re-bank) |
 | Bank-slot expansion | ✅ | ✅ | v2: the crafter buys the next expansion at loop start when fewer than 10 slots are free and the bank's gold covers it |
 | Bank cache + reservations | ✅ | ❌ | |
 | Bank-first crafting | ✅ | ✅ | |

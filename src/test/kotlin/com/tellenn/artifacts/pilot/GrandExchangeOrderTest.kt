@@ -28,6 +28,7 @@ import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.CraftService
@@ -210,6 +211,7 @@ class GrandExchangeOrderTest {
 			gameApi = gameApi,
 			movement = movement,
 			bank = bank,
+			bankItems = BankItemActionService(gameApi, bank, movement),
 			production = ProductionService(
 				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
 			),

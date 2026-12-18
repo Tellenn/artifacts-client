@@ -30,14 +30,19 @@ import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.CraftingBenchmark
 import com.tellenn.artifacts.services.EquipmentService
+import com.tellenn.artifacts.services.Food
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.GrindCandidate
 import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.Potion
+import com.tellenn.artifacts.services.PotionKind
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
+import com.tellenn.artifacts.services.TeleportPotion
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
@@ -164,6 +169,25 @@ class StarterJobsTest {
 					),
 				)
 
+				// The gatherer's own drop, resolved when the bank holds a stack
+				// of it (the gear re-check classifies each banked item).
+				path == "items/$drop" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Item.serializer()),
+						GameEnvelope(
+							Item(
+								name = drop,
+								code = drop,
+								level = 1,
+								type = "resource",
+								subtype = "material",
+								description = "The starter drop.",
+								tradeable = true,
+							),
+						),
+					),
+				)
+
 				path == "my/$name/action/crafting" -> {
 					carrying = listOf(InventorySlot(slot = 0, code = product!!, quantity = harvested))
 					respond(
@@ -236,7 +260,7 @@ class StarterJobsTest {
 	)
 
 	/** A wired gatherer stack over the scripted [gameApi], including the equip-for-task re-check. */
-	private fun resourceProduction(gameApi: GameApi) = ResourceProduction(
+	private fun resourceProduction(gameApi: GameApi, hunt: HuntFallback = HuntFallback { it }) = ResourceProduction(
 		gameApi,
 		MovementService(gameApi, emptyWorld()),
 		production(gameApi),
@@ -246,7 +270,7 @@ class StarterJobsTest {
 		InterCharacterBus(),
 		BankService(gameApi, PassthroughBankState(gameApi)),
 		CraftingBenchmark { 1 },
-		HuntFallback { it },
+		hunt,
 		CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
 	)
 
@@ -305,6 +329,76 @@ class StarterJobsTest {
 		)
 	}
 
+	private fun potion(code: String, kind: PotionKind, recipe: Craft) = Potion(
+		Item(
+			name = code,
+			code = code,
+			level = 1,
+			type = "utility",
+			subtype = "potion",
+			description = "A potion.",
+			craft = recipe,
+			tradeable = true,
+		),
+		kind,
+	)
+
+	/** A catalog over [potions] only (no teleport stock, no food). */
+	private fun potionCatalog(vararg potions: Potion): ConsumableCatalog = object : ConsumableCatalog {
+		override suspend fun teleportPotions(): Map<String, TeleportPotion> = emptyMap()
+
+		override suspend fun food(): Map<String, Food> = emptyMap()
+
+		override suspend fun potions(): Map<String, Potion> = potions.associateBy { it.item.code }
+	}
+
+	@Test
+	fun `the alchemist brews a bankable potion and never gathers in that pass`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = mapOf("sunflower" to 7000),
+		)
+		val healing = potion(
+			"health_potion",
+			PotionKind.HEALING,
+			Craft(skill = CraftSkill.ALCHEMY, level = 1, items = listOf(SimpleItem("sunflower", 1)), quantity = 1),
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			potionCatalog(healing),
+		)
+		val brews = mutableListOf<String>()
+		val labels = mutableListOf<String>()
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			MaterialCrafter { character, code, _ ->
+				brews += code
+				character
+			},
+			mock(AlchemistLevelPlanner::class.java),
+			mock(TaskGearService::class.java),
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
+		)
+
+		job.pass("Aerith", PassObjective { labels += it })
+
+		assertEquals(listOf("health_potion"), brews)
+		assertEquals(
+			emptyList(),
+			requests.filter { it.first.endsWith("/action/gathering") },
+			"the bank pays the recipe: no harvest in a brewing pass",
+		)
+		assertEquals(listOf("Je ravitaille l'équipe", "Je brasse des potions"), labels)
+	}
+
 	@Test
 	fun `the alchemist-cook starter gathers sunflowers and banks them, no crafting`() = runTest {
 		val (gameApi, requests) = script(
@@ -319,15 +413,19 @@ class StarterJobsTest {
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
 		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(20).`when`(planner).consumableUnits(aerith, "sunflower")
 		val job = AlchemistCookJob(
 			gameApi,
 			resourceProduction(gameApi),
 			stock,
 			MaterialCrafter { character, _, _ -> character },
 			// No catalogs loaded: the level planner has nothing to say, the starter runs.
-			mock(AlchemistLevelPlanner::class.java),
+			planner,
 			mock(TaskGearService::class.java),
 			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
 		)
 
 		assertEquals(CharacterRole.ALCHEMIST_COOK, job.role)
@@ -356,7 +454,53 @@ class StarterJobsTest {
 	}
 
 	@Test
-	fun `the alchemist-cook falls back to the starter gathering when the leveling craft has no banked materials`() = runTest {
+	fun `the alchemist does not gather what the bank covers - one task pass instead`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = mapOf("sunflower" to 7000),
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith, mapOf("sunflower" to 7000))
+		doReturn(0).`when`(planner).consumableUnits(aerith, "sunflower")
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val tasks = mutableListOf<String>()
+		val labels = mutableListOf<String>()
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			// The bank holds no cooking ingredient: the ladder gives up.
+			MaterialCrafter { _, _, _ -> null },
+			planner,
+			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { tasks += it.name; it },
+		)
+
+		job.pass("Aerith", PassObjective { labels += it })
+
+		assertEquals(
+			emptyList(),
+			requests.filter { it.first.endsWith("/action/gathering") },
+			"7000 banked sunflowers cover her recipes: no harvest",
+		)
+		assertEquals(listOf("Aerith"), tasks, "a blocked pass runs one task instead")
+		assertEquals("Stock de sunflower suffisant - je fais une tâche", labels.last())
+	}
+
+	@Test
+	fun `the alchemist-cook gathers when the bank cannot cover the leveling craft`() = runTest {
 		val (gameApi, requests) = script(
 			name = "Aerith",
 			resource = "sunflower_field",
@@ -371,7 +515,8 @@ class StarterJobsTest {
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
-		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith, emptyMap())
+		doReturn(20).`when`(planner).consumableUnits(aerith, "sunflower")
 		val taskGear = mock(TaskGearService::class.java)
 		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
 		val job = AlchemistCookJob(
@@ -383,6 +528,7 @@ class StarterJobsTest {
 			planner,
 			taskGear,
 			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
 		)
 
 		job.pass("Aerith")
@@ -401,7 +547,7 @@ class StarterJobsTest {
 				"my/Aerith/action/bank/deposit/item",
 			),
 			requests.map { it.first },
-			"a leveling cook with no banked ingredient hands the pass to the starter gathering",
+			"the bank cannot pay a craft: the starter gathering runs as before",
 		)
 	}
 
@@ -422,8 +568,8 @@ class StarterJobsTest {
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
-		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_chicken"))
-			.`when`(planner).quickCook(aerith, mapOf("raw_chicken" to 3))
+		doReturn(listOf(GrindCandidate("cooked_chicken", 10, 1.0)))
+			.`when`(planner).cookChoices(aerith, mapOf("raw_chicken" to 3))
 		val taskGear = mock(TaskGearService::class.java)
 		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
 		val cooked = mutableListOf<Pair<String, Int>>()
@@ -438,6 +584,7 @@ class StarterJobsTest {
 			planner,
 			taskGear,
 			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
 		)
 
 		job.pass("Aerith")
@@ -451,6 +598,54 @@ class StarterJobsTest {
 			listOf("characters/Aerith", "my/bank/items"),
 			requests.map { it.first },
 			"the pass ends after cooking: no potion/food stock trip, no gathering",
+		)
+	}
+
+	@Test
+	fun `the cook rotates every payable recipe instead of repeating the first`() = runTest {
+		val banked = mapOf("raw_chicken" to 10, "gudgeon" to 10)
+		val (gameApi, _) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = banked,
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(listOf(GrindCandidate("cooked_chicken", 10, 1.0), GrindCandidate("cooked_gudgeon", 5, 1.0)))
+			.`when`(planner).cookChoices(aerith, banked)
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val cooked = mutableListOf<String>()
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			MaterialCrafter { character, code, _ ->
+				cooked += code
+				character
+			},
+			planner,
+			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
+		)
+
+		job.pass("Aerith")
+		job.pass("Aerith")
+
+		assertEquals(
+			List(AlchemistCookJob.LEVEL_CYCLES) { "cooked_chicken" } +
+				List(AlchemistCookJob.LEVEL_CYCLES) { "cooked_gudgeon" },
+			cooked,
+			"the second pass cooks the recipe the first did not: the rotation drains every pile",
 		)
 	}
 

@@ -81,7 +81,7 @@ DeleteItemActionData {
 
 ```text
 BankItemErrand(
-  action: DISMANTLE | CONSUME,
+  action: DESTROY | USE,
   code: String,
   quantity: Int,
   runner: String,

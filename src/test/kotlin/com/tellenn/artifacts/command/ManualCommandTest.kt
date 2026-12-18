@@ -74,6 +74,22 @@ class ManualCommandTest {
 	}
 
 	@Test
+	fun `bank item orders need a code and a positive quantity`() {
+		val complete = ManualCommand(code = "iron_ore", quantity = 2)
+		assertEquals(complete, complete.validated(ManualOrder.BANK_DESTROY))
+		assertEquals(complete, complete.validated(ManualOrder.BANK_USE))
+		assertFailsWith<IllegalArgumentException> {
+			ManualCommand(quantity = 2).validated(ManualOrder.BANK_DESTROY)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			ManualCommand(code = "iron_ore").validated(ManualOrder.BANK_USE)
+		}
+		assertFailsWith<IllegalArgumentException> {
+			ManualCommand(code = "iron_ore", quantity = 0).validated(ManualOrder.BANK_DESTROY)
+		}
+	}
+
+	@Test
 	fun `the objective detail summarizes only the fields the order uses`() {
 		assertEquals("copper_ore ×100", ManualCommand(code = "copper_ore", quantity = 100).objectiveDetail())
 		assertEquals("chicken", ManualCommand(monster = "chicken").objectiveDetail())
