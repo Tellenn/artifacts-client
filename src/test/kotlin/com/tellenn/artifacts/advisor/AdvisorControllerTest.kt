@@ -38,6 +38,7 @@ class AdvisorControllerTest @Autowired constructor(
 					AdvisorItemView(
 						code = "iron_sword",
 						name = "Iron Sword",
+						level = 1,
 						slot = "weapon",
 						quantity = 1,
 						craftableNow = true,

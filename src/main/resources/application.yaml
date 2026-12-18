@@ -28,6 +28,12 @@ artifacts-client:
     # The start-up routine (roadmap #1) runs the boot sequence on application
     # start. Explicit so the test context (no token, no Mongo) stays inert.
     run-on-startup: true
+  report:
+    # The header allowance indicator (roadmap #24): polled at most once a
+    # minute, older snapshots are shown as stale, and the fallback upstream
+    # read is coalesced to this interval.
+    rate-limit:
+      refresh-interval: PT1M
 
 # Exposed for the Prometheus scraper (see monitoring/prometheus.yml and
 # docs/deployment.md). health also backs the docker-compose healthcheck.

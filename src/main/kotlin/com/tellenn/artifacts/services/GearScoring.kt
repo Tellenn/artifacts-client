@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.monster.Monster
+import kotlin.math.roundToInt
 
 /**
  * Effect-based gear scores, shared by the gear planner (roadmap #3) and
@@ -32,14 +33,30 @@ object GearScoring {
 	 * for the damage they actually land, i.e. scaled by the monster's
 	 * resistance to their element (a negative resistance is a bonus), while
 	 * defensive and utility effects keep their face value.
+	 *
+	 * Critical strike is a **chance** for a ×1.5 hit, so it multiplies the
+	 * damage already landed (`damage × (1 + crit/200)`) instead of adding its
+	 * percentage as if it were damage: 1 point of crit is worth a fraction of
+	 * a damage point, not one.
 	 */
-	fun combatAgainst(item: Item, monster: Monster): Int =
-		item.effects.filter { it.code in COMBAT_EFFECTS }.sumOf { effect ->
-			val element = effect.code.substringAfterLast('_')
-			val damaging = effect.code.startsWith("attack_") || effect.code.startsWith("dmg_")
-			val resistance = if (damaging && element in ELEMENTS) monster.resistance(element) else 0
-			effect.value * (100 - resistance).coerceAtLeast(0) / 100
+	fun combatAgainst(item: Item, monster: Monster): Int {
+		var damage = 0
+		var crit = 0
+		var flat = 0
+		item.effects.filter { it.code in COMBAT_EFFECTS }.forEach { effect ->
+			when {
+				effect.code == "critical_strike" -> crit += effect.value
+				effect.code.startsWith("attack_") || effect.code.startsWith("dmg_") -> {
+					val element = effect.code.substringAfterLast('_')
+					val resistance = if (element in ELEMENTS) monster.resistance(element) else 0
+					damage += effect.value * (100 - resistance).coerceAtLeast(0) / 100
+				}
+				else -> flat += effect.value
+			}
 		}
+		val expectedCritMultiplier = 1.0 + crit * 0.5 / 100.0
+		return (damage * expectedCritMultiplier).roundToInt() + flat
+	}
 
 	private val ELEMENTS = setOf("fire", "earth", "water", "air")
 

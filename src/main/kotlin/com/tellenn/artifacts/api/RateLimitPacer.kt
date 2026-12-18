@@ -102,32 +102,16 @@ class RateLimitPacer(
 	/** The furthest reset among the windows reporting zero remaining requests. */
 	private fun exhaustedWait(headers: Headers): Duration? {
 		val now = clock.instant()
-		return RATE_LIMIT_WINDOWS.mapNotNull { window ->
-			val remaining = headers["x-ratelimit-remaining-$window"]?.trim()?.toIntOrNull()
-				?: return@mapNotNull null
+		return RateLimitHeaders.WINDOWS.mapNotNull { window ->
+			val remaining = RateLimitHeaders.remaining(headers, window) ?: return@mapNotNull null
 			if (remaining > 0) return@mapNotNull null
-			val reset = headers["x-ratelimit-reset-$window"]?.let(::resetInstant)
-				?: return@mapNotNull null
+			val reset = RateLimitHeaders.resetAt(headers, window) ?: return@mapNotNull null
 			Duration.between(now, reset).takeIf { it.isPositive }
 		}.maxOrNull()
-	}
-
-	/** Resets are epoch seconds upstream; tolerate millis and ISO-8601 too. */
-	private fun resetInstant(raw: String): Instant? {
-		val value = raw.trim()
-		return value.toLongOrNull()?.let { number ->
-			if (number > EPOCH_MILLIS_THRESHOLD) Instant.ofEpochMilli(number) else Instant.ofEpochSecond(number)
-		} ?: runCatching { Instant.parse(value) }.getOrNull()
 	}
 
 	companion object {
 		/** Padded onto every computed wait, like the timegate's cooldown margin. */
 		val SAFETY_MARGIN: Duration = Duration.ofMillis(250)
-
-		/** Windows looked up on each response: second/minute/hour today, day tolerated for forward-compat. */
-		val RATE_LIMIT_WINDOWS = listOf("second", "minute", "hour", "day")
-
-		/** Above this, a numeric reset is epoch millis rather than epoch seconds (2026: ~1.8e9s). */
-		private const val EPOCH_MILLIS_THRESHOLD = 100_000_000_000L
 	}
 }

@@ -48,7 +48,10 @@ quote the upstream page rather than paraphrasing it loosely.
   one bucket is exceeded. Every response carries
   `X-RateLimit-{Limit,Remaining,Reset}-{second,minute,hour}` (epoch-second
   resets, verified live 2026-12) so a client can pace instead of retrying
-  blindly; `Retry-After` is not sent today.
+  blindly; `Retry-After` is not sent today. The same headers feed the report
+  API's allowance indicator (roadmap #27, `GET /report/rate-limit`): the newest
+  snapshot is kept in memory, so showing it costs no call; `GET /my/rates` is
+  only read when nothing was ever observed.
 
 ## Websocket (realtime) — verified 2026-12
 

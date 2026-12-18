@@ -7,6 +7,7 @@ import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.services.GearScoring
 import com.tellenn.artifacts.simulation.EquippedPotion
 import com.tellenn.artifacts.simulation.PotionEffect
+import kotlin.math.roundToInt
 
 /** What the bank can pay of an item's recipe. */
 data class ItemAvailability(
@@ -16,8 +17,11 @@ data class ItemAvailability(
 	val stock: Map<String, Int>,
 	/** Direct recipe materials the bank cannot cover, empty when it can. */
 	val missing: Map<String, Int>,
+	/** Whether the item has a craftable recipe at all (skill and materials). */
+	val recipeKnown: Boolean = true,
 ) {
-	val craftableNow: Boolean get() = known && missing.isEmpty()
+	/** The bank can pay the whole recipe of an item that has one. */
+	val craftableNow: Boolean get() = known && recipeKnown && missing.isEmpty()
 
 	companion object {
 		/** A bank read that failed: the advisor still ranks, it just cannot promise materials. */
@@ -27,8 +31,7 @@ data class ItemAvailability(
 
 /**
  * One item the advisor may propose, already resolved against the character:
- * the slot it would take, what it would replace there, and whether the bank can
- * pay for it.
+ * the slot it would take, what it would replace there, and how obtainable it is.
  */
 data class CraftCandidate(
 	val item: Item,
@@ -39,6 +42,8 @@ data class CraftCandidate(
 	val availability: ItemAvailability,
 	/** Equipped units: always 1 for equipment, the simulated stack for a potion. */
 	val quantity: Int = 1,
+	/** Whether the character's craft level covers the recipe (false without one). */
+	val skillReady: Boolean = false,
 ) {
 	val isPotion: Boolean get() = slot == null
 
@@ -48,7 +53,8 @@ data class CraftCandidate(
 	/** Stable identity across runs: the seed and tie-break input. */
 	val key: String get() = if (slot == null) item.code else "${item.code}@$slot"
 
-	val craftableNow: Boolean get() = availability.craftableNow
+	/** Recipe known, skill sufficient and the bank can pay: craftable right now. */
+	val craftableNow: Boolean get() = skillReady && availability.craftableNow
 }
 
 /** The slot group two equipment pieces share when they compete (both rings, all artifacts). */
@@ -59,14 +65,18 @@ fun slotGroup(slot: String): String = when (slot) {
 }
 
 /**
- * Builds the advisor's candidate pool from the crew's craftable items: what
+ * Builds the advisor's candidate pool from the whole usable item catalog: what
  * the character can use in a fight (equipment slots and combat potions), what
- * the crew can actually craft (recipe known, skill level sufficient), what is
- * not already owned, and the best few per slot group.
+ * is not already owned, and a bounded sample per slot group spanning the power
+ * ladder from its weakest to its strongest item.
+ *
+ * Craftability does not filter the pool: it annotates each candidate
+ * ([CraftCandidate.craftableNow]), so the advisor can still name the item that
+ * would win when the crew cannot make it yet.
  */
 class CandidatePool(
 
-	/** Kept per slot group after pre-ranking: diversity across slots, bounds within one. */
+	/** Kept per slot group after sampling: diversity across slots, bounds within one. */
 	private val maxPerGroup: Int = DEFAULT_MAX_PER_GROUP,
 ) {
 
@@ -81,28 +91,29 @@ class CandidatePool(
 		val catalog = items.associateBy { it.code }
 		val worn = wornCodes(character).toSet()
 		return items
-			.mapNotNull { item -> candidate(item, character, monster, catalog, worn, bank) }
+			.mapNotNull { item -> candidate(item, character, catalog, worn, bank) }
 			.filter { !onlyCraftableNow || it.craftableNow }
 			.groupBy { it.group }
-			.flatMap { (_, group) -> group.sortedWith(bestFirst(monster)).take(maxPerGroup) }
-			.sortedWith(compareBy({ it.group }, { it.key }))
+			.flatMap { (_, group) -> ladder(group, monster) }
+			.sortedWith(compareBy<CraftCandidate> { it.group }.then(bestFirst(monster)))
 	}
 
 	private fun candidate(
 		item: Item,
 		character: Character,
-		monster: Monster,
 		catalog: Map<String, Item>,
 		worn: Set<String>,
 		bank: Map<String, Int>?,
 	): CraftCandidate? {
-		if (!craftable(item, character)) return null
 		if (item.code in worn || (bank?.get(item.code) ?: 0) > 0) return null
 
 		val slot: String? = if (isCombatPotion(item)) {
 			null
 		} else {
-			slotsForType(item.type)?.let { assignSlot(character, it, catalog) } ?: return null
+			val slots = slotsForType(item.type) ?: return null
+			// The game refuses to equip above the character's level.
+			if (item.level > character.level) return null
+			assignSlot(character, slots, catalog)
 		}
 		return CraftCandidate(
 			item = item,
@@ -110,6 +121,7 @@ class CandidatePool(
 			replaces = slot?.let { catalog[wornCode(character, it)] },
 			availability = availability(item, bank),
 			quantity = if (slot == null) POTION_STACK else 1,
+			skillReady = skillReady(item, character),
 		)
 	}
 
@@ -147,26 +159,44 @@ class CandidatePool(
 	}
 
 	/** A recipe the crew knows and the character's crafting level covers. */
-	private fun craftable(item: Item, character: Character): Boolean {
+	private fun skillReady(item: Item, character: Character): Boolean {
 		val craft = item.craft ?: return false
 		val skill = craft.skill ?: return false
-		return craft.items.isNotEmpty() && character.craftLevel(skill) >= (craft.level ?: 1)
+		return character.craftLevel(skill) >= (craft.level ?: 1)
 	}
 
 	private fun availability(item: Item, bank: Map<String, Int>?): ItemAvailability {
 		val materials = item.craft?.items.orEmpty()
+		val recipeKnown = item.craft?.skill != null && materials.isNotEmpty()
 		if (bank == null) {
 			return ItemAvailability(
 				known = false,
 				stock = emptyMap(),
 				missing = materials.associate { it.code to it.quantity },
+				recipeKnown = recipeKnown,
 			)
 		}
 		val missing = materials.mapNotNull { material ->
 			val short = material.quantity - (bank[material.code] ?: 0)
 			if (short > 0) material.code to short else null
 		}.toMap()
-		return ItemAvailability(known = true, stock = bank, missing = missing)
+		return ItemAvailability(known = true, stock = bank, missing = missing, recipeKnown = recipeKnown)
+	}
+
+	/**
+	 * At most [maxPerGroup] items out of one slot group: an even sample of its
+	 * whole power ladder, weakest and strongest ends kept. The pool must span
+	 * the ladder because the ranking prefers the weakest winner, while a strong
+	 * item may be the only one that wins at all.
+	 */
+	private fun ladder(group: List<CraftCandidate>, monster: Monster): List<CraftCandidate> {
+		if (group.size <= maxPerGroup) return group
+		val sorted = group.sortedWith(compareBy<CraftCandidate> { it.potionScore(monster) }.thenBy { it.key })
+		if (maxPerGroup <= 1) return listOf(sorted.last())
+		val last = sorted.lastIndex
+		return (0 until maxPerGroup).map { index ->
+			sorted[(index.toDouble() * last / (maxPerGroup - 1)).roundToInt()]
+		}
 	}
 
 	/** The per-group order: how much the item helps THIS fight, then a stable code tie-break. */
@@ -213,7 +243,7 @@ class CandidatePool(
 	}
 
 	companion object {
-		/** Best few per slot group: enough to find a winner, small enough to stay bounded. */
+		/** Ladder samples per slot group: enough to find a winner at either end, small enough to stay bounded. */
 		const val DEFAULT_MAX_PER_GROUP = 8
 
 		/** Units of a potion in a simulated stack: a working loadout, not one sip. */

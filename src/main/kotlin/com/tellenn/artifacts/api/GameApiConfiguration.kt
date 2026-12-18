@@ -15,6 +15,14 @@ class GameApiConfiguration {
 	@Bean
 	fun interruptFlag(): InterruptFlag = InterruptFlag()
 
+	/** One shared clock: the pacer, the timegates and the header indicator all compute on the server's timeline. */
+	@Bean
+	fun serverClock(): ServerClock = ServerClock()
+
+	/** One shared allowance snapshot: every game response feeds it, the report API reads it (roadmap #24). */
+	@Bean
+	fun rateLimitTracker(): RateLimitTracker = RateLimitTracker()
+
 	@Bean
 	fun gameApi(
 		config: GameApiConfig,
@@ -23,5 +31,7 @@ class GameApiConfiguration {
 		metrics: ApiCallMetrics,
 		catalog: CatalogCache,
 		snapshots: CharacterSnapshotStore,
-	): GameApi = GameApi(config, errorRecorder, interrupts, metrics, catalog, snapshots)
+		clock: ServerClock,
+		tracker: RateLimitTracker,
+	): GameApi = GameApi(config, errorRecorder, interrupts, metrics, catalog, snapshots, clock, tracker)
 }

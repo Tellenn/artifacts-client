@@ -430,15 +430,15 @@ class CraftProgressionServiceTest {
 
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
 		assertEquals(
-			14,
+			13,
 			crafts.size,
-			"1 gear sword + 3 sword cycles (the bank runs dry) + 10 ring cycles (the per-pass cap)",
+			"1 gear craft (two swords) + 2 sword cycles (the bank runs dry) + 10 ring cycles (the per-pass cap)",
 		)
 
 		// Gear first: the very first craft is the sword.
-		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "the gear craft precedes all grinding")
+		assertEquals("""{"code":"copper_sword","quantity":2}""", crafts.first().second, "the gear craft precedes all grinding")
 		val recycles = requests.filter { it.first == "my/Renoir/action/recycling" }
-		assertEquals(13, recycles.size, "every leveling craft is recycled")
+		assertEquals(12, recycles.size, "every leveling craft is recycled")
 		assertEquals(
 			10,
 			recycles.count { it.second!!.contains("copper_ring") },
@@ -500,9 +500,13 @@ class CraftProgressionServiceTest {
 			.filter { (path, _) -> path == "my/Renoir/action/crafting" }
 			.map { (_, body) -> body }
 		assertEquals(
-			listOf("""{"code":"plain_sword_1"}""", """{"code":"plain_sword_2"}""", """{"code":"rare_sword_1"}"""),
+			listOf(
+				"""{"code":"plain_sword_1","quantity":2}""",
+				"""{"code":"plain_sword_2","quantity":2}""",
+				"""{"code":"rare_sword_1"}""",
+			),
 			gearCrafts.take(3),
-			"the plain pieces go first, then the single task-material piece",
+			"the plain pieces go first (two of each), then the single task-material piece",
 		)
 		assertEquals(
 			1,
@@ -675,10 +679,10 @@ class CraftProgressionServiceTest {
 
 		flow.work(renoir, crew)
 
-		assertEquals(6, requests.count { it.first == "my/Renoir/action/gathering" }, "3 copper for the gear sword + 3 for the grind's sword top-up — all gathered by Renoir himself")
+		assertEquals(9, requests.count { it.first == "my/Renoir/action/gathering" }, "6 copper for the two gear swords + 3 for the grind's sword top-up — all gathered by Renoir himself")
 		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }
-		assertEquals(2, crafts.size, "the gear sword from self-gathered copper, then one grind sword")
-		assertEquals("""{"code":"copper_sword"}""", crafts.first().second, "gear first, grind second")
+		assertEquals(2, crafts.size, "the gear swords from self-gathered copper, then one grind sword")
+		assertEquals("""{"code":"copper_sword","quantity":2}""", crafts.first().second, "gear first, grind second")
 		assertTrue(
 			requests.indexOfFirst { it.first == "my/Renoir/action/gathering" } <
 				requests.indexOfFirst { it.first == "my/Renoir/action/bank/withdraw/item" },
@@ -730,7 +734,7 @@ class CraftProgressionServiceTest {
 			merchantListings = listOf(
 				NPCItem(code = "merchant_dust", npc = "merchant", currency = MerchantService.GOLD, buyPrice = 2),
 			),
-			initialGold = 10,
+			initialGold = 12,
 			catalog = listOf(dustSword),
 		)
 		val crew = listOf(sampleCharacter(name = "Cloud"))
@@ -739,13 +743,13 @@ class CraftProgressionServiceTest {
 
 		assertTrue(outcome.worked, "the gear craft happened")
 		assertEquals(
-			listOf("""{"code":"merchant_dust","quantity":3}"""),
+			listOf("""{"code":"merchant_dust","quantity":6}"""),
 			requests.filter { it.first == "my/Renoir/action/npc/buy" }.map { it.second },
-			"the merchant-only material was bought (once: the grind top-up is short on gold), not gathered",
+			"the merchant-only material was bought for both swords (once: the grind top-up is short on gold), not gathered",
 		)
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "nothing to gather")
 		assertTrue(
-			requests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"dust_sword"}""" },
+			requests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"dust_sword","quantity":2}""" },
 			"the bought material fed the craft",
 		)
 	}
@@ -797,11 +801,11 @@ class CraftProgressionServiceTest {
 		val outcome = flow.work(renoir, crew)
 
 		assertTrue(outcome.worked)
-		// 3 dust per sword × 2 copper each, ground twice: the gear craft, then the grind top-up.
-		assertEquals(12, requests.count { it.first == "my/Renoir/action/gathering" }, "the currency was ground")
+		// 3 dust per sword × 2 copper each, ground twice: the two gear swords, then the grind top-up.
+		assertEquals(18, requests.count { it.first == "my/Renoir/action/gathering" }, "the currency was ground")
 		assertEquals(2, requests.count { it.first == "my/Renoir/action/npc/buy" }, "then each craft's dust was bought")
 		assertEquals(
-			"""{"code":"merchant_dust","quantity":3}""",
+			"""{"code":"merchant_dust","quantity":6}""",
 			requests.first { it.first == "my/Renoir/action/npc/buy" }.second,
 		)
 		assertTrue(
@@ -823,7 +827,7 @@ class CraftProgressionServiceTest {
 			merchantListings = listOf(
 				NPCItem(code = "merchant_dust", npc = "merchant", currency = MerchantService.GOLD, buyPrice = 2),
 			),
-			initialGold = 10,
+			initialGold = 20,
 			catalog = listOf(dustSword),
 			refuseMoveTo = merchantTile,
 		)

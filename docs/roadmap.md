@@ -117,16 +117,18 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      crafting), and a crafted, recyclable equipment piece more than ten levels
      below it is recycled (up to ten units per pass, lowest level first) at the
      workshop of its craft skill, its materials banked (#16);
-  1. **gear stock** — one copy of every equipment item the crafter can make
+  1. **gear stock** — every equipment item the crafter can make
      around his craft level (the five levels below his five-level bracket plus
-     its first level: skill 12 → item levels 5-10, skill 18 → 10-15), minus
+     its first level: skill 12 → item levels 5-10, skill 18 → 10-15), up to
+     two copies of each plain combat weapon (a spare is cheap when no rare
+     material is involved) and one of everything else, minus
      what the crew owns (bank stock plus worn pieces), **weapons first** (the
      fighter's damage is what unlocks the monster materials the rest of the
      stock waits on), then highest level first.
      Recipes whose chain needs a task-only material (`magical_cure`, …) are
-     marked rare and come last, at most one per pass; ordinary pieces are
-     capped at five crafts per pass. The products are banked; the crew
-     equips from the bank in equip-for-task, #8;
+     marked rare and come last, kept at one copy, at most one per pass;
+     ordinary pieces are capped at five crafts per pass. The products are
+     banked; the crew equips from the bank in equip-for-task, #8;
   2. **cheapest-in-time grind** — every craftable recipe of the three
      skills, the **lowest crafting skill first** (the crew's bottleneck)
      and ranked by `CraftXp` (the Season 9 formula, ingredient-count
@@ -1541,6 +1543,18 @@ Landed: the `advisor/` package (`AdvisorController`, `AdvisorQuery`,
 `AdvisorReportView`, `CraftAdvisorService`, `CandidatePool`, `LoadoutSearch`,
 `AdvisorRanking`, `SimulatedBattleEvaluator`) with its tests.
 
+Revision (2026-12-18): the pool spans the whole usable item catalog, not only
+what the crew can craft. Every equipment piece the character can wear (level
+permitting) and every modelled combat potion the character does not already
+own is a candidate; each slot group is sampled across its power ladder (both
+ends kept) instead of keeping only its best few. Craftability is an annotation
+(`craftableNow`, `craftSkill`, `recipe`, `missingMaterials`), so the advisor can
+name the item that wins even when the crew cannot make it yet. Winners rank
+weakest first (smallest set, then lowest total item level, then fewest turns,
+then availability), answering "what is the cheapest thing that wins?" rather
+than "what is the strongest?". `AdvisorItemView` gains `level`. This
+supersedes FR-003's craftable-only pool in `specs/001-combat-craft-advisor/`.
+
 ## 25. Advisor-driven loadout and craft loop
 
 **Status:** done (v1)
@@ -1621,3 +1635,41 @@ Decisions:
 
 Landed: `TaskGearService` artifact slots and unique-aware assignment,
 `GearLoadout.isUnique`, `GearPlanService`'s cap, with their tests.
+
+## 27. Rate-limit indicator in the header
+
+**Status:** done (v1)
+
+The front-end header shows the crew's remaining game-API allowance, refreshed
+at most once a minute. The numbers are free: every game response already
+carries the `X-RateLimit-*` headers the pacer reads, so `RateLimitTracker`
+keeps the newest complete snapshot in memory and `GET /report/rate-limit`
+serves it. A dedicated `GET /my/rates` read happens only while nothing has
+ever been observed, at most once per minute and shared by every viewer. The
+full specification lives in `specs/007-rate-limit-header/`.
+
+Decisions:
+- **Display only, never a second pacer**: the tracker reads the same headers
+  through the same parser (`RateLimitHeaders`) as `RateLimitPacer`; pacing
+  behaviour is unchanged.
+- **Whole snapshots, never per-window merges**: windows reset independently,
+  so a merge would show a combination that never existed upstream.
+- **The fallback never loops**: one `/my/rates` read per minute at most, only
+  when the tracker is empty, coalesced by a mutex and a last-attempt stamp; a
+  stale-but-real snapshot is displayed as stale instead of re-read.
+- **Server-clock countdowns**: the view sends `resetInSeconds` computed from
+  the shared `ServerClock`, clamped at zero, so a skewed browser clock cannot
+  produce a wrong or negative countdown.
+- **Honest states**: unknown (never observed), stale (older than the refresh
+  interval, value kept with its age) and unavailable (the front cannot reach
+  the backend) are distinct; the backend never turns an upstream problem into
+  a 5xx and never invents a number.
+- **One chip per window, always visible**: second / minute / hour, no hover or
+  click needed (the operator's choice over an expandable badge).
+- **The front-end half lives in `artifacts-front`**: the header chips, the
+  minute poll and the hidden-tab handling are built against
+  `specs/007-rate-limit-header/contracts/rate-limit-endpoint.md`.
+
+Landed: `RateLimitHeaders`, `RateLimitTracker` (fed by `GameApiHttp`),
+`RateLimitReportService` + `RateLimitConfig`, `GET /report/rate-limit` on
+`ReportController`, with their tests.

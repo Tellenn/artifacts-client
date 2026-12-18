@@ -2,6 +2,7 @@ package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.api.ApiErrorReport
+import com.tellenn.artifacts.api.RateLimitTracker
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.realtime.CharacterSnapshotStore
 import com.tellenn.artifacts.bank.BankState
@@ -11,6 +12,7 @@ import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.WorldEventRecord
 import com.tellenn.artifacts.realtime.WorldEventStore
 import com.tellenn.artifacts.support.sampleCharacter
+import io.ktor.http.headersOf
 import kotlinx.coroutines.runBlocking
 import org.hamcrest.Matchers.contains
 import org.junit.jupiter.api.Test
@@ -50,6 +52,9 @@ class ReportControllerTest @Autowired constructor(
 
 	@Autowired
 	private lateinit var snapshots: CharacterSnapshotStore
+
+	@Autowired
+	private lateinit var rateLimitTracker: RateLimitTracker
 
 	@Test
 	fun `the queue endpoint serves the work chunks with their locks`() {
@@ -294,6 +299,32 @@ class ReportControllerTest @Autowired constructor(
 			accept = MediaType.APPLICATION_JSON
 		}.andExpect {
 			status { isNotFound() }
+		}
+	}
+
+	@Test
+	fun `the rate-limit endpoint serves the shared snapshot with no-store`() {
+		rateLimitTracker.observe(
+			headersOf(
+				"x-ratelimit-limit-minute" to listOf("100"),
+				"x-ratelimit-remaining-minute" to listOf("42"),
+				"x-ratelimit-reset-minute" to listOf(Instant.now().plusSeconds(30).epochSecond.toString()),
+			),
+			Instant.now(),
+		)
+
+		mockMvc.get("/report/rate-limit") {
+			accept = MediaType.APPLICATION_JSON
+		}.andExpect {
+			status { isOk() }
+			header { string("Cache-Control", "no-store") }
+			jsonPath("$.available") { value(true) }
+			jsonPath("$.source") { value("OBSERVED_HEADERS") }
+			jsonPath("$.stale") { value(false) }
+			jsonPath("$.windows[0].window") { value("minute") }
+			jsonPath("$.windows[0].limit") { value(100) }
+			jsonPath("$.windows[0].remaining") { value(42) }
+			jsonPath("$.windows[0].resetInSeconds") { exists() }
 		}
 	}
 }

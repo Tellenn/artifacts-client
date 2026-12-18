@@ -94,10 +94,12 @@ fun candidate(
 	slot: String? = "weapon",
 	craftableNow: Boolean = true,
 	quantity: Int = 1,
+	level: Int = 1,
 ): CraftCandidate = CraftCandidate(
-	item = advisorItem(code, type = if (slot == null) "utility" else slot, subtype = if (slot == null) "potion" else ""),
+	item = advisorItem(code, type = if (slot == null) "utility" else slot, subtype = if (slot == null) "potion" else "", level = level),
 	slot = slot,
 	replaces = null,
 	availability = ItemAvailability(known = true, stock = emptyMap(), missing = if (craftableNow) emptyMap() else mapOf("copper_ore" to 2)),
 	quantity = quantity,
+	skillReady = craftableNow,
 )

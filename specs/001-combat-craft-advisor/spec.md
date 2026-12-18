@@ -16,6 +16,17 @@
 - Q: Which craftable item types may the advisor propose? → A: Equipment and consumables (gear slots plus potion/food stacks).
 - Q: Which encounters must the advisor cover in this version? → A: Solo 1v1 only; group bosses and raids are reported unsupported.
 
+### Revision 2026-12-18
+
+- Q: Should the pool be limited to what the crew can craft? → A: No.
+  FR-003's craftable-only pool is superseded: the pool is the whole usable
+  item catalog the character does not already own, sampled across each slot
+  group's ladder, and craftability is an annotation
+  (`craftableNow`/`craftSkill`/`recipe`/`missingMaterials`).
+- Q: Among winners, what ranks first? → A: The weakest winning set (smallest
+  set, then lowest total item level), then fewest mean turns, then material
+  availability: the cheapest thing that wins, not the strongest.
+
 ## User Scenarios & Testing *(mandatory)*
 
 ### User Story 1 - Best single craft against a monster (Priority: P1)

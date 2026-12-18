@@ -39,7 +39,11 @@ class ReportService(
 	private val catalog: CatalogCache,
 	private val snapshots: CharacterSnapshots,
 	private val objectiveService: ObjectiveService,
+	private val allowances: RateLimitReportService,
 ) {
+
+	/** The header's allowance indicator (roadmap #24): the last snapshot, its age and staleness. */
+	suspend fun rateLimit(): RateLimitView = allowances.view()
 
 	/** The crew and its loops: who runs, who idles, and what each is working toward. */
 	fun status(): CrewStatus = CrewStatus(

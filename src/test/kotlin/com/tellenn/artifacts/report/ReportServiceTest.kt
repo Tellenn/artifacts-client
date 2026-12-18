@@ -6,6 +6,8 @@ import com.tellenn.artifacts.api.CharacterSnapshots
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.RateLimitTracker
+import com.tellenn.artifacts.api.ServerClock
 import com.tellenn.artifacts.bank.BankState
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.api.model.character.Character
@@ -114,12 +116,20 @@ class ReportServiceTest {
 		bankState: BankState = PassthroughBankState(gameApi),
 		catalog: CatalogCache = mock(CatalogCache::class.java),
 		snapshots: CharacterSnapshots = mock(CharacterSnapshots::class.java),
+		allowances: RateLimitReportService = RateLimitReportService(
+			RateLimitTracker(),
+			gameApi,
+			GameApiConfig(),
+			RateLimitConfig(),
+			ServerClock(),
+		),
 	) = ReportService(
 		gameApi, bus, manager, BankService(gameApi, bankState), store, activeEvents, apiErrors, raids,
 		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, bankState)),
 		catalog,
 		snapshots,
 		ObjectiveService(ObjectiveTracker(), bus),
+		allowances,
 	)
 
 	private fun raid() = Raid(

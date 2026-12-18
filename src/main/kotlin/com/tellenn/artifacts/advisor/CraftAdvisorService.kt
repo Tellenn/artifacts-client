@@ -11,7 +11,8 @@ import kotlin.random.Random
 
 /**
  * The combat craft advisor (roadmap #24): given a monster, find the item or
- * small set of items the crew could craft that wins the solo fight.
+ * small set of items that wins the solo fight, cheapest first, and say what the
+ * crew can craft of each.
  *
  * Read-only by construction: it fetches free game reads (character, monster,
  * item catalog) and the local bank cache, simulates candidates with the local
@@ -55,7 +56,7 @@ class CraftAdvisorService(
 			add(FOOD_NOTE)
 			add(SAMPLE_NOTE)
 			if (bankStock == null) add(BANK_UNKNOWN_NOTE)
-			if (candidates.isEmpty()) add(NOTHING_CRAFTABLE_NOTE)
+			if (candidates.isEmpty()) add(if (query.onlyCraftableNow) NOTHING_CRAFTABLE_NOTE else NOTHING_USABLE_NOTE)
 		}
 
 		val result = if (candidates.isEmpty()) {
@@ -107,6 +108,7 @@ class CraftAdvisorService(
 			AdvisorItemView(
 				code = candidate.item.code,
 				name = candidate.item.name,
+				level = candidate.item.level,
 				slot = candidate.slot ?: POTION_SLOT,
 				quantity = candidate.quantity,
 				craftableNow = candidate.craftableNow,
@@ -181,6 +183,7 @@ class CraftAdvisorService(
 		const val SAMPLE_NOTE = "The 100% gate over 30 battles is a sample, not proof of a guaranteed win."
 		const val BANK_UNKNOWN_NOTE = "The bank could not be read: material availability is unknown."
 		const val NOTHING_CRAFTABLE_NOTE = "No candidate item is both craftable by the crew and usable by the character."
+		const val NOTHING_USABLE_NOTE = "No candidate item is usable by the character and not already owned."
 		const val TRUNCATED_NOTE = "The search hit its bound: this is the best within it, not an exhaustive proof."
 		const val NO_FASTER_OPTION_NOTE = "Already winnable: no craft beats the current loadout's turns to win."
 	}

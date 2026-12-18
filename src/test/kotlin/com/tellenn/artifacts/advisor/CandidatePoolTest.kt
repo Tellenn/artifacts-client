@@ -8,8 +8,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * The candidate pool: what may be proposed at all (craftable, usable, not
- * owned), where multi-slot items go, and how availability is read from the bank.
+ * The candidate pool: what may be proposed at all (usable, not owned), where
+ * multi-slot items go, how the ladder is sampled, and how availability is read
+ * from the bank.
  */
 class CandidatePoolTest {
 
@@ -18,21 +19,37 @@ class CandidatePoolTest {
 	private val character = advisorCharacter()
 
 	@Test
-	fun `a recipe above the character's skill is not craftable`() {
+	fun `a recipe above the character's skill is kept but not craftable now`() {
 		val tooHigh = advisorItem("high_sword", craft = craftRecipe(level = 5, materials = mapOf("copper_ore" to 1)))
 		val reachable = advisorItem("sword", craft = craftRecipe(level = 1, materials = mapOf("copper_ore" to 1)))
 
-		val codes = pool.build(character.copy(weaponcraftingLevel = 1), monster, listOf(tooHigh, reachable), emptyMap())
-			.map { it.item.code }
+		val candidates = pool.build(
+			character.copy(weaponcraftingLevel = 1),
+			monster,
+			listOf(tooHigh, reachable),
+			mapOf("copper_ore" to 2),
+		)
 
-		assertEquals(listOf("sword"), codes)
+		assertEquals(setOf("high_sword", "sword"), candidates.map { it.item.code }.toSet())
+		assertFalse(candidates.first { it.item.code == "high_sword" }.craftableNow, "the skill is too low")
+		assertTrue(candidates.first { it.item.code == "sword" }.craftableNow)
 	}
 
 	@Test
-	fun `an item without a recipe is not a candidate`() {
+	fun `an item without a recipe is kept but never craftable`() {
 		val noRecipe = advisorItem("mystery_sword")
 
-		assertTrue(pool.build(character, monster, listOf(noRecipe), emptyMap()).isEmpty())
+		val candidate = pool.build(character, monster, listOf(noRecipe), emptyMap()).single()
+
+		assertFalse(candidate.craftableNow)
+		assertFalse(candidate.availability.recipeKnown)
+	}
+
+	@Test
+	fun `equipment above the character's level is not proposed`() {
+		val tooHigh = advisorItem("high_sword", level = 5, craft = recipe("copper_ore" to 1))
+
+		assertTrue(pool.build(character, monster, listOf(tooHigh), emptyMap()).isEmpty())
 	}
 
 	@Test
@@ -74,7 +91,7 @@ class CandidatePoolTest {
 	}
 
 	@Test
-	fun `only the best few per slot group survive`() {
+	fun `the ladder sample keeps both ends of a slot group`() {
 		val weapons = (1..9).map { value ->
 			advisorItem("weapon_$value", craft = recipe("copper_ore" to 1), effects = listOf(attack(value)))
 		}
@@ -82,8 +99,8 @@ class CandidatePoolTest {
 		val kept = pool.build(character, monster, weapons, emptyMap()).map { it.item.code }
 
 		assertEquals(8, kept.size)
-		assertFalse("weapon_1" in kept, "the weakest weapon is dropped")
-		assertTrue("weapon_9" in kept)
+		assertTrue("weapon_1" in kept, "the weakest weapon survives, the ranking may prefer it")
+		assertTrue("weapon_9" in kept, "the strongest weapon survives, it may be the only winner")
 	}
 
 	@Test

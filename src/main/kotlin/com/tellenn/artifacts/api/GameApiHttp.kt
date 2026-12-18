@@ -50,6 +50,8 @@ class GameApiHttp(
 	/** The clock every wait is measured on; [MetaApi.server] keeps it aligned to the game server. */
 	internal val clock: ServerClock = ServerClock(),
 	private val pacer: RateLimitPacer = RateLimitPacer(clock),
+	/** The shared allowance snapshot the header indicator reads (roadmap #24). */
+	private val tracker: RateLimitTracker = RateLimitTracker(),
 	@PublishedApi
 	internal val actionOutcomes: ActionOutcomeListener = ActionOutcomeListener.NONE,
 ) : AutoCloseable {
@@ -170,6 +172,8 @@ class GameApiHttp(
 				},
 				elapsedSince(startedAt),
 			)
+			// The header indicator sees every response for free, 429s included.
+			tracker.observe(response.headers, clock.instant())
 			if (response.status.value != RATE_LIMIT_STATUS) {
 				// Proactive pacing: an exhausted window header parks everyone until reset.
 				pacer.paceFrom(response.headers, config.rateLimitMaxWait)

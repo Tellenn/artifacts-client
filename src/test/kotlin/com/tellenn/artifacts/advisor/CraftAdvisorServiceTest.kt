@@ -25,8 +25,8 @@ import org.mockito.Mockito
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -121,14 +121,15 @@ class CraftAdvisorServiceTest {
 	}
 
 	@Test
-	fun `an item above the character's craft skill is never proposed`() = runTest {
+	fun `an item above the character's craft skill is proposed but not craftable`() = runTest {
 		val tooHigh = advisorItem("high_sword", effects = listOf(attack(110)), craft = craftRecipe(level = 9, materials = mapOf("copper_ore" to 1)))
 		val service = service(items = listOf(tooHigh), bank = bank(mapOf("copper_ore" to 1)), evaluator = upgradeStub())
 
 		val report = service.advise(AdvisorQuery(monster = "chicken", seed = 3))
 
-		assertTrue(report.recommendations.isEmpty())
-		assertNull(report.bestAttempt)
+		val item = report.recommendations.single().items.single()
+		assertEquals("high_sword", item.code)
+		assertFalse(item.craftableNow, "the skill level is not met")
 	}
 
 	@Test

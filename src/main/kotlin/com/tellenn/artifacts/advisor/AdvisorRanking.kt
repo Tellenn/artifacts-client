@@ -28,8 +28,14 @@ data class RankedOutcomes(
 
 /**
  * Turns raw simulated outcomes into the advisor's answer list: winners only,
- * smallest set first, then fastest kill, then easiest to obtain; and when
- * nothing wins, the single closest attempt.
+ * smallest set first, then the weakest winning set (lowest total item level),
+ * then fastest kill, then easiest to obtain; and when nothing wins, the single
+ * closest attempt.
+ *
+ * Weakest first is deliberate: with the whole catalog in the pool, the
+ * strongest item almost always wins, so ranking by turns alone would always
+ * answer with the highest-level item. The level ladder asks instead "what is
+ * the cheapest thing that wins?", and turns only break ties among equals.
  */
 object AdvisorRanking {
 
@@ -41,6 +47,7 @@ object AdvisorRanking {
 			.filter { it.passedGate }
 			.sortedWith(
 				compareBy<CandidateOutcome> { it.candidate.setSize }
+					.thenBy { it.candidate.items.sumOf { item -> item.item.level } }
 					.thenBy { it.meanTurns }
 					.thenBy { availabilityRank(it) }
 					.thenBy { it.candidate.key },
@@ -61,12 +68,12 @@ object AdvisorRanking {
 		return RankedOutcomes(recommendations, bestAttempt)
 	}
 
-	/** 0 when the bank can pay for everything, 1 when it is unknown, 2 when materials are missing. */
+	/** 0 when the crew can craft it all now, 1 when the bank is unknown, 2 when materials are missing. */
 	private fun availabilityRank(outcome: CandidateOutcome): Int {
-		val availabilities = outcome.candidate.items.map { it.availability }
+		val items = outcome.candidate.items
 		return when {
-			availabilities.all { it.craftableNow } -> 0
-			availabilities.any { !it.known } -> 1
+			items.all { it.craftableNow } -> 0
+			items.any { !it.availability.known } -> 1
 			else -> 2
 		}
 	}

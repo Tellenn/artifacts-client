@@ -33,13 +33,14 @@ Response: the existing `AdvisorReportView` (`query`, `seed`,
 
 - `query.gear`: the overlay echoed back (empty object when none), so a report
   stays reproducible from its own body.
-- every `recommendations[].items[]` (and `bestAttempt`'s) gains `craftSkill`
-  and `recipe`:
+- every `recommendations[].items[]` (and `bestAttempt`'s) gains `level`,
+  `craftSkill` and `recipe`:
 
 ```json
 {
   "code": "iron_sword",
   "name": "Iron Sword",
+  "level": 12,
   "slot": "weapon",
   "quantity": 1,
   "craftableNow": false,
@@ -62,7 +63,13 @@ Rules:
 - `craftSkill` is the catalog skill name lowercased (`weaponcrafting`,
   `gearcrafting`, `jewelrycrafting`, `woodcutting`, `mining`, `alchemy`,
   `cooking`), null when the item has no recipe.
+- `level` is the item's catalog level; the ranking lists the weakest winning set
+  first, so the list reads as a cheapest-first ladder.
 - `missingMaterials` is kept as the 001 map summary.
+- The pool is the whole usable catalog (not only craftable items): an item with
+  no recipe, or above the crew's craft level, may be recommended with
+  `craftableNow: false`, `craftSkill` set or null, and its recipe lines when it
+  has one.
 - Every existing verdict and note is unchanged; the 100% over 30 battles gate
   is unchanged.
 

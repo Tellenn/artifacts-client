@@ -20,9 +20,10 @@ class AdvisorRankingTest {
 		turns: Double = 5.0,
 		setSize: Int = 1,
 		craftableNow: Boolean = true,
+		level: Int = 1,
 	): CandidateOutcome {
 		val items = (0 until setSize).map { index ->
-			candidate("$code-$index", slot = slots[index], craftableNow = craftableNow)
+			candidate("$code-$index", slot = slots[index], craftableNow = craftableNow, level = level)
 		}
 		return CandidateOutcome(LoadoutCandidate(items), battles = WinGate.BATTLES, wins = wins, meanTurns = turns)
 	}
@@ -43,6 +44,18 @@ class AdvisorRankingTest {
 		)
 
 		assertEquals("single-0@weapon", ranked.recommendations.first().candidate.key)
+	}
+
+	@Test
+	fun `the weakest winning set ranks before a stronger one, even slower`() {
+		val ranked = AdvisorRanking.rank(
+			listOf(
+				outcome("strong", wins = 30, turns = 3.0, level = 20),
+				outcome("weak", wins = 30, turns = 9.0, level = 2),
+			),
+		)
+
+		assertEquals("weak-0@weapon", ranked.recommendations.first().candidate.key)
 	}
 
 	@Test

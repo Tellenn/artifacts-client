@@ -35,7 +35,16 @@ class RateLimitRetryTest {
 	private fun http(
 		engine: MockEngine,
 		recorder: ApiErrorRecorder = ApiErrorRecorder.NONE,
-	) = GameApiHttp(GameApiConfig(), GameApiHttp.DEFAULT_JSON, HttpClient(engine), recorder, pacer = RateLimitPacer(clock))
+		tracker: RateLimitTracker = RateLimitTracker(),
+	) = GameApiHttp(
+		GameApiConfig(),
+		GameApiHttp.DEFAULT_JSON,
+		HttpClient(engine),
+		recorder,
+		clock = ServerClock(clock),
+		pacer = RateLimitPacer(clock),
+		tracker = tracker,
+	)
 
 	private fun itemJson() = """{"data":{"code":"copper_ore","quantity":3}}"""
 
@@ -193,5 +202,28 @@ class RateLimitRetryTest {
 		api.get<SimpleItem>("items/b")
 
 		assertTrue(currentTime == 0L, "healthy headers must not pace anything, got ${currentTime}ms")
+	}
+
+	@Test
+	fun `every response feeds the shared rate-limit tracker`() = runTest {
+		val tracker = RateLimitTracker()
+		val engine = MockEngine {
+			respond(
+				itemJson(),
+				headers = headers(
+					"x-ratelimit-limit-minute" to "100",
+					"x-ratelimit-remaining-minute" to "42",
+					"x-ratelimit-reset-minute" to now.plusSeconds(30).epochSecond.toString(),
+				),
+			)
+		}
+
+		http(engine, tracker = tracker).get<SimpleItem>("items/a")
+
+		val snapshot = checkNotNull(tracker.current()) { "the response must feed the tracker" }
+		assertEquals(42, snapshot.window("minute")?.remaining)
+		assertEquals(100, snapshot.window("minute")?.limit)
+		assertEquals(RateLimitSource.OBSERVED_HEADERS, snapshot.source)
+		assertEquals(now, snapshot.observedAt, "the shared server clock stamps the observation")
 	}
 }

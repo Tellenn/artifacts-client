@@ -49,7 +49,8 @@ object CraftXp {
 
 /**
  * One piece of gear the bank's stock is missing: craft [quantity] × [code]
- * (highest [level] first, [rare]-material recipes last).
+ * (highest [level] first, [rare]-material recipes last). [quantity] is what
+ * the stock still lacks: two of a plain combat weapon, one of anything else.
  */
 data class GearDemand(
 	val code: String,
@@ -135,11 +136,12 @@ class CraftPlanner(
 	)
 
 	/**
-	 * The bank's gear stock (part 1): one copy of every equipment item the
-	 * crafter can make **around his craft level** ([craftLevelWindow] on the
-	 * recipe's skill), minus what the crew already owns (bank stock plus what
-	 * is worn). Items whose recipe chain needs a task-only material are
-	 * marked [GearDemand.rare] and come last.
+	 * The bank's gear stock (part 1): every equipment item the crafter can
+	 * make **around his craft level** ([craftLevelWindow] on the recipe's
+	 * skill), up to its [stockTarget] (two copies of a plain combat weapon,
+	 * one of everything else), minus what the crew already owns (bank stock
+	 * plus what is worn). Items whose recipe chain needs a task-only material
+	 * are marked [GearDemand.rare] and come last.
 	 *
 	 * Order: **weapons first** (a weapon is the fighter's damage, so arming
 	 * him unlocks the monster drops the rest of the stock waits on), then
@@ -169,7 +171,7 @@ class CraftPlanner(
 			if (!craftableBy(crafter, item)) continue
 			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.skillLevel(skill))) continue
 			val rare = requiresRareMaterial(item, items)
-			val missing = 1 - (owned[item.code] ?: 0)
+			val missing = stockTarget(item, rare) - (owned[item.code] ?: 0)
 			if (missing > 0) demands += item to GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
 		}
 		return demands
@@ -183,13 +185,27 @@ class CraftPlanner(
 	}
 
 	/**
+	 * How many copies of [item] the stock keeps: [PLAIN_WEAPON_STOCK] of a
+	 * combat weapon whose recipe chain needs no task-only material (the
+	 * owner's rule: a spare is cheap and saves a whole craft round-trip), one
+	 * of everything else. [rare] items stay at one whatever their type.
+	 */
+	private fun stockTarget(item: Item, rare: Boolean): Int =
+		if (!rare && isCombatWeapon(item)) PLAIN_WEAPON_STOCK else 1
+
+	/**
+	 * Whether [item] arms a fighter: a combat weapon. Tools share the
+	 * `weapon` type upstream (a pickaxe is a weapon with subtype `tool`) but
+	 * arm nobody.
+	 */
+	private fun isCombatWeapon(item: Item): Boolean = item.type == "weapon" && item.subtype != "tool"
+
+	/**
 	 * The stock's ordering rank: combat weapons before every other gear
 	 * type. The fighter's damage comes from his weapon, so it is what lets
 	 * the crew farm the monster materials the rest of the stock needs.
-	 * Tools share the `weapon` type upstream (a pickaxe is a weapon with
-	 * subtype `tool`) but arm nobody: they keep the normal ordering.
 	 */
-	private fun stockRank(item: Item): Int = if (item.type == "weapon" && item.subtype != "tool") 0 else 1
+	private fun stockRank(item: Item): Int = if (isCombatWeapon(item)) 0 else 1
 
 	/**
 	 * Whether [item]'s recipe chain needs a material only tasks hand out
@@ -364,6 +380,9 @@ class CraftPlanner(
 	companion object {
 		/** "Crafting: about 5s per craft." */
 		private const val CRAFT_SECONDS = 5.0
+
+		/** Copies of each plain combat weapon the stock keeps: enough to wear one and keep a spare. */
+		private const val PLAIN_WEAPON_STOCK = 2
 
 		/** Material subtypes only tasks hand out: their recipes get one copy, never a grind. */
 		private val RARE_SUBTYPES = setOf("task")

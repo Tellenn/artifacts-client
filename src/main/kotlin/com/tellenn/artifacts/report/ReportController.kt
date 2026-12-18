@@ -3,8 +3,10 @@ package com.tellenn.artifacts.report
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import kotlinx.coroutines.runBlocking
+import org.springframework.http.CacheControl
 import org.springframework.http.HttpStatus
 import org.springframework.http.MediaType
+import org.springframework.http.ResponseEntity
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.RequestMapping
@@ -33,7 +35,9 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter
  * - `GET /report/events` — the recent world-event feed and active events;
  * - `GET /report/errors` — the persisted API error log, newest first;
  * - `GET /report/history` — the crew's activity history (account logs,
- *   optionally filtered to one character).
+ *   optionally filtered to one character);
+ * - `GET /report/rate-limit` — the game-API allowance indicator (roadmap
+ *   #24): remaining/limit per window, its age and staleness.
  *
  * Polling v1: the front-end fetches on its own cadence; `GET /report/stream`
  * is the push channel (roadmap #18), one-way (server → browser) while writes
@@ -117,4 +121,15 @@ class ReportController(
 		@RequestParam(defaultValue = "100") limit: Int,
 		@RequestParam(required = false) character: String?,
 	): List<ActivityView> = runBlocking { reports.history(limit, character) }
+
+	/**
+	 * The header's allowance indicator (roadmap #24): served from the shared
+	 * snapshot, with at most one coalesced upstream read per minute when
+	 * nothing was ever observed. `no-store`: the age label must never come
+	 * from a cache.
+	 */
+	@GetMapping("/rate-limit")
+	fun rateLimit(): ResponseEntity<RateLimitView> = ResponseEntity.ok()
+		.cacheControl(CacheControl.noStore())
+		.body(runBlocking { reports.rateLimit() })
 }

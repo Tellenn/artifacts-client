@@ -146,7 +146,7 @@ class CraftPlannerTest {
 	}
 
 	@Test
-	fun `the stock targets one copy of every craftable gear in the level window`() = runTest {
+	fun `the stock targets two copies of each plain weapon in the level window`() = runTest {
 		fun weapon(code: String, level: Int) = item(
 			code,
 			type = "weapon",
@@ -170,11 +170,11 @@ class CraftPlannerTest {
 
 		assertEquals(
 			listOf(
-				GearDemand(code = "high_sword", quantity = 1, level = 10),
-				GearDemand(code = "low_sword", quantity = 1, level = 5),
+				GearDemand(code = "high_sword", quantity = 2, level = 10),
+				GearDemand(code = "low_sword", quantity = 2, level = 5),
 			),
 			needs,
-			"only the 5-10 window is stocked, highest level first",
+			"only the 5-10 window is stocked, two copies per weapon, highest level first",
 		)
 	}
 
@@ -210,8 +210,12 @@ class CraftPlannerTest {
 		val needs = planner(api).gearNeeds(renoir.copy(gearcraftingLevel = 1), crew = emptyList())
 
 		assertEquals(
-			listOf("zzz_sword", "aaa_armor", "aaa_pickaxe"),
-			needs.map { it.code },
+			listOf(
+				GearDemand(code = "zzz_sword", quantity = 2, level = 1),
+				GearDemand(code = "aaa_armor", quantity = 1, level = 1),
+				GearDemand(code = "aaa_pickaxe", quantity = 1, level = 1),
+			),
+			needs,
 			"the weapon leads at equal level and worse code order; the tool is no weapon for the fighter",
 		)
 	}
@@ -232,21 +236,32 @@ class CraftPlannerTest {
 			),
 		)
 		val planner = planner(api)
+		val cloud = sampleCharacter(name = "Cloud").copy(weaponSlot = "copper_sword")
 
 		assertEquals(
 			emptyList(),
-			planner.gearNeeds(renoir, emptyList(), bankStock = mapOf("copper_sword" to 1)),
-			"one copy in the bank is the stock",
-		)
-		assertEquals(
-			emptyList(),
-			planner.gearNeeds(renoir, listOf(sampleCharacter(name = "Cloud").copy(weaponSlot = "copper_sword"))),
-			"a worn copy is owned too",
+			planner.gearNeeds(renoir, emptyList(), bankStock = mapOf("copper_sword" to 2)),
+			"two banked copies fill the weapon stock",
 		)
 		assertEquals(
 			listOf(GearDemand("copper_sword", quantity = 1, level = 1)),
+			planner.gearNeeds(renoir, emptyList(), bankStock = mapOf("copper_sword" to 1)),
+			"one banked copy leaves one more to reach two",
+		)
+		assertEquals(
+			emptyList(),
+			planner.gearNeeds(renoir, listOf(cloud), bankStock = mapOf("copper_sword" to 1)),
+			"a worn copy and a banked one are the two",
+		)
+		assertEquals(
+			listOf(GearDemand("copper_sword", quantity = 1, level = 1)),
+			planner.gearNeeds(renoir, listOf(cloud)),
+			"a worn copy is owned too: one more is missing",
+		)
+		assertEquals(
+			listOf(GearDemand("copper_sword", quantity = 2, level = 1)),
 			planner.gearNeeds(renoir, emptyList()),
-			"nothing owned: the stock asks for the missing copy",
+			"nothing owned: the stock asks for both copies",
 		)
 	}
 
@@ -279,14 +294,14 @@ class CraftPlannerTest {
 
 		assertEquals(
 			listOf(
-				GearDemand(code = "iron_sword", quantity = 1, level = 10),
+				GearDemand(code = "iron_sword", quantity = 2, level = 10),
 				GearDemand(code = "cursed_sword", quantity = 1, level = 10, rare = true),
 			),
 			needs,
-			"the task-material recipe is marked rare and comes last",
+			"the task-material recipe is marked rare, kept at one, and comes last",
 		)
 		assertEquals(
-			listOf(GearDemand(code = "iron_sword", quantity = 1, level = 10)),
+			listOf(GearDemand(code = "iron_sword", quantity = 2, level = 10)),
 			planner(api).gearNeeds(seasoned, emptyList(), bankStock = mapOf("cursed_sword" to 1)),
 			"the task-material item is kept at one copy",
 		)

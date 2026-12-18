@@ -57,6 +57,7 @@ class GameApi internal constructor(
 		metrics: ApiCallMetrics = ApiCallMetrics.NONE,
 		catalog: CatalogCache? = null,
 		snapshots: CharacterSnapshots? = null,
+		tracker: RateLimitTracker = RateLimitTracker(),
 	) : this(
 		GameApiHttp(
 			config,
@@ -64,6 +65,7 @@ class GameApi internal constructor(
 			metrics = metrics,
 			clock = clock,
 			actionOutcomes = snapshots ?: ActionOutcomeListener.NONE,
+			tracker = tracker,
 		),
 		CharacterTimegates(clock = clock, safetyMargin = config.cooldownSafetyMargin, interrupts = interrupts),
 		ownsHttp = true,
@@ -76,7 +78,7 @@ class GameApi internal constructor(
 	/** Production wiring: failed calls are persisted through [errorRecorder]. */
 	constructor(config: GameApiConfig, errorRecorder: ApiErrorRecorder) : this(ServerClock(), config, errorRecorder)
 
-	/** Production wiring with the shared interrupt flag the group-up coordinator sets, and call metrics. */
+	/** Production wiring with the shared interrupt flag the group-up coordinator sets, call metrics and the shared clock/allowance state. */
 	constructor(
 		config: GameApiConfig,
 		errorRecorder: ApiErrorRecorder,
@@ -84,7 +86,9 @@ class GameApi internal constructor(
 		metrics: ApiCallMetrics,
 		catalog: CatalogCache? = null,
 		snapshots: CharacterSnapshots? = null,
-	) : this(ServerClock(), config, errorRecorder, interrupts, metrics, catalog, snapshots)
+		clock: ServerClock = ServerClock(),
+		tracker: RateLimitTracker = RateLimitTracker(),
+	) : this(clock, config, errorRecorder, interrupts, metrics, catalog, snapshots, tracker)
 
 	/** Alternate wiring (e.g. tests with a mock transport): the HTTP base is owned by the caller. */
 	constructor(config: GameApiConfig, http: GameApiHttp) : this(

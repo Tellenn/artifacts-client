@@ -5,8 +5,8 @@ import com.tellenn.artifacts.pilot.CharacterRoster
 import com.tellenn.artifacts.simulation.GearLoadout
 
 /**
- * A combat craft advisor query: which craftable item(s) would let
- * [characterName] beat [monster]?
+ * A combat craft advisor query: which item(s) would let [characterName] beat
+ * [monster] cheapest first, and what is craftable of them?
  *
  * Every field is optional with a default so Jackson can build the object
  * without a Kotlin module (the [com.tellenn.artifacts.simulation.SimulationRequest]

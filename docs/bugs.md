@@ -6,6 +6,22 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-18 — Gear scores ranked a losing weapon above the one that wins every fight
+
+- **Symptom:** the gear plan against a wolf kept `iron_dagger` (score 50)
+  over `iron_sword` (score 31), yet the battle simulator wins 1000/1000
+  fights with the sword and 0/1000 with the dagger.
+- **Root cause:** `GearScoring.combatAgainst` added `critical_strike` to the
+  score as if each point of crit were one point of damage. Crit is a % chance
+  for a ×1.5 hit (official docs, Combat & Stats), i.e. a multiplier on the
+  damage actually dealt: 35 crit is worth +17.5 % damage, not +35.
+- **Fix:** crit is folded in as the expected-damage multiplier
+  (`damage × (1 + crit/200)`) on the resistance-scaled damaging effects;
+  defensive and utility effects stay flat.
+- **Regression test:** `GearScoringTest` "crit multiplies the damage instead
+  of adding to it" (the iron sword now outranks the iron dagger against a
+  wolf) and "crit is a multiplier, not a flat bonus".
+
 ## 2026-12-18 — Running a simulation crashed the page when the backend predated the loadout echo
 
 - **Symptom:** on `/simulation` (artifacts-front), pressing `Simuler`
@@ -171,7 +187,7 @@ yet.
   (`GearScoring.combatAgainst`), so the cow fight picks an unresisted
   element instead of the raw-stat best.
 - **Regression tests:** `CraftPlannerTest` "the level window follows the
-  owner's rule", "the stock targets one copy of every craftable gear in the
+  owner's rule", "the stock targets two copies of each plain weapon in the
   level window", "banked and worn copies count against the stock",
   "task-material recipes are marked rare and planned after the plain ones";
   `CraftProgressionServiceTest` "the pass crafts at most five gear pieces,

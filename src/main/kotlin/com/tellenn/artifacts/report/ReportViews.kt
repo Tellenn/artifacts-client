@@ -298,3 +298,31 @@ data class RaidPotionView(
 	val code: String,
 	val quantity: Int,
 )
+
+/**
+ * `GET /report/rate-limit` - the header's allowance indicator (roadmap #24):
+ * the last observed snapshot, its age and whether it is stale. `available`
+ * false means nothing was ever observed; the windows are then empty.
+ */
+data class RateLimitView(
+	val available: Boolean,
+	/** "OBSERVED_HEADERS" (any game response) or "ACCOUNT_RATES" (the fallback read); null when unavailable. */
+	val source: String?,
+	val observedAt: String?,
+	/** How old the snapshot is, in seconds, on the server clock. */
+	val ageSeconds: Long,
+	/** Older than the refresh interval: still real, just old. */
+	val stale: Boolean,
+	val windows: List<RateLimitWindowView>,
+)
+
+/** One throttling window of the header indicator. */
+data class RateLimitWindowView(
+	/** "second", "minute", "hour" or "day". */
+	val window: String,
+	val limit: Int,
+	val remaining: Int,
+	val resetAt: String,
+	/** max(0, resetAt - now): the countdown, independent of the browser's clock. */
+	val resetInSeconds: Long,
+)

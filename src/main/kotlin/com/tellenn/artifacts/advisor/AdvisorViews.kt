@@ -26,6 +26,8 @@ data class AdvisorMaterialView(
 data class AdvisorItemView(
 	val code: String,
 	val name: String,
+	/** The item's catalog level: the ranking's cheapest-first ladder. */
+	val level: Int,
 	/** The equipment slot, or `potion` for a consumable stack. */
 	val slot: String,
 	val quantity: Int,
