@@ -109,6 +109,15 @@ Expected: FR-008–014, SC-006.
 
 Expected: FR-022, FR-027, FR-028, SC-008.
 
+## Performance evidence
+
+The `budgets d'ouverture et de fermeture tenus` Playwright test measures, in the
+page, the time from activating Historique to the activity content being rendered
+(budget < 1000ms) and from closing to the dialog disappearing (budget < 300ms).
+It passes locally; the whole test (including page load) runs in about 250ms.
+Switching exchange views is covered by the no-network assertion in
+`exchange.spec.ts`.
+
 ## Troubleshooting
 
 - Backend unreachable: pages show their error state; history and merchant checks need it running.

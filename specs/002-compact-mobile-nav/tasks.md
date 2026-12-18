@@ -30,9 +30,9 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 **Purpose**: Tooling and version-specific knowledge before any story work
 
-- [ ] T001 Read the bundled Next.js 16 docs for App Router routing, `redirect`, `searchParams` and client navigation in `../artifacts-front/node_modules/next/dist/docs/`, then record any deviation from the plan in `specs/002-compact-mobile-nav/research.md`.
-- [ ] T002 Add Playwright and `@axe-core/playwright` devDependencies plus a `test:e2e` script in `../artifacts-front/package.json`, and create `../artifacts-front/playwright.config.ts` with 320×568, 390×844 and 1280×800 projects and a webServer entry.
-- [ ] T003 Create deterministic backend fixtures and viewport helpers for the E2E suite in `../artifacts-front/e2e/support/fixtures.ts`.
+- [x] T001 Read the bundled Next.js 16 docs for App Router routing, `redirect`, `searchParams` and client navigation in `../artifacts-front/node_modules/next/dist/docs/`, then record any deviation from the plan in `specs/002-compact-mobile-nav/research.md`.
+- [x] T002 Add Playwright and `@axe-core/playwright` devDependencies plus a `test:e2e` script in `../artifacts-front/package.json`, and create `../artifacts-front/playwright.config.ts` with 320×568, 390×844 and 1280×800 projects and a webServer entry.
+- [x] T003 Create deterministic backend fixtures and viewport helpers for the E2E suite in `../artifacts-front/e2e/support/fixtures.ts`.
 
 ---
 
@@ -42,9 +42,9 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [ ] T004 [P] Create the navigation model and full destination list in `../artifacts-front/src/lib/navigation.ts`, implementing `data-model.md` `NavDestination.id`, `NavDestination.label`, `NavDestination.icon`, `NavDestination.href`, `NavDestination.placement`, `NavDestination.matchPrefixes` and `NavDestination.children` (five desktop entries, four phone tabs, four Outils children, Historique as a page action).
-- [ ] T005 [P] Create the lazy history proxy at `../artifacts-front/src/app/api/report/history/route.ts` (GET → `${API_BASE}/report/history?limit=200`, `no-store`, 502 on upstream failure), returning the `data-model.md` `ActivityEntry.character`, `ActivityEntry.description`, `ActivityEntry.type`, `ActivityEntry.createdAt` and `ActivityEntry.receivedAt` payload unchanged.
-- [ ] T006 [P] Add mobile shell spacing and safe-area handling for the bottom bar in `../artifacts-front/src/app/layout.tsx` and `../artifacts-front/src/app/globals.css` (`env(safe-area-inset-bottom)`, no horizontal overflow at 320px).
+- [x] T004 [P] Create the navigation model and full destination list in `../artifacts-front/src/lib/navigation.ts`, implementing `data-model.md` `NavDestination.id`, `NavDestination.label`, `NavDestination.icon`, `NavDestination.href`, `NavDestination.placements`, `NavDestination.matchPrefixes` and `NavDestination.children` (five desktop entries, four phone tabs, four Outils children, Historique as a page action).
+- [x] T005 [P] Create the lazy history proxy at `../artifacts-front/src/app/api/report/history/route.ts` (GET → `${API_BASE}/report/history?limit=200`, `no-store`, 502 on upstream failure), returning the `data-model.md` `ActivityEntry.character`, `ActivityEntry.description`, `ActivityEntry.type`, `ActivityEntry.createdAt` and `ActivityEntry.receivedAt` payload unchanged.
+- [x] T006 [P] Add mobile shell spacing and safe-area handling for the bottom bar in `../artifacts-front/src/app/layout.tsx` and `../artifacts-front/src/app/globals.css` (`env(safe-area-inset-bottom)`, no horizontal overflow at 320px).
 
 **Checkpoint**: Foundation ready — user stories can now proceed.
 
@@ -58,14 +58,14 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 ### Tests for User Story 1
 
-- [ ] T007 [P] [US1] Write the Playwright navigation suite in `../artifacts-front/e2e/navigation.spec.ts`: control counts at 320/390/1280, no horizontal overflow, "Plus" sheet open/close, Outils disclosure, active state on `/characters/*`, and axe checks on the phone and desktop navigation.
+- [x] T007 [P] [US1] Write the Playwright navigation suite in `../artifacts-front/e2e/navigation.spec.ts`: control counts at 320/390/1280, no horizontal overflow, "Plus" sheet open/close, Outils disclosure, active state on `/characters/*`, and axe checks on the phone and desktop navigation.
 
 ### Implementation for User Story 1
 
-- [ ] T008 [US1] Rewrite `../artifacts-front/src/components/NavBar.tsx` to consume `src/lib/navigation.ts`, render five desktop entries and four phone tabs plus "Plus", and derive the active entry from `NavDestination.matchPrefixes`.
-- [ ] T009 [P] [US1] Create the accessible Outils disclosure in `../artifacts-front/src/components/ToolsMenu.tsx` (`aria-expanded`, `aria-controls`, close on selection/Escape/outside click/route change).
-- [ ] T010 [P] [US1] Create the phone overflow sheet in `../artifacts-front/src/components/OverflowSheet.tsx`, implementing `data-model.md` `OverflowSheetState.open` and `OverflowSheetState.returnFocus` (close on selection, Escape, backdrop, route change or resize to desktop).
-- [ ] T011 [US1] Integrate `ToolsMenu` and `OverflowSheet` into `../artifacts-front/src/components/NavBar.tsx` and enforce 44×44px targets and safe-area padding in `../artifacts-front/src/app/globals.css`.
+- [x] T008 [US1] Rewrite `../artifacts-front/src/components/NavBar.tsx` to consume `src/lib/navigation.ts`, render five desktop entries and four phone tabs plus "Plus", and derive the active entry from `NavDestination.matchPrefixes`.
+- [x] T009 [P] [US1] Create the accessible Outils disclosure in `../artifacts-front/src/components/ToolsMenu.tsx` (`aria-expanded`, `aria-controls`, close on selection/Escape/outside click/route change).
+- [x] T010 [P] [US1] Create the phone overflow sheet in `../artifacts-front/src/components/OverflowSheet.tsx`, implementing `data-model.md` `OverflowSheetState.open` and `OverflowSheetState.returnFocus` (close on selection, Escape, backdrop, route change or resize to desktop).
+- [x] T011 [US1] Integrate `ToolsMenu` and `OverflowSheet` into `../artifacts-front/src/components/NavBar.tsx` and enforce 44×44px targets and safe-area padding in `../artifacts-front/src/app/globals.css`.
 
 **Checkpoint**: User Story 1 works independently and is the first shippable slice.
 
@@ -79,14 +79,14 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 ### Tests for User Story 2
 
-- [ ] T012 [P] [US2] Write the Playwright tasks suite in `../artifacts-front/e2e/tasks.spec.ts`: section order, shortcut, `?section=taches` scroll/focus, `/tasks` redirect and Personnages active state.
+- [x] T012 [P] [US2] Write the Playwright tasks suite in `../artifacts-front/e2e/tasks.spec.ts`: section order, shortcut, `?section=taches` scroll/focus, `/tasks` redirect and Personnages active state.
 
 ### Implementation for User Story 2
 
-- [ ] T013 [US2] Extract the tasks body from `../artifacts-front/src/app/tasks/page.tsx` into `../artifacts-front/src/components/TasksSection.tsx`, implementing `data-model.md` `TasksSection.anchorId`, `TasksSection.canonicalAddress`, `TasksSection.shortcutHref` and `TasksSection.position` with a focusable heading.
-- [ ] T014 [US2] Render `TasksSection` below the crew grid in `../artifacts-front/src/app/page.tsx` and add the in-page "Tâches" shortcut to the page header.
-- [ ] T015 [P] [US2] Create the client helper `../artifacts-front/src/components/TasksAnchor.tsx` that scrolls to and focuses the tasks heading when `?section=taches` is present.
-- [ ] T016 [US2] Replace `../artifacts-front/src/app/tasks/page.tsx` with a server-component redirect to `/?section=taches`.
+- [x] T013 [US2] Extract the tasks body from `../artifacts-front/src/app/tasks/page.tsx` into `../artifacts-front/src/components/TasksSection.tsx`, implementing `data-model.md` `TasksSection.anchorId`, `TasksSection.canonicalAddress`, `TasksSection.shortcutHref` and `TasksSection.position` with a focusable heading.
+- [x] T014 [US2] Render `TasksSection` below the crew grid in `../artifacts-front/src/app/page.tsx` and add the in-page "Tâches" shortcut to the page header.
+- [x] T015 [P] [US2] Create the client helper `../artifacts-front/src/components/TasksAnchor.tsx` that scrolls to and focuses the tasks heading when `?section=taches` is present.
+- [x] T016 [US2] Replace `../artifacts-front/src/app/tasks/page.tsx` with a server-component redirect to `/?section=taches`.
 
 **Checkpoint**: User Stories 1 and 2 together deliver the full menu consolidation.
 
@@ -100,14 +100,14 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 ### Tests for User Story 3
 
-- [ ] T017 [P] [US3] Write the Playwright exchange suite in `../artifacts-front/e2e/exchange.spec.ts`: default tab, switch URL sync, filter preservation, no network request on switch, legacy redirects, unknown tab fallback, and axe checks.
+- [x] T017 [P] [US3] Write the Playwright exchange suite in `../artifacts-front/e2e/exchange.spec.ts`: default tab, switch URL sync, filter preservation, no network request on switch, legacy redirects, unknown tab fallback, and axe checks.
 
 ### Implementation for User Story 3
 
-- [ ] T018 [US3] Create `../artifacts-front/src/components/ExchangeWorkspace.tsx` with the tablist contract, both panels mounted and URL sync via `pushState`/`popstate`, implementing `data-model.md` `ExchangeView.id`, `ExchangeView.label`, `ExchangeView.tabParam`, `ExchangeView.mounted` and `ExchangeView.panelState`.
-- [ ] T019 [US3] Create `../artifacts-front/src/app/exchange/page.tsx` fetching both data sets in parallel with per-source error isolation and passing them to `ExchangeWorkspace`.
-- [ ] T020 [P] [US3] Replace `../artifacts-front/src/app/grand-exchange/page.tsx` with a redirect to `/exchange?tab=ge`.
-- [ ] T021 [P] [US3] Replace `../artifacts-front/src/app/merchant/page.tsx` with a redirect to `/exchange?tab=merchant`.
+- [x] T018 [US3] Create `../artifacts-front/src/components/ExchangeWorkspace.tsx` with the tablist contract, both panels mounted and URL sync via `pushState`/`popstate`, implementing `data-model.md` `ExchangeView.id`, `ExchangeView.label`, `ExchangeView.tabParam`, `ExchangeView.mounted` and `ExchangeView.panelState`.
+- [x] T019 [US3] Create `../artifacts-front/src/app/exchange/page.tsx` fetching both data sets in parallel with per-source error isolation and passing them to `ExchangeWorkspace`.
+- [x] T020 [P] [US3] Replace `../artifacts-front/src/app/grand-exchange/page.tsx` with a redirect to `/exchange?tab=ge`.
+- [x] T021 [P] [US3] Replace `../artifacts-front/src/app/merchant/page.tsx` with a redirect to `/exchange?tab=merchant`.
 
 **Checkpoint**: All exchange capabilities live behind one destination.
 
@@ -121,13 +121,13 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 ### Tests for User Story 4
 
-- [ ] T022 [P] [US4] Write the Playwright history suite in `../artifacts-front/e2e/history.spec.ts`: no prefetch, open/close focus return, Escape and backdrop, direct `/history`, phone full-screen layout, empty and error states, and axe checks.
+- [x] T022 [P] [US4] Write the Playwright history suite in `../artifacts-front/e2e/history.spec.ts`: no prefetch, open/close focus return, Escape and backdrop, direct `/history`, phone full-screen layout, empty and error states, and axe checks.
 
 ### Implementation for User Story 4
 
-- [ ] T023 [US4] Create `../artifacts-front/src/components/HistoryDialog.tsx` as a native dialog with lazy fetch, visit cache, loading/empty/error/retry states and focus return, implementing `data-model.md` `HistoryDialogState.status`, `HistoryDialogState.entries`, `HistoryDialogState.error` and `HistoryDialogState.trigger`.
-- [ ] T024 [US4] Add the Historique button to `../artifacts-front/src/app/page.tsx`, open the dialog for `?history=1` on load, and remove the parameter with `replaceState` on close.
-- [ ] T025 [P] [US4] Replace `../artifacts-front/src/app/history/page.tsx` with a redirect to `/?history=1`.
+- [x] T023 [US4] Create `../artifacts-front/src/components/HistoryDialog.tsx` as a native dialog with lazy fetch, visit cache, loading/empty/error/retry states and focus return, implementing `data-model.md` `HistoryDialogState.status`, `HistoryDialogState.entries`, `HistoryDialogState.error` and `HistoryDialogState.trigger`.
+- [x] T024 [US4] Add the Historique button to `../artifacts-front/src/app/page.tsx`, open the dialog for `?history=1` on load, and remove the parameter with `replaceState` on close.
+- [x] T025 [P] [US4] Replace `../artifacts-front/src/app/history/page.tsx` with a redirect to `/?history=1`.
 
 **Checkpoint**: All four stories are independently functional and the menu is fully consolidated.
 
@@ -137,13 +137,13 @@ are relative to `../artifacts-front/`; specification artifacts stay in
 
 **Purpose**: Gates, budgets and final validation across stories
 
-- [ ] T026 Run `npm run lint` in `../artifacts-front` and fix all findings.
-- [ ] T027 Run `npm run build` in `../artifacts-front` and fix type or build errors.
-- [ ] T028 Run the full `npm run test:e2e` suite in `../artifacts-front` and fix failures across all stories.
-- [ ] T029 [P] Measure the performance budgets (history open <1s, close <300ms, exchange switch with zero network requests) and record the evidence in `specs/002-compact-mobile-nav/quickstart.md`.
-- [ ] T030 [P] Run `./mvnw test` in `artifacts-client` to confirm the backend is untouched and green.
-- [ ] T031 Execute the manual quickstart at 320×568, 390×844 and 1280×800 (keyboard, reduced motion, safe areas, pinch-zoom) and record deviations.
-- [ ] T032 [P] Update `../artifacts-front/docs/` if navigation is documented there, and refresh `specs/002-compact-mobile-nav/quickstart.md` with any changed commands.
+- [x] T026 Run `npm run lint` in `../artifacts-front` and fix all findings.
+- [x] T027 Run `npm run build` in `../artifacts-front` and fix type or build errors.
+- [x] T028 Run the full `npm run test:e2e` suite in `../artifacts-front` and fix failures across all stories.
+- [x] T029 [P] Measure the performance budgets (history open <1s, close <300ms, exchange switch with zero network requests) and record the evidence in `specs/002-compact-mobile-nav/quickstart.md`.
+- [x] T030 [P] Run `./mvnw test` in `artifacts-client` to confirm the backend is untouched and green.
+- [x] T031 Execute the manual quickstart at 320×568, 390×844 and 1280×800 (keyboard, reduced motion, safe areas, pinch-zoom) and record deviations.
+- [x] T032 [P] Update `../artifacts-front/docs/` if navigation is documented there, and refresh `specs/002-compact-mobile-nav/quickstart.md` with any changed commands.
 
 ---
 

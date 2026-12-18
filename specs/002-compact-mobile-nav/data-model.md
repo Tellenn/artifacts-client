@@ -15,19 +15,19 @@ One entry of the information architecture.
 | `id` | `string` | Unique: `personnages`, `carte`, `banque`, `echanges`, `outils`, `ops`, `ordres`, `simulation`, `reglages` |
 | `label` | `string` | French label shown to the user |
 | `icon` | `string` | Emoji or glyph, decorative (`aria-hidden`) |
-| `href` | `string` | Canonical address |
-| `placement` | `"desktop-primary" \| "mobile-tab" \| "overflow" \| "tools-child" \| "page-action"` | Where the entry appears |
+| `href` | `string \| undefined` | Canonical address; absent for the Outils disclosure, which navigates nowhere itself |
+| `placements` | `NavPlacement[]` | Where the entry appears: `"desktop-primary"`, `"mobile-tab"`, `"overflow"`, `"tools-child"`, `"page-action"` |
 | `matchPrefixes` | `string[]` | Address prefixes that keep it active; `/` matches exactly |
 | `children` | `NavDestination[]` | Empty except Outils (four children) |
 
 **Validation rules**
 
-- `placement = "desktop-primary"` yields at most five entries.
-- `placement = "mobile-tab"` yields at most four entries.
+- `placements` includes `"desktop-primary"` for at most five entries.
+- `placements` includes `"mobile-tab"` for at most four entries.
 - Phone tabs plus the overflow sheet cover every destination except page actions.
 - Outils has exactly four children and no grandchildren.
 - Historique is a page action on Personnages, never a destination.
-- Every `href` is a canonical address from `contracts/routes.md`.
+- Every navigable `href` is a canonical address from `contracts/routes.md`; Outils has no `href`.
 
 ## ExchangeView
 

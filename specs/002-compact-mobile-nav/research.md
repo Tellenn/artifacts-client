@@ -54,6 +54,7 @@ Next.js front-end (`../artifacts-front`); the `artifacts-client` backend is unch
 - **Rationale**: The front-end has no test runner today, and the risky outcomes (layout overflow, redirects, focus, URL state) are only observable end-to-end. Determinism is kept with fixed viewports, seeded backend fixtures and auto-waiting assertions.
 - **Alternatives considered**: Vitest + React Testing Library only (rejected: cannot see layout or redirects); manual QA only (rejected: violates the deterministic-test gate and mobile regressions would slip through).
 - **Scope note**: New devDependencies are confined to `artifacts-front`; the frozen `artifacts-client` stack and `pom.xml` are untouched.
+- **Determinism note**: the public Artifacts API base in `src/lib/api.ts` is overridable through `ARTIFACTS_PUBLIC_API` so E2E runs hit the local mock instead of the network; the default stays the official API.
 
 ## 9. Next.js 16 constraints
 
