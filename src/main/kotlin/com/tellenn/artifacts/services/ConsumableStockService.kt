@@ -67,19 +67,24 @@ class ConsumableStockService(
 		bank.depositAll(character, depositGold)
 
 	/**
-	 * Take food for a fighting task: when the character carries none, one stack
-	 * of the bank's highest-heal food (up to [FOOD_TARGET] units). Walks to the
-	 * nearest bank only when the bank actually has food. Returns the
+	 * Take food for a fighting task: when the character carries no food it can
+	 * use, one stack of the bank's highest-heal usable food (up to
+	 * [FOOD_TARGET] units). Walks to the nearest bank only when the bank
+	 * actually has usable food. Returns the
 	 * post-withdraw character (the snapshot untouched when there is nothing to
 	 * take).
+	 *
+	 * Usability is checked here, at the withdrawal: a food above the fighter's
+	 * level would only be refused by the game (496) when eaten between fights.
 	 */
 	suspend fun provisionFood(character: Character): Character {
 		val food = catalog.food()
 		if (food.isEmpty()) return character
-		if (character.inventory.any { it.isOccupied && it.code in food }) return character
+		val usable = food.filterValues { conditionsMet(character, it.item.conditions) != false }
+		if (character.inventory.any { it.isOccupied && it.code in usable }) return character
 		if (InventoryFill.freeSlots(character) <= 0) return character
 		val banked = bank.contents()
-		val best = food.values
+		val best = usable.values
 			.filter { (banked[it.item.code] ?: 0) > 0 }
 			.maxByOrNull { it.heal }
 			?: return character

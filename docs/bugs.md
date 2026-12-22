@@ -6,6 +6,31 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-22 — A fighter kept withdrawing and failing to eat food above its level (496 loop)
+
+- **Symptom:** Renoir's `POST /my/Renoir/action/use` failed with
+  `496 "Condition not met (level gt 19)"` 319 times between 2026-12-17 and
+  2026-12-22, about once every 11 minutes: the fighter pass never made progress
+  and kept retrying.
+- **Root cause:** `ConsumableStockService.provisionFood` picked the bank's
+  highest-heal food without looking at the item's use conditions, so it
+  withdrew `cooked_porkchop` (level 20, `level gt 19`) for a character below
+  level 20. `CombatService.recover` then tried to eat it on every pass; the 496
+  propagated as a pass failure and the retry loop restarted. A carried unusable
+  stack also counted as "has food", so provisioning never fetched anything
+  usable.
+- **Fix:** item use conditions are evaluated against the character snapshot by
+  the shared `conditionsMet` (`level` and `gold` read the character's own
+  stats, any other code the carried quantity); provisioning only withdraws
+  food it can use and only counts usable carried food; recovery skips unusable
+  food and falls back to resting when the game still refuses a use with 496.
+- **Regression tests:** `ConsumableStockServiceTest` "food above the fighter's
+  level is never withdrawn", "the best food the fighter can use wins over a
+  stronger one it cannot", "carrying only food it cannot use, the fighter still
+  takes usable food"; `CombatServiceTest` "food above the character's level is
+  left in the bag and the rest heals", "a food the game still refuses with 496
+  falls back to rest".
+
 ## 2026-12-21 — A gate refusal blacklisted a killable monster until restart
 
 - **Symptom:** Cloud never fought `flying_snake` again in the chunk lane even

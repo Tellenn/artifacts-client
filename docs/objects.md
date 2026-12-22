@@ -410,13 +410,16 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Upstream:** consumable items whose effect is `heal`, value = HP restored
   (`GET /items`; the live catalog has 24 foods, 50–800 HP).
 - **Shape:** `Food(item, heal)` in the `ConsumableCatalog`. A fighter on a
-  fighting task provisions after equipping its gear: when it carries no food,
-  it takes one stack of the bank's highest-heal food, up to
-  `ConsumableStockService.FOOD_TARGET` (10) units, walking to a bank only
-  when the bank actually has food. `CombatService.recover` consumes it when
-  wounded: the least-wasteful units covering the missing HP are eaten first
-  (batched per item code — eating is one 3s action however many units it
-  consumes), rest heals only the remainder at 1s per 1% missing HP.
+  fighting task provisions after equipping its gear: when it carries no food
+  it can use, it takes one stack of the bank's highest-heal food whose use
+  conditions the character meets (`conditionsMet` — `level`, `gold`, carried
+  items), up to `ConsumableStockService.FOOD_TARGET` (10) units, walking to a
+  bank only when the bank actually has usable food. `CombatService.recover`
+  consumes it when wounded: the least-wasteful units covering the missing HP
+  are eaten first (batched per item code — eating is one 3s action however
+  many units it consumes), unusable food is left in the bag, a use still
+  refused with 496 falls back to resting, and rest heals only the remainder
+  at 1s per 1% missing HP.
 - **Notes:** cooked by the alchemist (#21/009): `CraftPlanner.bankCookChoices`
   lists every cooking recipe the bank fully pays for and whose ingredients no
   other trade uses, and `AlchemistCookJob` works them in rotation

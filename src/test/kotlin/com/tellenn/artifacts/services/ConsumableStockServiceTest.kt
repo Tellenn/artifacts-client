@@ -13,6 +13,8 @@ import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.Condition
+import com.tellenn.artifacts.api.model.shared.ConditionOperator
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
@@ -44,13 +46,14 @@ class ConsumableStockServiceTest {
 		access = MapAccess(type = MapAccessType.STANDARD),
 	)
 
-	private fun item(code: String, effect: SimpleEffect) = Item(
+	private fun item(code: String, effect: SimpleEffect, conditions: List<Condition> = emptyList()) = Item(
 		name = code,
 		code = code,
 		level = 1,
 		type = "consumable",
 		subtype = "potion",
 		description = "A consumable.",
+		conditions = conditions,
 		effects = listOf(effect),
 		tradeable = true,
 	)
@@ -59,6 +62,13 @@ class ConsumableStockServiceTest {
 	private fun forestBank() = item("forest_bank_potion", SimpleEffect("teleport", 955, "Teleports to map ID 955."))
 	private fun apple() = item("apple", SimpleEffect("heal", 50, "Restores 50 HP."))
 	private fun chicken() = item("cooked_chicken", SimpleEffect("heal", 80, "Restores 80 HP."))
+
+	/** The real payload shape: cooked porkchop is level-20 food (`level gt 19`). */
+	private fun porkchop() = item(
+		"cooked_porkchop",
+		SimpleEffect("heal", 225, "Restores 225 HP."),
+		listOf(Condition("level", ConditionOperator.GT, 19)),
+	)
 
 
 	private fun potion(
@@ -314,6 +324,69 @@ class ConsumableStockServiceTest {
 
 		assertEquals(character, after)
 		assertEquals(emptyList(), requests, "carried food is enough — no bank read, no travel")
+	}
+
+	@Test
+	fun `food above the fighter's level is never withdrawn`() = runTest {
+		val character = sampleCharacter(name = "Renoir", x = 0, y = 0, mapId = 1)
+		val (service, requests) = script(
+			character,
+			startBank = mapOf("cooked_porkchop" to 10),
+			catalog = catalog(porkchop()),
+		)
+
+		val after = service.provisionFood(character)
+
+		assertEquals(character, after)
+		assertEquals(
+			listOf("my/bank/items"),
+			requests.map { it.first },
+			"one free bank read, no travel for a food the fighter cannot use",
+		)
+	}
+
+	@Test
+	fun `the best food the fighter can use wins over a stronger one it cannot`() = runTest {
+		val character = sampleCharacter(name = "Renoir", x = 0, y = 0, mapId = 1)
+		val (service, requests) = script(
+			character,
+			startBank = mapOf("cooked_porkchop" to 10, "apple" to 50),
+			catalog = catalog(porkchop(), apple()),
+		)
+
+		val after = service.provisionFood(character)
+
+		assertEquals(
+			listOf(SimpleItem("apple", ConsumableStockService.FOOD_TARGET)),
+			requests.bodyOf("my/Renoir/action/bank/withdraw/item"),
+			"the 225-HP porkchop is skipped: its level condition is not met",
+		)
+		assertEquals(mapOf("apple" to ConsumableStockService.FOOD_TARGET), after.holding())
+	}
+
+	@Test
+	fun `carrying only food it cannot use, the fighter still takes usable food`() = runTest {
+		val character = sampleCharacter(
+			name = "Renoir", x = 0, y = 0, mapId = 1,
+			inventory = inventory("cooked_porkchop" to 2),
+		)
+		val (service, requests) = script(
+			character,
+			startBank = mapOf("apple" to 50),
+			catalog = catalog(porkchop(), apple()),
+		)
+
+		val after = service.provisionFood(character)
+
+		assertEquals(
+			listOf(SimpleItem("apple", ConsumableStockService.FOOD_TARGET)),
+			requests.bodyOf("my/Renoir/action/bank/withdraw/item"),
+			"unusable carried food does not count as fight stock",
+		)
+		assertEquals(
+			mapOf("cooked_porkchop" to 2, "apple" to ConsumableStockService.FOOD_TARGET),
+			after.holding(),
+		)
 	}
 
 	@Test

@@ -13,12 +13,15 @@ import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.api.model.combat.FightResult
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.model.shared.Condition
+import com.tellenn.artifacts.api.model.shared.ConditionOperator
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import java.time.Instant
@@ -29,13 +32,14 @@ class CombatServiceTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
 
-	private fun item(code: String, heal: Int) = Item(
+	private fun item(code: String, heal: Int, conditions: List<Condition> = emptyList()) = Item(
 		name = code,
 		code = code,
 		level = 1,
 		type = "consumable",
 		subtype = "food",
 		description = "A food.",
+		conditions = conditions,
 		effects = listOf(SimpleEffect("heal", heal, "Restores $heal HP.")),
 		tradeable = true,
 	)
@@ -81,6 +85,7 @@ class CombatServiceTest {
 	private suspend fun script(
 		character: Character,
 		catalog: ConsumableCatalog,
+		refused: Set<String> = emptySet(),
 	): Pair<CombatService, MutableList<Pair<String, String?>>> {
 		val food = catalog.food()
 		val requests = mutableListOf<Pair<String, String?>>()
@@ -92,16 +97,23 @@ class CombatServiceTest {
 			when (path) {
 				"my/${character.name}/action/use" -> {
 					val use = json.decodeFromString(ItemActionRequest.serializer(), checkNotNull(body))
-					val heal = checkNotNull(food[use.code]).heal
-					val held = state.holding().toMutableMap()
-					held.merge(use.code, -use.quantity, Int::plus)
-					state = state.withHolding(held).copy(hp = (state.hp + heal * use.quantity).coerceAtMost(state.maxHp))
-					respond(
-						json.encodeToString(
-							GameEnvelope.serializer(UseItemActionData.serializer()),
-							GameEnvelope(UseItemActionData(cooldown(), item(use.code, heal), state)),
-						),
-					)
+					if (use.code in refused) {
+						respond(
+							"""{"error":{"code":496,"message":"Condition not met (level gt 19)"}}""",
+							HttpStatusCode(496, "Conditions not met"),
+						)
+					} else {
+						val heal = checkNotNull(food[use.code]).heal
+						val held = state.holding().toMutableMap()
+						held.merge(use.code, -use.quantity, Int::plus)
+						state = state.withHolding(held).copy(hp = (state.hp + heal * use.quantity).coerceAtMost(state.maxHp))
+						respond(
+							json.encodeToString(
+								GameEnvelope.serializer(UseItemActionData.serializer()),
+								GameEnvelope(UseItemActionData(cooldown(), item(use.code, heal), state)),
+							),
+						)
+					}
 				}
 
 				"my/${character.name}/action/rest" -> {
@@ -222,6 +234,48 @@ class CombatServiceTest {
 			requests.map { it.first },
 			"a respawned character still eats its food before resting",
 		)
+	}
+
+	@Test
+	fun `food above the character's level is left in the bag and the rest heals`() = runTest {
+		val porkchop = item("cooked_porkchop", 225, listOf(Condition("level", ConditionOperator.GT, 19)))
+		val character = sampleCharacter(
+			name = "Renoir",
+			inventory = inventory("cooked_porkchop" to 2),
+		).copy(hp = 20, maxHp = 100)
+		val (service, requests) = script(character, catalog(porkchop))
+
+		val after = service.recover(character)
+
+		assertEquals(
+			listOf("my/Renoir/action/rest"),
+			requests.map { it.first },
+			"a level-1 character never tries to eat level-20 food",
+		)
+		assertEquals(mapOf("cooked_porkchop" to 2), after.holding())
+		assertEquals(100, after.hp)
+	}
+
+	@Test
+	fun `a food the game still refuses with 496 falls back to rest`() = runTest {
+		val character = sampleCharacter(
+			name = "Renoir",
+			inventory = inventory("mystery_food" to 1),
+		).copy(hp = 20, maxHp = 100)
+		val (service, requests) = script(
+			character,
+			catalog(item("mystery_food", 50)),
+			refused = setOf("mystery_food"),
+		)
+
+		val after = service.recover(character)
+
+		assertEquals(
+			listOf("my/Renoir/action/use", "my/Renoir/action/rest"),
+			requests.map { it.first },
+			"the refusal is not retried, the character rests instead",
+		)
+		assertEquals(100, after.hp)
 	}
 
 	@Test

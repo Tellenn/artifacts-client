@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
@@ -89,6 +90,10 @@ class CombatService(
 	 * same way: the game respawns it at 1 HP, so food still applies before
 	 * the rest.
 	 *
+	 * Only food whose use conditions the snapshot meets is eaten (a food above
+	 * the character's level is left in the bag), and a use the game still
+	 * refuses with 496 falls back to resting instead of failing the pass.
+	 *
 	 * Eating is one 3-second action per item code however many units it
 	 * consumes, so the plan is batched per code instead of spending a
 	 * cooldown per unit. Resting costs 1 second per 1% of missing HP (the
@@ -100,17 +105,34 @@ class CombatService(
 		val planned = planFood(carriedFood(character), missing)
 		var current = character
 		for ((code, units) in planned.groupBy { it.code }) {
-			current = gameApi.actions.characters.use(current.name, code, units.size).character
+			try {
+				current = gameApi.actions.characters.use(current.name, code, units.size).character
+			} catch (refused: GameApiException) {
+				if (refused.statusCode != CONDITIONS_NOT_MET) throw refused
+				log.warn(
+					"{} cannot use \"{}\" ({}): resting instead.",
+					current.name, code, refused.error?.message ?: refused.message,
+				)
+				break
+			}
 		}
 		return if (current.hp < current.maxHp) gameApi.actions.characters.rest(current.name).character else current
 	}
 
-	/** Every carried unit of food, expanded per unit so the planner can pick exact covers. */
+	/**
+	 * Every carried unit of usable food, expanded per unit so the planner can
+	 * pick exact covers: a food whose use conditions the snapshot knows are
+	 * not met is skipped.
+	 */
 	private suspend fun carriedFood(character: Character): List<FoodUnit> {
 		val food = catalog.food()
 		return character.inventory.filter { it.isOccupied }.flatMap { slot ->
-			val heal = food[slot.code]?.heal ?: return@flatMap emptyList()
-			List(slot.quantity) { FoodUnit(slot.code, heal) }
+			val entry = food[slot.code] ?: return@flatMap emptyList()
+			if (conditionsMet(character, entry.item.conditions) == false) return@flatMap emptyList()
+			List(slot.quantity) { FoodUnit(slot.code, entry.heal) }
 		}
 	}
 }
+
+/** The game's "conditions not met" status: the item's use conditions refuse it. */
+private const val CONDITIONS_NOT_MET = 496

@@ -6,8 +6,6 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.map.MapTransition
-import com.tellenn.artifacts.api.model.shared.Condition
-import com.tellenn.artifacts.api.model.shared.ConditionOperator
 import com.tellenn.artifacts.world.WorldGraph
 import com.tellenn.artifacts.world.WorldGraphProvider
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -405,42 +403,6 @@ class MovementService(
 		}
 		return first.data + remaining
 	}
-
-	/**
-	 * Whether [conditions] are satisfied by the character snapshot: `cost` and
-	 * `has_item` read the carried gold/item quantities, `eq`/`ne`/`gt`/`lt`
-	 * compare the same. Null when at least one condition depends on something
-	 * the snapshot does not carry (an achievement) and nothing is already
-	 * known to fail — the game then decides at execution.
-	 */
-	private fun conditionsMet(character: Character, conditions: List<Condition>): Boolean? {
-		var unknown = false
-		for (condition in conditions) {
-			when (conditionMet(character, condition)) {
-				true -> Unit
-				false -> return false
-				null -> unknown = true
-			}
-		}
-		return if (unknown) null else true
-	}
-
-	/** One condition against the snapshot; null when it cannot be evaluated locally. */
-	private fun conditionMet(character: Character, condition: Condition): Boolean? {
-		val held = if (condition.code == GOLD) {
-			character.gold
-		} else {
-			character.inventory.filter { it.isOccupied && it.code == condition.code }.sumOf { it.quantity }
-		}
-		return when (condition.operator) {
-			ConditionOperator.COST, ConditionOperator.HAS_ITEM -> held >= condition.value
-			ConditionOperator.EQ -> held == condition.value
-			ConditionOperator.NE -> held != condition.value
-			ConditionOperator.GT -> held > condition.value
-			ConditionOperator.LT -> held < condition.value
-			ConditionOperator.ACHIEVEMENT_UNLOCKED -> null
-		}
-	}
 }
 
 /** The wire value of an enum member (its @SerialName), as the game API expects it. */
@@ -450,9 +412,6 @@ private inline fun <reified T : Enum<T>> T.queryValue(): String =
 
 /** The game's "conditions not met" status (map access, transitions, item usage). */
 private const val CONDITIONS_NOT_MET = 496
-
-/** Condition code for carried gold. */
-private const val GOLD = "gold"
 
 /** The game's movement cooldown: 5 seconds per map travelled (one cell or one transition). */
 private const val SECONDS_PER_MAP = 5
