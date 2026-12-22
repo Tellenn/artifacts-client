@@ -230,7 +230,7 @@ class MovementServiceTest {
 	}
 
 	@Test
-	fun `a cross-layer destination moves by map id`() = runTest {
+	fun `a cross-layer destination unknown to the world graph moves by map id`() = runTest {
 		val character = sampleCharacter(name = "Kepo", x = 5, y = 5, mapId = 1)
 		val interiorBank = tile(x = 4, y = 5, mapId = 900, layer = MapLayer.INTERIOR)
 		val (gameApi, requests) = gameApi(character, pages = mapOf(1 to listOf(interiorBank)))
@@ -240,6 +240,44 @@ class MovementServiceTest {
 		assertEquals(MapLayer.INTERIOR, after.layer)
 		val move = requests.single { it.first == "my/Kepo/action/move" }
 		assertEquals("""{"x":4,"y":5,"map_id":900}""", move.third, "cross-layer move goes by map id")
+	}
+
+	@Test
+	fun `moveTo routes through the transition instead of a cross-layer move`() = runTest {
+		// The live 595: Tellenn (overworld) targets an underground resource tile.
+		// One move carrying map_id cannot cross the entrance, so the route must
+		// be: walk to the entrance, transition, walk to the target.
+		val character = sampleCharacter(name = "Tellenn", x = 4, y = 1, mapId = 334)
+		val landing = tile(x = 5, y = -3, mapId = 134, layer = MapLayer.UNDERGROUND)
+		val entrance = tileWithTransition(x = 5, y = -3, mapId = 133, layer = MapLayer.OVERWORLD, to = landing)
+		val mine = tile(x = 5, y = -4, mapId = 83, layer = MapLayer.UNDERGROUND)
+		val tiles = listOf(characterTileAt(character), entrance, landing, mine)
+		val grids = mapOf(334 to 0, 133 to 0, 134 to 1, 83 to 1)
+		val (gameApi, requests) = gameApi(
+			character,
+			tilesById = mapOf(133 to entrance, 83 to mine),
+		)
+
+		val after = MovementService(gameApi, world(tiles, grids)).moveTo(character, mine)
+
+		assertEquals(83, after.mapId)
+		assertEquals(MapLayer.UNDERGROUND, after.layer)
+		assertEquals(5, after.x)
+		assertEquals(-4, after.y)
+		assertEquals(
+			listOf(
+				"my/Tellenn/action/move",        // walk to the mine entrance
+				"my/Tellenn/action/transition",  // down into the underground
+				"my/Tellenn/action/move",        // walk to the mine
+			),
+			requests.map { it.first },
+			"the route crosses the entrance instead of one cross-layer move",
+		)
+		val moves = requests.filter { it.first == "my/Tellenn/action/move" }
+		assertTrue(
+			moves.all { !it.third!!.contains("map_id") },
+			"no move may target another layer directly: that is the 595",
+		)
 	}
 
 	@Test

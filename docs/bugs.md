@@ -6,6 +6,32 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-22 — The miner sent one cross-layer move and got 595 every pass
+
+- **Symptom:** Tellenn (MINER, mining 30) failed a pass every ~10 minutes for
+  hours with `POST my/Tellenn/action/move {"x":5,"y":-4,"map_id":83}` →
+  `595 No path available to the destination map.`, the report showing
+  `Erreur : HTTP 595`: he never mined nor levelled.
+- **Root cause:** `MovementService.moveTo` executed a raw `walk`: for a
+  destination on another layer it sent one move with `map_id`. But a move is
+  A*-pathed within one walkable grid, and transitions are the only links
+  between grids (official docs). The target, a `gold_rocks` mine (map 83,
+  underground), sits in grid 1 while Tellenn stood on the overworld grid 0,
+  the two linked only by the mine entrance at (5,-3) (maps 133 ↔ 134). He
+  targeted it because mining 30 made `copper_bar` XP-dead, so
+  `ResourceProduction` levelled through `gold_bar` (mining 30, 10
+  `gold_ore`); `gold_ore` only drops from `gold_rocks`, whose two tiles are
+  both underground, so `nearestTile` had no same-layer candidate and returned
+  the nearest underground one.
+- **Fix:** `moveTo` plans a route (`travelOnFoot`) when both tiles are known
+  to the world graph and sit in different grids: walk to the nearest
+  entrance, transition, walk the rest. Same-grid moves and tiles unknown to
+  the graph keep the direct walk.
+- **Regression test:** `MovementServiceTest` "moveTo routes through the
+  transition instead of a cross-layer move" (an overworld character reaches
+  an underground tile through the entrance: move, transition, move, and no
+  move ever carries a `map_id`).
+
 ## 2026-12-22 — A fighter kept withdrawing and failing to eat food above its level (496 loop)
 
 - **Symptom:** Renoir's `POST /my/Renoir/action/use` failed with

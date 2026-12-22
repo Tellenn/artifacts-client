@@ -58,7 +58,8 @@ class MovementService(
 	/**
 	 * Move to the nearest tile hosting [contentType] (optionally one whose
 	 * content code is [contentCode]), preferring tiles on the character's
-	 * current layer. A cross-layer destination is reached by map id.
+	 * current layer. A cross-layer destination is routed through the world
+	 * graph's transitions when it is known (see [moveTo]).
 	 */
 	suspend fun moveToNearest(
 		character: Character,
@@ -107,11 +108,17 @@ class MovementService(
 
 	/**
 	 * Move to [tile]. A no-op returning the snapshot when the character is
-	 * already parked on it; a cross-layer destination goes by map id.
+	 * already parked on it.
+	 *
+	 * A destination in another walkable grid is reached by a planned route
+	 * (walk to the entrance, transition, walk again): one move action is
+	 * A*-pathed within a single grid, so the direct cross-layer move would be
+	 * refused with 595 "No path available to the destination map". A tile the
+	 * world graph does not know cannot be planned and is left to the game.
 	 *
 	 * A carried teleport potion that strictly saves time is drunk first (see
 	 * [bestTeleport]) and the rest of the way is walked on foot; otherwise
-	 * this is one move action, as before.
+	 * this is one move action when the target shares the character's grid.
 	 */
 	suspend fun moveTo(character: Character, tile: GameMap): Character {
 		if (character.mapId == tile.mapId && character.x == tile.x && character.y == tile.y) {
@@ -122,7 +129,21 @@ class MovementService(
 			val landed = gameApi.actions.characters.use(character.name, teleport.code, quantity = 1).character
 			return travelOnFoot(landed, tile)
 		}
-		return walk(character, tile)
+		return if (crossesGrids(character, tile)) travelOnFoot(character, tile) else walk(character, tile)
+	}
+
+	/**
+	 * Whether reaching [tile] from [character] crosses walkable grids: both
+	 * tiles are known to the world graph and sit in different grids (another
+	 * layer is always another grid). Transitions are the only links between
+	 * grids, so such a destination needs a planned route. An unknown or
+	 * blocked tile cannot be planned and is left to the game.
+	 */
+	private suspend fun crossesGrids(character: Character, tile: GameMap): Boolean {
+		val graph = world.world()
+		val from = graph.grid(character.mapId)?.takeIf { it >= 0 } ?: return false
+		val to = graph.grid(tile.mapId)?.takeIf { it >= 0 } ?: return false
+		return from != to
 	}
 
 	/** One move action to [tile] — the raw step, without any teleport consideration. */
