@@ -10,6 +10,9 @@ import com.tellenn.artifacts.services.RoamingCombatService
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -21,9 +24,10 @@ import java.util.concurrent.ConcurrentHashMap
  * delta.
  *
  * A character that cannot serve a chunk (no winnable monster, a dry bag…)
- * hands it **back to the pool** instead of destroying it, and never claims
- * that item again until restart: the crew member who can fight it still
- * serves it, and the failed one stops retrying the impossible every pass.
+ * hands it **back to the pool** instead of destroying it, and backs off that
+ * item for [RETRY_AFTER]: the crew member who can fight it still serves it,
+ * and the failed one stops retrying it every pass without being locked out
+ * forever (the gate is a probabilistic verdict).
  *
  * Shared by the roles whose pool specialty is combat ([com.tellenn.artifacts.pilot.CharacterRole.affinity]):
  * the fighter (its first lane, before the task cycle) and the crafter (when
@@ -37,11 +41,17 @@ class CombatChunkWork(
 ) {
 
 	/**
-	 * Item codes a character already failed to serve, keyed by character name:
-	 * the chunk stays in the pool for whoever can, but this one never retries
-	 * it until restart (same policy as the crafter's abandoned materials).
+	 * Item codes a character already failed to serve, keyed by character name
+	 * and mapped to the instant they may be retried: the chunk stays in the
+	 * pool for whoever can, but this character backs off instead of retrying
+	 * it every pass. A gate refusal is one Monte-Carlo sample, not a proof the
+	 * fight is impossible, so the entry expires ([RETRY_AFTER]) instead of
+	 * lasting until restart.
 	 */
-	private val unservable: MutableMap<String, MutableSet<String>> = ConcurrentHashMap()
+	private val unservable: MutableMap<String, MutableMap<String, Instant>> = ConcurrentHashMap()
+
+	/** The clock behind the retry backoff; overridable in tests. */
+	internal var clock: Clock = Clock.systemUTC()
 
 	/**
 	 * Whether only monsters supply an item, cached per code: the answer is
@@ -62,7 +72,7 @@ class CombatChunkWork(
 		if (chunks.any { it.state == ChunkState.LOCKED && it.claimedBy == character }) return false
 		return chunks.any { chunk ->
 			chunk.state == ChunkState.OPEN &&
-				unservable[character]?.contains(chunk.itemCode) != true &&
+				!isUnservable(character, chunk.itemCode) &&
 				isMonsterDrop(chunk.itemCode)
 		}
 	}
@@ -122,7 +132,7 @@ class CombatChunkWork(
 		for (chunk in bus.queue()) {
 			if (chunk.state != ChunkState.OPEN) continue
 			if (!isMonsterDrop(chunk.itemCode)) continue
-			if (unservable[name]?.contains(chunk.itemCode) == true) continue
+			if (isUnservable(name, chunk.itemCode)) continue
 			return bus.claim(name, chunk.id)
 		}
 		return null
@@ -136,11 +146,20 @@ class CombatChunkWork(
 		return onlyMonsters
 	}
 
+	/** Whether the item is still in this character's backoff window. */
+	private fun isUnservable(name: String, itemCode: String): Boolean {
+		val until = unservable[name]?.get(itemCode) ?: return false
+		return clock.instant().isBefore(until)
+	}
+
 	private fun markUnservable(name: String, itemCode: String) {
-		unservable.computeIfAbsent(name) { ConcurrentHashMap.newKeySet() }.add(itemCode)
+		unservable.computeIfAbsent(name) { ConcurrentHashMap() }[itemCode] = clock.instant().plus(RETRY_AFTER)
 	}
 
 	companion object {
+		/** How long a failed item stays out of one character's rotation before it is retried. */
+		internal val RETRY_AFTER: Duration = Duration.ofMinutes(30)
+
 		private val log = LoggerFactory.getLogger(CombatChunkWork::class.java)
 	}
 }

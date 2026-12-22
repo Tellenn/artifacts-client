@@ -11,6 +11,7 @@ import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
 import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.api.model.combat.FightResult
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
@@ -24,6 +25,7 @@ import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.support.FakeWorldGraph
 import com.tellenn.artifacts.support.PassthroughBankState
@@ -113,6 +115,7 @@ class RoamingCombatServiceTest {
 		monsters: List<Monster>,
 		tiles: List<GameMap>,
 		dropsPerFight: Int = 3,
+		items: Map<String, Item> = emptyMap(),
 	): Pair<RoamingCombatService, MutableList<String>> {
 		val requests = mutableListOf<String>()
 		var state = fighter
@@ -129,6 +132,16 @@ class RoamingCombatServiceTest {
 						json.encodeToString(
 							GameEnvelope.serializer(Monster.serializer()),
 							GameEnvelope(monsters.first { it.code == code }),
+						),
+					)
+				}
+
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Item.serializer()),
+							GameEnvelope(items.getValue(code)),
 						),
 					)
 				}
@@ -304,6 +317,37 @@ class RoamingCombatServiceTest {
 		}
 		assertTrue(failure.message!!.startsWith("No winnable monster dropping \"chicken_wing\""))
 		assertTrue(requests.none { it.contains("/action/") }, "the gate fires before any travel: $requests")
+	}
+
+	@Test
+	fun `the roam gate fights with the equipped potions, like the simulation endpoint`() = runTest {
+		val tough = monster("chicken", hp = 25, attack = 60)
+		val plain = fighter().copy(attackFire = 10)
+		val (withoutPotion, _) = script(plain, listOf(tough), listOf(start, nearChicken))
+
+		assertFailsWith<IllegalStateException> {
+			withoutPotion.grind(plain, "chicken_wing", quantity = 1)
+		}
+
+		val potion = Item(
+			name = "Fire Boost Potion",
+			code = "fire_boost_potion",
+			level = 1,
+			type = "utility",
+			subtype = "potion",
+			description = "",
+			effects = listOf(SimpleEffect("boost_dmg_fire", 200, "")),
+			tradeable = true,
+		)
+		val boosted = plain.copy(utility1Slot = "fire_boost_potion", utility1SlotQuantity = 1)
+		val (withPotion, _) = script(
+			boosted,
+			listOf(tough),
+			listOf(start, nearChicken),
+			items = mapOf("fire_boost_potion" to potion),
+		)
+
+		withPotion.grind(boosted, "chicken_wing", quantity = 1)
 	}
 
 	@Test

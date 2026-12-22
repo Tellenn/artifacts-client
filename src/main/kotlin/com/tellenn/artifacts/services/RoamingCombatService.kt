@@ -7,6 +7,8 @@ import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.simulation.BattleEngine
+import com.tellenn.artifacts.simulation.EquippedPotion
+import com.tellenn.artifacts.simulation.utilityStacks
 import com.tellenn.artifacts.world.WorldGraphProvider
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -30,9 +32,10 @@ import kotlin.math.abs
  *     ([MovementService.moveToNearestAvailableBank]) and walking back;
  *  4. bank everything at the nearest bank and return the post-bank data.
  *
- * The simulation gate runs on the given snapshot plus the catalog entries
- * already fetched for the drop query — no extra API calls, and an unwinnable
- * monster is never fought.
+ * The simulation gate runs on the given snapshot, the character's equipped
+ * utility potions (resolved from the item catalog) and the monster catalog
+ * entry already fetched for the drop query: an unwinnable monster is never
+ * fought, and the verdict matches the simulation endpoint's inputs.
  *
  * **High-level: it never calls the game action API itself**, only the
  * low-level services ([MovementService], [CombatService], [BankService],
@@ -70,7 +73,8 @@ class RoamingCombatService(
 		check(monsters.isNotEmpty()) { "No monster drops \"$itemCode\" — there is nothing to grind." }
 
 		val dressed = taskGear.equipCombatGear(character)
-		val target = nearestWinnable(dressed, monsters)
+		val potions = equippedPotions(dressed)
+		val target = nearestWinnable(dressed, monsters, potions)
 		checkNotNull(target) {
 			"No winnable monster dropping \"$itemCode\" near \"${dressed.name}\" " +
 				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
@@ -107,7 +111,7 @@ class RoamingCombatService(
 		val target = checkNotNull(nearestMonsterTile(dressed, monsterCode)) {
 			"The world hosts no tile with \"$monsterCode\"; cannot grind it."
 		}
-		check(winnable(dressed, monster)) {
+		check(winnable(dressed, monster, equippedPotions(dressed))) {
 			"\"${dressed.name}\" cannot beat \"$monsterCode\" safely " +
 				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
 		}
@@ -132,7 +136,7 @@ class RoamingCombatService(
 		val target = checkNotNull(nearestMonsterTile(current, monsterCode)) {
 			"The world hosts no tile with \"$monsterCode\"; cannot fight it."
 		}
-		check(winnable(current, monster)) {
+		check(winnable(current, monster, equippedPotions(current))) {
 			"\"${current.name}\" cannot beat \"$monsterCode\" safely " +
 				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
 		}
@@ -196,7 +200,11 @@ class RoamingCombatService(
 	 * The nearest monster tile (same layer first, then Manhattan distance)
 	 * whose monster is a roam target and passes the simulation gate, or null.
 	 */
-	private suspend fun nearestWinnable(character: Character, monsters: List<Monster>): GameMap? {
+	private suspend fun nearestWinnable(
+		character: Character,
+		monsters: List<Monster>,
+		potions: List<EquippedPotion>,
+	): GameMap? {
 		val roamTargets = monsters
 			.filter { it.type == MonsterType.NORMAL || it.type == MonsterType.ELITE }
 			.associateBy { it.code }
@@ -206,7 +214,7 @@ class RoamingCombatService(
 
 		for (tile in tiles.take(MAX_CANDIDATES)) {
 			val monster = roamTargets.getValue(checkNotNull(tile.interactions.content).code)
-			if (winnable(character, monster)) return tile
+			if (winnable(character, monster, potions)) return tile
 			log.info(
 				"{}: \"{}\" (level {}) is not a safe grind target — trying the next nearest.",
 				character.name, monster.code, monster.level,
@@ -227,12 +235,22 @@ class RoamingCombatService(
 	private suspend fun nearestMonsterTile(character: Character, monsterCode: String): GameMap? =
 		monsterTiles(character).firstOrNull { it.interactions.content?.code == monsterCode }
 
-	/** The simulator's verdict on one monster: the [MIN_WIN_RATE] gate, no extra API calls. */
-	private suspend fun winnable(character: Character, monster: Monster): Boolean {
+	/** The character's equipped utility potions, decoded from the item catalog. */
+	private suspend fun equippedPotions(character: Character): List<EquippedPotion> =
+		character.utilityStacks().map { (code, quantity) ->
+			EquippedPotion.fromItem(gameApi.docs.items.get(code), quantity)
+		}
+
+	/** The simulator's verdict on one monster: the [MIN_WIN_RATE] gate with the fight's real inputs. */
+	private suspend fun winnable(
+		character: Character,
+		monster: Monster,
+		potions: List<EquippedPotion>,
+	): Boolean {
 		val report = BattleEngine.runSimulation(
 			character = character,
 			monster = monster,
-			potions = emptyList(),
+			potions = potions,
 			iterations = SIM_BATTLES,
 		)
 		log.info(
@@ -266,8 +284,12 @@ class RoamingCombatService(
 	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)
 
 	companion object {
-		/** Battles the gate runs; the local engine is cheap and needs no API calls. */
-		private const val SIM_BATTLES = 30
+		/**
+		 * Battles the gate runs: the local engine is cheap, and a 30-battle
+		 * sample flipped a ~90% fighter below the threshold often enough to
+		 * blacklist a killable monster, so the sample is big enough to be stable.
+		 */
+		private const val SIM_BATTLES = 200
 
 		/** Minimum simulated win rate (percent) to fight a monster. */
 		private const val MIN_WIN_RATE = 90.0

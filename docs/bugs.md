@@ -6,6 +6,32 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-21 — A gate refusal blacklisted a killable monster until restart
+
+- **Symptom:** Cloud never fought `flying_snake` again in the chunk lane even
+  though the front-end simulation wins 100% with his gear (and the server's own
+  `/simulation/local` returned 200/200 wins). An OPEN `flying_wing` chunk
+  (4×, for `mushmush_jacket`) sat in the work queue while Cloud ran pig-task
+  passes. The app process had not restarted since 2026-12-18 16:30.
+- **Root cause:** three compounding holes.
+  1. `CombatChunkWork` kept a permanent in-memory `unservable` set: any
+     `IllegalStateException` (the simulation gate's `checkNotNull` included)
+     excluded that item for that character **until restart**. One unlucky
+     sample was therefore a life sentence.
+  2. The gate ran 30 unseeded battles against a 90% threshold
+     (`RoamingCombatService`). At a true 90% win rate that sample fails 35% of
+     the time (15% at 93%): pure noise. The 12-18 logs show the same snake
+     refused at 86.67%, accepted at 93.33%, refused again at 76.67%.
+  3. The roam gate ignored equipped utility potions (`potions = emptyList()`),
+     unlike `/simulation/local` and the task gate, so the same character and
+     loadout could win in the front-end and lose in the runtime.
+- **Fix:** the failed-item backoff is now time-based (30 minutes, clock
+  injectable for tests) instead of permanent; the roam gate resolves the
+  equipped utility potions and runs 200 battles instead of 30.
+- **Regression tests:** `FighterJobTest` "a failed chunk backs off, then is
+  retried after the backoff"; `RoamingCombatServiceTest` "the roam gate fights
+  with the equipped potions, like the simulation endpoint".
+
 ## 2026-12-18 — A failed pass showed "Au repos" for its whole retry wait, hiding the cause
 
 - **Symptom:** a character whose pass failed (e.g. the full-bag 497) showed

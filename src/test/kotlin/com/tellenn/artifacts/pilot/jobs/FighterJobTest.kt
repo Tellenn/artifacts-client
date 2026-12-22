@@ -30,6 +30,9 @@ import org.mockito.Mockito.mock
 import org.mockito.Mockito.never
 import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
+import java.time.Clock
+import java.time.Instant
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -124,7 +127,7 @@ class FighterJobTest {
 	}
 
 	@Test
-	fun `a character never retries a chunk it already failed to serve`() = runTest {
+	fun `a failed chunk backs off, then is retried after the backoff`() = runTest {
 		val api = gameApi()
 		val bus = InterCharacterBus()
 		bus.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
@@ -132,11 +135,21 @@ class FighterJobTest {
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		var now = Instant.parse("2026-12-21T12:00:00Z")
+		combatChunks.clock = Clock.fixed(now, ZoneOffset.UTC)
 
 		combatChunks.serve(cloud)
 		combatChunks.serve(cloud)
 
 		verify(roaming, times(1)).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
+		assertFalse(combatChunks.canServe("Cloud"), "the failed item is backed off, not retried at once")
+
+		now = now.plus(CombatChunkWork.RETRY_AFTER).plusSeconds(1)
+		combatChunks.clock = Clock.fixed(now, ZoneOffset.UTC)
+
+		assertTrue(combatChunks.canServe("Cloud"), "a gate refusal is a sample, not a life sentence")
+		combatChunks.serve(cloud)
+		verify(roaming, times(2)).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 	}
 
 	@Test
@@ -271,6 +284,6 @@ class FighterJobTest {
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 		failing.serve(cloud)
-		assertFalse(failing.canServe("Cloud"), "a failed item is never retried")
+		assertFalse(failing.canServe("Cloud"), "a failed item is backed off")
 	}
 }
