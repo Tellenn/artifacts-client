@@ -174,7 +174,7 @@ class ProductionService(
 		val batch = fitQuantity(current, recipe, itemCode, quantity)
 		val shortfall = missingMaterials(current, recipe, batch)
 		if (shortfall.isNotEmpty()) current = bank.withdraw(current, shortfall)
-		val recyclePlan = if (recycle) recycling.plan(current, itemCode, batch) else null
+		val recyclePlan = if (recycle) recycling.plan(current, itemCode, batch, bankGold = bank.gold()) else null
 		recyclePlan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
 		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
 		current = craft.craft(current, itemCode, batch)

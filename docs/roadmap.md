@@ -100,7 +100,9 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   workshop); past the recipe's teaching window the pass climbs the skill's
   recipe ladder instead (see the gatherer shape below);
 - **Aerith/ALCHEMIST_COOK** — potion and food stock first, then leveling the
-  lowest of her fishing/cooking/alchemy, `sunflower_field` as the fallback;
+  lowest of her fishing/cooking/alchemy, `sunflower_field` only when the bank
+  cannot cover her recipes, and a fishing pass (a task only when she cannot
+  fish) as the fallback;
 - **Cloud/FIGHTER** — the task cycle (`services/TaskManagementService`): no
   task → walk to the monsters tasks master and accept one; before any fight
   fires, the local battle simulator (#7) gates the task's monster —
@@ -1197,6 +1199,10 @@ locally in Mongo, one document per account.
   an out-of-process change). A resync failure is logged, never masking the
   bank error, and a state-write failure is logged and leaves the next read to
   resync. It should not happen, but the game is authoritative.
+- **The bank shape is cached too** — `BankService.shape()` (slots, expansions,
+  next expansion cost) keeps its `GET /my/bank` answer for 10 minutes and drops
+  it right after an expansion purchase; reading it on every pass was pure
+  quota burn (docs/bugs.md, 2026-12-22).
 - **No reservations yet** — two characters can still race for the same stack;
   the cache only makes the reads free and exact. The work queue stays
   in-memory: only the bank cache survives a restart (a cache, not source of
@@ -1422,7 +1428,7 @@ change makes her leveling ranking bank-aware
 (`MaterialCostEstimator.secondsPerUnit(code, stock)`: a banked unit costs a
 withdrawal, not a gather), stops the raw sunflower harvest when the bank covers
 what her recipes consume (no fixed cap; `AlchemistLevelPlanner.consumableUnits`),
-and runs one task pass when the pass has nothing else to do.
+and runs a fishing pass - a task only when she cannot fish yet - when the pass has nothing else to do.
 
 ## 22. Consuming food instead of resting
 

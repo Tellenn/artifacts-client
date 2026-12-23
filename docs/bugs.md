@@ -6,6 +6,41 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-22 — The hourly API quota drained in ~20 minutes from a no-progress cook loop
+
+- **Symptom:** around 13:43 UTC every game call began failing with
+  `Rate limit exceeded: 2000 per 1 hour` (429): `/report/characters` answered
+  500, `my/characters` and `my/bank/items` were parked for 5 minutes at a time,
+  and the same happened again after each reset. Prometheus showed the
+  `my/bank` route (which folds `/my/bank` and `/my/bank/items`) at **1,896
+  successful calls in the app's first hour**, ~90% of the whole quota, while
+  every other route stayed in the tens. `api_errors` logged 228 429s that day
+  (887 all-time).
+- **Root cause:** two compounding holes.
+  1. Aerith's `ALCHEMIST_COOK` pass requested antidote materials
+     (`maple_sap`, `glowstem_leaf`) the crew cannot produce (needs
+     woodcutting 40, has 3; needs alchemy 40, has 30). `PassInterrupted` is
+     deliberately not a failure, so `JobEngine` started the next pass with no
+     delay, and the same unsolvable request came back every ~1.6 s (947 passes
+     in 25 minutes), forever.
+  2. Every one of those passes did live bank reads:
+     `CraftProgressionService.expandBankWhenNearlyFull` read `GET my/bank` for
+     the bank shape, and `RecyclingService.plan` read it again per recyclable
+     candidate. `my/bank` is "free" (no cooldown) but still counts against the
+     hourly quota, so the loop burned ~2,000 calls per hour.
+- **Fix:** `JobEngine` backs off on repeated identical interrupts: after two
+  free ones the wait doubles from 2 s up to a 1-minute cap, and any pass that
+  makes progress resets the streak. `BankService.shape()` caches the bank
+  shape (slots, expansions, next cost) for 10 minutes instead of reading it
+  per pass, and is invalidated right after an expansion purchase;
+  `RecyclingService.plan` takes the caller's local `bank.gold()` instead of
+  reading the bank.
+- **Regression tests:** `JobEngineTest` "an interrupt repeating without
+  progress backs off instead of spinning" and "a pass that makes progress
+  resets the interrupt backoff"; `BankServiceTest` "the bank shape is cached
+  instead of read on every pass" and "buying an expansion invalidates the
+  cached bank shape".
+
 ## 2026-12-22 — The miner sent one cross-layer move and got 595 every pass
 
 - **Symptom:** Tellenn (MINER, mining 30) failed a pass every ~10 minutes for
@@ -139,7 +174,7 @@ yet.
   runs one task; the food target is removed and `AlchemistCookJob` rotates
   every bank-paid recipe (`CookRotation`).
 - **Regression test:** `StarterJobsTest` "the alchemist does not gather what
-  the bank covers - one task pass instead", "the alchemist brews a bankable
+  the bank covers - one task pass when she cannot fish", "the alchemist brews a bankable
   potion and never gathers in that pass" and "the cook rotates every payable
   recipe instead of repeating the first"; `CraftPlannerTest` "a recipe the
   bank can pay ranks before one that must be acquired"; `CookRotationTest`.

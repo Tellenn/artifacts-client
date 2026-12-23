@@ -56,6 +56,21 @@ class JobEngine(
 	 */
 	internal var retryDelay: Duration = 10.minutes
 
+	/**
+	 * How many consecutive interrupts for the same reason are free before
+	 * backing off. An interrupt is normally not a failure (the next pass runs
+	 * the interrupting activity), but the same one repeating means no pass
+	 * makes progress: the wait then doubles from [interruptBackoff] up to
+	 * [interruptBackoffMax]. Any progress resets the streak.
+	 */
+	internal var interruptGrace: Int = 2
+
+	/** First wait of a repeated interrupt, doubled per extra occurrence. */
+	internal var interruptBackoff: Duration = 2.seconds
+
+	/** Ceiling of the repeated-interrupt wait. */
+	internal var interruptBackoffMax: Duration = 1.minutes
+
 	private val jobsByRole: Map<CharacterRole, CharacterJob> = jobs.associateBy { it.role }
 
 	/** Register and start a loop per roster character whose role has a job; the rest stay idle, logged. */
@@ -74,20 +89,31 @@ class JobEngine(
 	/** The loop body: one character's passes, back-to-back, with the retry policy. */
 	internal suspend fun loop(definition: CharacterDefinition, job: CharacterJob) {
 		var attempt = 1
+		// Consecutive interrupts for the same reason, and which reason: the same
+		// one repeating means no pass makes progress (a material request nobody
+		// can serve), so the loop backs off instead of spinning on the API.
+		var interruptStreak = 0
+		var lastInterrupt: String? = null
+		// A pass that did something ends the interrupt streak: the next one is new work.
+		fun progressed() {
+			attempt = 1
+			interruptStreak = 0
+			lastInterrupt = null
+		}
 		while (true) {
 			try {
 				// Priority: Manual (queued GE / merchant / gather-fight-grind orders, #10-#12) → raid → world event → group-up → the job.
 				// A raid is a committed weekly plan, so it outranks ad-hoc events.
 				if (timedStep(definition, "manual") { manualTasks?.step(definition.name) == true }) {
-					attempt = 1
+					progressed()
 					continue
 				}
 				if (timedStep(definition, "raid") { raid?.step(definition.name) == true }) {
-					attempt = 1
+					progressed()
 					continue
 				}
 				if (timedStep(definition, "event") { worldEvents?.step(definition.name) == true }) {
-					attempt = 1
+					progressed()
 					continue
 				}
 				// A live group-up makes this pass a group-up step, not the job's.
@@ -95,7 +121,7 @@ class JobEngine(
 						tracked(definition, "Je rassemble l'équipe") { groupUp?.step(definition.name) == true }
 					}
 				) {
-					attempt = 1
+					progressed()
 					continue
 				}
 				// At max level the endgame owns the pass: achievements for everyone
@@ -105,7 +131,7 @@ class JobEngine(
 						tracked(definition, "Je vise la fin de partie") { endgame?.step(definition.name) == true }
 					}
 				) {
-					attempt = 1
+					progressed()
 					continue
 				}
 				timedStep(definition, "job") {
@@ -114,17 +140,32 @@ class JobEngine(
 						true
 					}
 				}
-				attempt = 1
+				progressed()
 			} catch (interrupted: PassInterrupted) {
-				// Not a failure: the next pass runs the interrupting activity.
-				log.info(
-					"{} ({}): pass interrupted ({}) — starting the next pass.",
-					definition.name, definition.role, interrupted.reason,
-				)
+				// Not a failure: the next pass runs the interrupting activity. But
+				// when the same interrupt repeats, the next pass is stuck on it too:
+				// back off so an unservable request cannot spin the API all hour.
+				interruptStreak = if (interrupted.reason == lastInterrupt) interruptStreak + 1 else 1
+				lastInterrupt = interrupted.reason
+				val wait = interruptWait(interruptStreak)
+				if (wait > Duration.ZERO) {
+					log.info(
+						"{} ({}): pass interrupted ({}) {} times in a row with no progress, waiting {} before the next pass.",
+						definition.name, definition.role, interrupted.reason, interruptStreak, wait,
+					)
+					delay(wait)
+				} else {
+					log.info(
+						"{} ({}): pass interrupted ({}) — starting the next pass.",
+						definition.name, definition.role, interrupted.reason,
+					)
+				}
 				attempt = 1
 			} catch (cancelled: CancellationException) {
 				throw cancelled
 			} catch (failure: Exception) {
+				interruptStreak = 0
+				lastInterrupt = null
 				val wait = retryWait(failure)
 				// The front shows the precise cause instead of the idle fallback
 				// during the retry wait; the next pass's own label drops it.
@@ -137,6 +178,16 @@ class JobEngine(
 				attempt += 1
 			}
 		}
+	}
+
+	/** The wait before retrying the [streak]-th consecutive identical interrupt. */
+	private fun interruptWait(streak: Int): Duration {
+		val over = streak - interruptGrace
+		if (over <= 0) return Duration.ZERO
+		val factor = 1L shl (over - 1).coerceAtMost(20)
+		val millis = (interruptBackoff.inWholeMilliseconds * factor)
+			.coerceAtMost(interruptBackoffMax.inWholeMilliseconds)
+		return millis.milliseconds
 	}
 
 	/**

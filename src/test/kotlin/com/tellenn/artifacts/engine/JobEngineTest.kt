@@ -27,6 +27,7 @@ import org.mockito.Mockito.times
 import org.mockito.Mockito.verify
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.time.Duration.Companion.seconds
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -175,6 +176,46 @@ class JobEngineTest {
 
 		assertEquals(3, job.passes.get())
 		assertEquals(0L, currentTime, "an interrupt is not a failure: the next pass starts immediately")
+	}
+
+	@Test
+	fun `an interrupt repeating without progress backs off instead of spinning`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { throw PassInterrupted("Tellenn", "material request") }
+		val engine = JobEngine(CharacterManager(), listOf(job))
+		engine.interruptGrace = 2
+		engine.interruptBackoff = 2.seconds
+		engine.interruptBackoffMax = 8.seconds
+
+		// The loop never ends here: backgroundScope cancels it at the test's end.
+		backgroundScope.launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceTimeBy(14_000)
+		runCurrent()
+
+		// Two free interrupts, then waits of 2s, 4s and 8s: 6 passes by t=14s.
+		// An unthrottled loop would have run thousands of passes (and of API calls).
+		assertEquals(6, job.passes.get())
+	}
+
+	@Test
+	fun `a pass that makes progress resets the interrupt backoff`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			when (attempt) {
+				1, 2, 3 -> throw PassInterrupted("Tellenn", "material request") // the third waits 2s
+				4 -> Unit // progress: the streak resets
+				5 -> throw PassInterrupted("Tellenn", "material request") // free again
+				else -> throw CancellationException("stop")
+			}
+		}
+		val engine = JobEngine(CharacterManager(), listOf(job))
+		engine.interruptGrace = 2
+		engine.interruptBackoff = 2.seconds
+		engine.interruptBackoffMax = 8.seconds
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals(6, job.passes.get())
+		assertEquals(2_000L, currentTime, "only the third interrupt waited; after progress the next one is free again")
 	}
 
 	@Test

@@ -88,9 +88,10 @@ class AlchemistLevelPlanner(
 	/**
 	 * The highest fishing spot her fishing level unlocks, or null when she
 	 * cannot fish any yet. The world graph decides reachability at execution
-	 * time, like any gatherer's tile.
+	 * time, like any gatherer's tile. Also her idle fallback: with nothing to
+	 * cook or brew, she fishes instead of running a task.
 	 */
-	private suspend fun bestFishingSpot(character: Character): String? {
+	suspend fun bestFishingSpot(character: Character): String? {
 		val size = 100
 		val first = gameApi.docs.resources.getAll(skill = GatheringSkill.FISHING, page = 1, size = size)
 		val all = first.data + (2..first.pages).flatMap { page ->

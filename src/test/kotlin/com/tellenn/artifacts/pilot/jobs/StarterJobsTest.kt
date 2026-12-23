@@ -57,6 +57,7 @@ import org.mockito.Mockito.mock
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class StarterJobsTest {
 
@@ -66,6 +67,7 @@ class StarterJobsTest {
 	private var capacity = 2
 
 	private val resourceTile = tile(x = 2, y = 0, mapId = 2, name = "Work spot", skin = "resource")
+	private val fishingTile = tile(x = 6, y = 0, mapId = 4, name = "Fishing spot", skin = "resource")
 	private val workshopTile = tile(x = 10, y = 0, mapId = 3, name = "Workshop", skin = "workshop")
 	private val bankTile = tile(x = 4, y = 5, mapId = 271, name = "Bank", skin = "bank")
 
@@ -83,17 +85,20 @@ class StarterJobsTest {
 		recipe: Craft?,
 		bankStock: Map<String, Int> = emptyMap(),
 		catalog: Map<String, Item> = emptyMap(),
+		fishing: String? = null,
+		fishingDrop: String = "gudgeon",
 	): Pair<GameApi, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var moves = 0
 		var harvested = 0
+		var position: GameMap? = null
 
 		/** What the scripted character holds in its bag at this point of the flow. */
 		var carrying: List<InventorySlot> = emptyList()
-		val moveTargets = if (recipe != null) {
-			listOf(resourceTile, workshopTile, bankTile)
-		} else {
-			listOf(resourceTile, bankTile)
+		val moveTargets = when {
+			recipe != null -> listOf(resourceTile, workshopTile, bankTile)
+			fishing != null -> listOf(fishingTile, bankTile)
+			else -> listOf(resourceTile, bankTile)
 		}
 		val productItem = product?.let { code ->
 			Item(
@@ -132,6 +137,7 @@ class StarterJobsTest {
 				path == "my/$name/action/move" -> {
 					val target = moveTargets[moves]
 					moves++
+					position = target
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(MoveActionData.serializer()),
@@ -149,15 +155,16 @@ class StarterJobsTest {
 
 				path == "my/$name/action/gathering" -> {
 					harvested++
-					carrying = (0 until harvested).map { InventorySlot(slot = it, code = drop, quantity = 1) }
+					val gathered = if (position == fishingTile) fishingDrop else drop
+					carrying = (0 until harvested).map { InventorySlot(slot = it, code = gathered, quantity = 1) }
 					respond(
 						json.encodeToString(
 							GameEnvelope.serializer(SkillActionData.serializer()),
 							GameEnvelope(
 								SkillActionData(
 									cooldown = cooldown(),
-									details = SkillDetails(xp = 1, items = listOf(Drop(code = drop, quantity = 1))),
-									character = at(resourceTile, kepo(name, carrying)),
+									details = SkillDetails(xp = 1, items = listOf(Drop(code = gathered, quantity = 1))),
+									character = at(position ?: resourceTile, kepo(name, carrying)),
 								),
 							),
 						),
@@ -222,6 +229,13 @@ class StarterJobsTest {
 						json.encodeToString(
 							DataPage.serializer(GameMap.serializer()),
 							DataPage(data = listOf(resourceTile), total = 1, page = 1, size = 100, pages = 1),
+						),
+					)
+
+					fishing != null && request.url.parameters["content_code"] == fishing -> respond(
+						json.encodeToString(
+							DataPage.serializer(GameMap.serializer()),
+							DataPage(data = listOf(fishingTile), total = 1, page = 1, size = 100, pages = 1),
 						),
 					)
 
@@ -486,7 +500,7 @@ class StarterJobsTest {
 	}
 
 	@Test
-	fun `the alchemist does not gather what the bank covers - one task pass instead`() = runTest {
+	fun `the alchemist does not gather what the bank covers - one task pass when she cannot fish`() = runTest {
 		val (gameApi, requests) = script(
 			name = "Aerith",
 			resource = "sunflower_field",
@@ -531,6 +545,59 @@ class StarterJobsTest {
 		)
 		assertEquals(listOf("Aerith"), tasks, "a blocked pass runs one task instead")
 		assertEquals("Stock de sunflower suffisant - je fais une tâche", labels.last())
+	}
+
+	@Test
+	fun `the alchemist fishes instead of running a task when nothing else needs her`() = runTest {
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = mapOf("sunflower" to 7000),
+			catalog = mapOf("cooked_gudgeon" to food("cooked_gudgeon", "gudgeon")),
+			fishing = "gudgeon_spot",
+		)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+		)
+		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith, mapOf("sunflower" to 7000))
+		doReturn(0).`when`(planner).consumableUnits(aerith, "sunflower")
+		doReturn("gudgeon_spot").`when`(planner).bestFishingSpot(aerith)
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val tasks = mutableListOf<String>()
+		val labels = mutableListOf<String>()
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			// The bank holds no cooking ingredient: the ladder gives up.
+			MaterialCrafter { _, _, _ -> null },
+			CraftService(gameApi),
+			planner,
+			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { tasks += it.name; it },
+		)
+
+		job.pass("Aerith", PassObjective { labels += it })
+
+		assertEquals(emptyList(), tasks, "a fishable pass never falls back to a task")
+		assertEquals(
+			1,
+			requests.count { it.first.endsWith("/action/gathering") },
+			"the fishing pass gathers at her best spot (one gather fills the 2-slot bag)",
+		)
+		assertTrue(
+			labels.contains("Stock de sunflower suffisant - je pêche à gudgeon_spot"),
+			"the fallback announces the fishing pass, not a task",
+		)
 	}
 
 	@Test

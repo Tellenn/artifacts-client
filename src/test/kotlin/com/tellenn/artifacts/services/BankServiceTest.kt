@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
+import com.tellenn.artifacts.api.model.bank.Bank
 import com.tellenn.artifacts.api.model.bank.BankExpansionActionData
 import com.tellenn.artifacts.api.model.bank.BankExtension
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
@@ -25,6 +26,11 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -99,6 +105,13 @@ class BankServiceTest {
 								character = sampleCharacter(name = "Kepo", inventory = emptyList(), gold = 0),
 							),
 						),
+					),
+				)
+
+				"my/bank" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Bank.serializer()),
+						GameEnvelope(Bank(slots = 40, expansions = 0, nextExpansionCost = 100, gold = 500)),
 					),
 				)
 
@@ -266,6 +279,42 @@ class BankServiceTest {
 
 		assertEquals(mapOf("copper_bar" to 6, "copper" to 30), contents)
 		assertEquals(listOf(1, 2), requests, "both pages must be read, in order")
+	}
+
+	/** A clock a test can move. */
+	private class MutableClock(var now: Instant) : Clock() {
+		override fun getZone(): ZoneId = ZoneOffset.UTC
+
+		override fun withZone(zone: ZoneId): Clock = this
+
+		override fun instant(): Instant = now
+	}
+
+	@Test
+	fun `the bank shape is cached instead of read on every pass`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val clock = MutableClock(Instant.parse("2026-12-22T10:00:00Z"))
+		val service = BankService(gameApi, RecordingBankState(), clock = clock)
+
+		val first = service.shape()
+		assertEquals(first, service.shape())
+		assertEquals(1, requests.count { it.second == "my/bank" }, "a second pass must not re-read the bank shape")
+
+		clock.now = clock.now.plus(Duration.ofMinutes(11))
+		service.shape()
+		assertEquals(2, requests.count { it.second == "my/bank" }, "past the TTL the shape is re-read once")
+	}
+
+	@Test
+	fun `buying an expansion invalidates the cached bank shape`() = runTest {
+		val (gameApi, requests) = gameApi()
+		val service = BankService(gameApi, RecordingBankState())
+		service.shape()
+
+		service.buyExpansion(sampleCharacter(name = "Kepo"), 500)
+
+		service.shape()
+		assertEquals(2, requests.count { it.second == "my/bank" }, "the purchase changed the slots and the next cost")
 	}
 
 	/** A [BankState] recording what [BankService] tells it; resync can be made to fail. */

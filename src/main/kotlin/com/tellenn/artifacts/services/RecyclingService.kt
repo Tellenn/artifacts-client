@@ -36,14 +36,18 @@ class RecyclingService(
 	 * rounds away for small recipes, so an enhanced recycle that returns the
 	 * same count as the free one is never paid for. Otherwise enhanced wins
 	 * whenever the bank (plus carried gold) can afford it.
+	 *
+	 * [bankGold] is the caller's local bank state, not a live read: planning ran
+	 * on every recyclable candidate of every pass, and one `GET my/bank` per
+	 * plan drained the hourly quota (docs/bugs.md).
 	 */
-	suspend fun plan(character: Character, itemCode: String, quantity: Int): RecyclePlan? {
+	suspend fun plan(character: Character, itemCode: String, quantity: Int, bankGold: Int): RecyclePlan? {
 		val item = gameApi.docs.items.get(itemCode)
 		if (!item.recyclable) return null
 		val units = item.craft?.items?.sumOf { it.quantity } ?: 0
 		val cost = units * quantity * goldPerIngredient(item.level)
 		val worthIt = cost > 0 && enhancedRecovery(units) > normalRecovery(units) &&
-			gameApi.docs.account.bank().gold + character.gold >= cost
+			bankGold + character.gold >= cost
 		return RecyclePlan(goldForEnhanced = cost.takeIf { worthIt })
 	}
 

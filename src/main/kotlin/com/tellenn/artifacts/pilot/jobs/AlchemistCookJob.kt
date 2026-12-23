@@ -36,8 +36,9 @@ import org.springframework.stereotype.Service
  *     skill;
  *  3. otherwise the starter pass serves queued material chunks. It only
  *     harvests the sunflower field when the bank cannot cover what her
- *     craftable recipes consume; a pass with nothing else to do runs one task
- *     instead of harvesting.
+ *     craftable recipes consume; a pass with nothing else to do runs a
+ *     fishing pass at the best spot she unlocks, and only does one task when
+ *     she cannot fish yet.
  *
  * A landed brew or cook ends the pass; a pending material shortfall falls
  * through to the starter pass, which serves the queued chunks first.
@@ -101,8 +102,10 @@ class AlchemistCookJob(
 	/**
 	 * The last resort: the starter pass (chunks, hunt rule, bank refinement)
 	 * with its raw harvest allowed only when the bank cannot cover what her
-	 * craftable recipes consume. When that pass does nothing, one task pass
-	 * runs instead of harvesting or idling.
+	 * craftable recipes consume. When that pass does nothing, a fishing pass
+	 * at the best spot she unlocks runs instead of harvesting or idling -
+	 * fishing is one of her trades and its catch feeds her recipes. A task
+	 * runs only when she cannot fish yet.
 	 */
 	private suspend fun starterOrTask(
 		name: String,
@@ -112,6 +115,12 @@ class AlchemistCookJob(
 	) {
 		val mayGather = levelPlanner.consumableUnits(character, STARTER_ITEM) > (bankStock[STARTER_ITEM] ?: 0)
 		if (work.pass(name, SPEC, objective, gatherDefault = mayGather)) return
+		val spot = levelPlanner.bestFishingSpot(character)
+		if (spot != null) {
+			objective.say("Stock de $STARTER_ITEM suffisant - je pêche à $spot")
+			work.pass(name, fishingSpec(spot), objective)
+			return
+		}
 		objective.say("Stock de $STARTER_ITEM suffisant - je fais une tâche")
 		hunt.work(gameApi.docs.characters.get(name))
 	}

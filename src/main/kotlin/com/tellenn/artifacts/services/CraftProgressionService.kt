@@ -139,23 +139,24 @@ class CraftProgressionService(
 	 * still runs. Returns the post-purchase character, or [crafter] untouched.
 	 */
 	private suspend fun expandBankWhenNearlyFull(crafter: Character): Character {
-		val details = bank.details()
+		val shape = bank.shape()
 		val occupied = bank.contents().values.count { it > 0 }
-		val free = details.slots - occupied
+		val free = shape.slots - occupied
 		if (free >= BANK_FREE_SLOTS) return crafter
-		if (details.gold < details.nextExpansionCost) {
+		val gold = bank.gold()
+		if (gold < shape.nextExpansionCost) {
 			log.info(
 				"{}: the bank has {} free slot(s) but {} gold < {} for the next expansion — skipping.",
-				crafter.name, free, details.gold, details.nextExpansionCost,
+				crafter.name, free, gold, shape.nextExpansionCost,
 			)
 			return crafter
 		}
 		log.info(
 			"{}: the bank has {} free slot(s) — buying an expansion for {} gold.",
-			crafter.name, free, details.nextExpansionCost,
+			crafter.name, free, shape.nextExpansionCost,
 		)
 		val atBank = movement.moveToNearest(crafter, MapContentType.BANK)
-		return bank.buyExpansion(atBank, details.nextExpansionCost)
+		return bank.buyExpansion(atBank, shape.nextExpansionCost)
 	}
 
 	/**
@@ -213,7 +214,7 @@ class CraftProgressionService(
 	private suspend fun recycleAtWorkshop(character: Character, code: String, quantity: Int, recipe: Craft): Character {
 		var current = movement.moveToNearest(character, MapContentType.BANK)
 		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
-		val plan = recycling.plan(current, code, quantity)
+		val plan = recycling.plan(current, code, quantity, bankGold = bank.gold())
 		plan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
 		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
 		current = recycling.recycle(current, code, quantity, enhanced = plan?.enhanced ?: false)

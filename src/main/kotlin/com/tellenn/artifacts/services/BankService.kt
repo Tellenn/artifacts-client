@@ -3,13 +3,15 @@ package com.tellenn.artifacts.services
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.MISSING_ITEMS_STATUS
-import com.tellenn.artifacts.api.model.bank.Bank
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.bank.BankState
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 
 /**
  * The bank no longer holds the stock a [BankService.withdraw] asked for: a
@@ -26,6 +28,13 @@ class BankStockShortfall(
 		requested.joinToString { "${it.quantity} ×\"${it.code}\"" } +
 		" (${cause.message})",
 	cause,
+)
+
+/** The bank's slowly-changing shape: capacity, expansions and the next expansion's price. */
+data class BankShape(
+	val slots: Int,
+	val expansions: Int,
+	val nextExpansionCost: Int,
 )
 
 /**
@@ -52,9 +61,24 @@ class BankService(
 	private val gameApi: GameApi,
 	private val state: BankState,
 	private val catalog: ConsumableCatalog = ConsumableCatalog.Empty,
+	private val clock: Clock = Clock.systemUTC(),
 ) {
 
 	private val log = LoggerFactory.getLogger(BankService::class.java)
+
+	/**
+	 * How long a live bank-shape read stays fresh. Slots, expansions and the
+	 * next cost only change when an expansion is bought ([buyExpansion]
+	 * invalidates this right after), so reading them on every pass is pure
+	 * quota burn (see docs/bugs.md).
+	 */
+	internal var shapeTtl: Duration = Duration.ofMinutes(10)
+
+	/** One `GET my/bank` answer, kept for [shapeTtl]. */
+	private data class CachedShape(val at: Instant, val shape: BankShape)
+
+	@Volatile
+	private var cachedShape: CachedShape? = null
 
 	/**
 	 * Everything currently in the account bank, as item code → total
@@ -65,8 +89,19 @@ class BankService(
 	/** The account bank's gold balance, answered from the local bank state. */
 	suspend fun gold(): Int = state.gold()
 
-	/** The account bank's live capacity, expansions and gold (a free read, no bank tile needed). */
-	suspend fun details(): Bank = gameApi.docs.account.bank()
+	/**
+	 * The account bank's capacity, expansions and next expansion cost,
+	 * answered from a short-lived cache: a live read only happens on the first
+	 * call, after [shapeTtl], or after an expansion was bought.
+	 */
+	suspend fun shape(): BankShape {
+		val now = clock.instant()
+		cachedShape?.let { if (Duration.between(it.at, now) < shapeTtl) return it.shape }
+		val bank = gameApi.docs.account.bank()
+		val shape = BankShape(bank.slots, bank.expansions, bank.nextExpansionCost)
+		cachedShape = CachedShape(now, shape)
+		return shape
+	}
 
 	/**
 	 * Buy the next bank expansion (20 slots): withdraw its [price] from the
@@ -77,6 +112,8 @@ class BankService(
 	suspend fun buyExpansion(character: Character, price: Int): Character {
 		var current = withdrawGold(character, price)
 		val bought = guarded { gameApi.actions.bank.buyExpansion(current.name) }
+		// The purchase changed the slots and the next cost: the cached shape is stale.
+		cachedShape = null
 		current = bought.character
 		log.info("{} bought a bank expansion for {} gold.", current.name, bought.transaction.price)
 		return current
