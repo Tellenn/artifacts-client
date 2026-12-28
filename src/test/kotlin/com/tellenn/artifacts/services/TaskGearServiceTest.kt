@@ -2,10 +2,12 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.EquipActionData
 import com.tellenn.artifacts.api.model.action.MoveActionData
+import com.tellenn.artifacts.api.model.action.RestActionData
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.EquipmentItem
@@ -28,10 +30,12 @@ import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 class TaskGearServiceTest {
@@ -45,14 +49,22 @@ class TaskGearServiceTest {
 
 	private val chicken = monster(hp = 10, attackFire = 1)
 
-	/** A [GameApi] scripting the gear flow: bank stock, item catalog, the bank tile and actions. */
+	/**
+	 * A [GameApi] scripting the gear flow: bank stock, item catalog, the bank
+	 * tile and actions. A rest heals [character] to full (the recovery's
+	 * visible action — no food is ever carried here), and the first
+	 * [equipRefusals] equip calls are answered with the game's 483 unequip
+	 * refusal instead of succeeding.
+	 */
 	private fun script(
 		stock: Map<String, Int>,
 		items: Map<String, Item>,
 		character: Character,
 		monster: Monster = chicken,
+		equipRefusals: Int = 0,
 	): Pair<TaskGearService, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
+		var equipsRefused = 0
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			val body = (request.body as? TextContent)?.text
@@ -98,6 +110,17 @@ class TaskGearServiceTest {
 					),
 				)
 
+				path == "my/Cloud/action/rest" -> respond(
+					envelope(
+						RestActionData.serializer(),
+						RestActionData(
+							cooldown(),
+							hpRestored = character.maxHp - character.hp,
+							character = character.copy(hp = character.maxHp),
+						),
+					),
+				)
+
 				path == "my/Cloud/action/bank/withdraw/item" -> respond(
 					envelope(
 						BankItemActionData.serializer(),
@@ -105,25 +128,33 @@ class TaskGearServiceTest {
 					),
 				)
 
-				path == "my/Cloud/action/equip" -> respond(
-					envelope(
-						EquipActionData.serializer(),
-						EquipActionData(
-							cooldown(),
-							items = emptyList(),
-							character = character.copy(
-								// the replaced gear lands in the inventory, so banking follows
-								inventory = listOf(
-									character.weaponSlot,
-									character.helmetSlot,
-									character.bodyArmorSlot,
-								).filter { it.isNotBlank() }.mapIndexed { index, code ->
-									InventorySlot(slot = index, code = code, quantity = 1)
-								},
+				path == "my/Cloud/action/equip" -> if (equipsRefused < equipRefusals) {
+					equipsRefused += 1
+					respond(
+						"""{"error":{"code":483,"message":"The character does not have enough HP to unequip this item."}}""",
+						HttpStatusCode(483, "Not enough HP"),
+					)
+				} else {
+					respond(
+						envelope(
+							EquipActionData.serializer(),
+							EquipActionData(
+								cooldown(),
+								items = emptyList(),
+								character = character.copy(
+									// the replaced gear lands in the inventory, so banking follows
+									inventory = listOf(
+										character.weaponSlot,
+										character.helmetSlot,
+										character.bodyArmorSlot,
+									).filter { it.isNotBlank() }.mapIndexed { index, code ->
+										InventorySlot(slot = index, code = code, quantity = 1)
+									},
+								),
 							),
 						),
-					),
-				)
+					)
+				}
 
 				path == "my/Cloud/action/bank/deposit/item" -> respond(
 					envelope(
@@ -139,7 +170,7 @@ class TaskGearServiceTest {
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
 		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
-		val service = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi))
+		val service = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi), CombatService(gameApi))
 		return service to requests
 	}
 
@@ -173,6 +204,122 @@ class TaskGearServiceTest {
 		assertEquals("""[{"code":"wise_hat","quantity":1}]""", requests.first { it.first.endsWith("withdraw/item") }.second)
 		assertEquals("""[{"code":"wise_hat","slot":"helmet"}]""", requests.first { it.first.endsWith("/equip") }.second)
 		assertEquals("Cloud", after.name)
+	}
+
+	@Test
+	fun `a wounded character is recovered to full before the gear swap bank trip`() = runTest {
+		val wounded = cloud.copy(helmetSlot = "cap", hp = 40, maxHp = 100)
+		val items = mapOf(
+			"wise_hat" to gear("wise_hat", "helmet", effects = listOf(SimpleEffect("wisdom", 3, "Wise."))),
+			"cap" to gear("cap", "helmet"),
+		)
+		val (service, requests) = script(stock = mapOf("wise_hat" to 1), items = items, character = wounded)
+
+		service.equipWisdomGear(wounded)
+
+		// The recovery (a rest: the wounded fixture carries no food) must come
+		// before the bank trip, so the unequip the swap implies can never be
+		// refused for missing HP.
+		assertEquals(
+			listOf(
+				"my/bank/items",
+				"items/wise_hat",
+				"items/cap",
+				"my/Cloud/action/rest",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/withdraw/item",
+				"my/Cloud/action/equip",
+				"my/Cloud/action/bank/deposit/item",
+			),
+			requests.map { it.first },
+		)
+	}
+
+	@Test
+	fun `a full-HP character gears up without any recovery call`() = runTest {
+		val items = mapOf(
+			"wise_hat" to gear("wise_hat", "helmet", effects = listOf(SimpleEffect("wisdom", 3, "Wise."))),
+			"cap" to gear("cap", "helmet"),
+		)
+		val dressed = cloud.copy(helmetSlot = "cap")
+		val (service, requests) = script(stock = mapOf("wise_hat" to 1), items = items, character = dressed)
+
+		service.equipWisdomGear(dressed)
+
+		assertTrue(
+			requests.none { it.first.endsWith("/action/rest") || it.first.endsWith("/action/use") },
+			"nothing to recover at full HP: no eat, no rest",
+		)
+		assertEquals(1, requests.count { it.first.endsWith("/equip") }, "the equip itself proceeds as before")
+	}
+
+	@Test
+	fun `a wounded character with nothing to equip does not recover either`() = runTest {
+		val wounded = cloud.copy(hp = 40, maxHp = 100)
+		val (service, requests) = script(stock = emptyMap(), items = emptyMap(), character = wounded)
+
+		val after = service.equipWisdomGear(wounded)
+
+		assertEquals(listOf("my/bank/items"), requests.map { it.first }, "no gear change: no rest, no bank trip")
+		assertEquals(wounded, after)
+	}
+
+	@Test
+	fun `an equip refused for missing HP is recovered and retried once`() = runTest {
+		val items = mapOf(
+			"wise_hat" to gear("wise_hat", "helmet", effects = listOf(SimpleEffect("wisdom", 3, "Wise."))),
+			"cap" to gear("cap", "helmet"),
+		)
+		// The snapshot the pass carries is at full HP (so no pre-trip
+		// recovery), but the snapshots the bank trip returns are wounded —
+		// the game then refuses the equip, and the defensive path must
+		// recover from the wounded snapshot and retry.
+		val (service, requests) = script(
+			stock = mapOf("wise_hat" to 1),
+			items = items,
+			character = cloud.copy(helmetSlot = "cap", hp = 40, maxHp = 100),
+			equipRefusals = 1,
+		)
+
+		val after = service.equipWisdomGear(cloud.copy(helmetSlot = "cap"))
+
+		val paths = requests.map { it.first }
+		assertEquals(2, paths.count { it.endsWith("/equip") }, "the refused equip plus its one retry")
+		assertEquals(1, paths.count { it.endsWith("/action/rest") }, "exactly one recovery, between the two equips")
+		assertTrue(
+			paths.indexOfFirst { it.endsWith("/equip") } < paths.indexOfFirst { it.endsWith("/action/rest") } &&
+				paths.indexOfFirst { it.endsWith("/action/rest") } < paths.indexOfLast { it.endsWith("/equip") },
+			"the recovery sits between the refusal and the retry",
+		)
+		// The retried equip's snapshot is the one the trip ends with: the
+		// replaced cap it left in the bag is what gets banked.
+		assertEquals("""[{"code":"cap","quantity":1}]""", requests.first { it.first.endsWith("deposit/item") }.second)
+		assertEquals("Cloud", after.name)
+	}
+
+	@Test
+	fun `an equip refused for missing HP twice in a row fails the pass`() = runTest {
+		val items = mapOf(
+			"wise_hat" to gear("wise_hat", "helmet", effects = listOf(SimpleEffect("wisdom", 3, "Wise."))),
+			"cap" to gear("cap", "helmet"),
+		)
+		val (service, requests) = script(
+			stock = mapOf("wise_hat" to 1),
+			items = items,
+			character = cloud.copy(helmetSlot = "cap", hp = 40, maxHp = 100),
+			equipRefusals = 2,
+		)
+
+		val failure = assertFailsWith<GameApiException> {
+			service.equipWisdomGear(cloud.copy(helmetSlot = "cap"))
+		}
+
+		assertEquals(483, failure.statusCode, "the second refusal propagates instead of looping")
+		val paths = requests.map { it.first }
+		assertEquals(2, paths.count { it.endsWith("/equip") }, "one retry only, never a loop")
+		assertEquals(1, paths.count { it.endsWith("/action/rest") }, "one recovery between the two refusals")
+		assertTrue(paths.none { it.endsWith("deposit/item") }, "a failed swap banks nothing")
 	}
 
 	@Test

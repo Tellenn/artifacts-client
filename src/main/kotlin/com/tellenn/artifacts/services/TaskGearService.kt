@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.action.EquipRequest
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
@@ -54,7 +55,10 @@ val ItemSlot.wireName: String
  *
  * **High-level: it never calls the game action API itself** — only
  * [MovementService], [BankService], [EquipmentService] (equip/unequip and
- * catalog reads) and the simulator stack for the fighter's decision.
+ * catalog reads), [CombatService] (healing to full before a swap: the game
+ * refuses — 483 — to let a character whose HP sits at or below what a worn
+ * HP-granting piece grants unequip it) and the simulator stack for the
+ * fighter's decision.
  */
 @Service
 class TaskGearService(
@@ -62,6 +66,11 @@ class TaskGearService(
 	private val movement: MovementService,
 	private val bank: BankService,
 	private val equipment: EquipmentService,
+	/**
+	 * Healing before a swap. Defaulted over the shared [gameApi] so manual
+	 * constructions stay as they are; Spring injects the real bean.
+	 */
+	private val combat: CombatService = CombatService(gameApi),
 ) {
 
 	private val log = LoggerFactory.getLogger(TaskGearService::class.java)
@@ -192,7 +201,14 @@ class TaskGearService(
 		return choice
 	}
 
-	/** Walk the chosen gear through one bank trip: withdraw, one equip call, bank the replaced pieces. */
+	/**
+	 * Walk the chosen gear through one bank trip: heal to full first when
+	 * wounded (unequipping HP-granting gear is refused — 483 — while current
+	 * HP is at or below what that gear grants), withdraw, one equip call —
+	 * a 483 that still slips through, say a snapshot that went stale
+	 * mid-trip, gets one recovery and one retry — then bank the replaced
+	 * pieces. An empty choice does nothing at all, recovering included.
+	 */
 	private suspend fun equipChoice(character: Character, choice: Map<ItemSlot, String>): Character {
 		if (choice.isEmpty()) return character
 		log.info(
@@ -200,12 +216,28 @@ class TaskGearService(
 			character.name,
 			choice.entries.joinToString { "${it.key.wireName} = ${it.value}" },
 		)
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		// The heal comes before the bank trip: a wounded character may be
+		// unable to legally take off what it wears, and failing the equip
+		// after the withdrawal strands the trip (the pass would bank the
+		// withdrawn piece, withdraw it again, and fail forever).
+		var current = if (character.hp < character.maxHp) combat.recover(character) else character
+		current = movement.moveToNearest(current, MapContentType.BANK)
 		current = bank.withdraw(
 			current,
 			choice.values.groupingBy { it }.eachCount().map { (code, quantity) -> SimpleItem(code, quantity) },
 		)
-		current = equipment.equip(current, choice.map { (slot, code) -> EquipRequest(code, slot) })
+		val equips = choice.map { (slot, code) -> EquipRequest(code, slot) }
+		current = try {
+			equipment.equip(current, equips)
+		} catch (refused: GameApiException) {
+			if (refused.statusCode != NOT_ENOUGH_HP_STATUS) throw refused
+			log.warn(
+				"{} cannot equip yet ({}): recovering and retrying once.",
+				current.name, refused.error?.message ?: refused.message,
+			)
+			current = combat.recover(current)
+			equipment.equip(current, equips)
+		}
 		return bank.depositAll(current)
 	}
 
@@ -228,3 +260,6 @@ class TaskGearService(
 		private const val SIM_BATTLES = 30
 	}
 }
+
+/** The game's "not enough HP to unequip" status: taking off HP-granting gear would drop the character to ≤ 0 HP. */
+private const val NOT_ENOUGH_HP_STATUS = 483
