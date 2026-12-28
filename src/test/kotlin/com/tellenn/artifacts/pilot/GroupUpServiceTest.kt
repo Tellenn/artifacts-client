@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.model.action.MoveActionData
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
@@ -26,6 +27,7 @@ import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
+import com.tellenn.artifacts.services.GroupFightRole
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.PassthroughBankState
@@ -37,6 +39,10 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import org.mockito.ArgumentMatchers.any
+import org.mockito.ArgumentMatchers.anyString
+import org.mockito.Mockito.doAnswer
+import org.mockito.Mockito.mock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -66,19 +72,48 @@ class GroupUpServiceTest {
 
 	private lateinit var interrupts: InterruptFlag
 
-	private fun script(): Triple<GroupUpService, InterCharacterBus, MutableList<Pair<String, String?>>> {
+	/** The group-fight role each participant was dressed for (strandAtBank mock). */
+	private val dressedAs = mutableMapOf<String, GroupFightRole>()
+
+	/** A non-null stand-in for Mockito's `any()` matcher on a Kotlin non-null parameter. */
+	private fun <T> anyValue(): T = any() as T
+
+	/** Where a bank-tripping equip leaves a participant: the bank map, off the boss tile. */
+	private fun atBank(name: String) = sampleCharacter(name = name, x = 4, y = 5, mapId = 271)
+
+	/**
+	 * The scripted crew rendezvous. [strandAtBank] replaces the real gearing
+	 * with a mock that parks every participant at the bank — the 2026-12-08
+	 * scenario — and makes the live snapshots follow, so the leader's
+	 * verification sees the truth (bugs.md). The mock also records the
+	 * group-fight role each participant was dressed for.
+	 */
+	private suspend fun script(strandAtBank: Boolean = false): Triple<GroupUpService, InterCharacterBus, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
+		val parkedAtBank = mutableSetOf<String>()
+		dressedAs.clear()
+		val gear = if (strandAtBank) mock(TaskGearService::class.java).also { mocked ->
+			doAnswer { invocation ->
+				val character = invocation.getArgument<Character>(0)
+				dressedAs[character.name] = invocation.getArgument(2)
+				parkedAtBank += character.name
+				atBank(character.name)
+			}.`when`(mocked).equipGroupFightGear(anyValue(), anyString(), anyValue())
+		} else {
+			null
+		}
+		val live: (String) -> Character = { name -> if (name in parkedAtBank) atBank(name) else onTile(name) }
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			val body = (request.body as? TextContent)?.text
 			requests += path to body
 			when {
 				path == "my/characters" -> respond(
-					envelope(ListSerializer(Character.serializer()), CharacterRoster.all.map { onTile(it.name) }),
+					envelope(ListSerializer(Character.serializer()), CharacterRoster.all.map { live(it.name) }),
 				)
 
 				path.startsWith("characters/") -> respond(
-					envelope(Character.serializer(), onTile(path.removePrefix("characters/"))),
+					envelope(Character.serializer(), live(path.removePrefix("characters/"))),
 				)
 
 				path == "maps/id/7" -> respond(envelope(GameMap.serializer(), bossTile))
@@ -133,6 +168,22 @@ class GroupUpServiceTest {
 					),
 				)
 
+				path.startsWith("my/") && path.endsWith("/action/move") -> {
+					val name = path.removePrefix("my/").removeSuffix("/action/move")
+					parkedAtBank -= name
+					respond(
+						envelope(
+							MoveActionData.serializer(),
+							MoveActionData(
+								cooldown = cooldown(),
+								destination = bossTile,
+								path = emptyList(),
+								character = onTile(name),
+							),
+						),
+					)
+				}
+
 				else -> error("unexpected path: $path")
 			}
 		}
@@ -144,7 +195,7 @@ class GroupUpServiceTest {
 		val service = GroupUpService(
 			gameApi,
 			movement,
-			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
+			gear ?: TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			bus,
 			interrupts,
 		)
@@ -199,6 +250,44 @@ class GroupUpServiceTest {
 		val fight = requests.single { it.first == "my/Cloud/action/fight" }
 		assertEquals("""{"participants":["Renoir","Kepo"]}""", fight.second)
 		assertNull(bus.groupUpCall(), "the call clears after the fight")
+	}
+
+	@Test
+	fun `a participant left at the bank by gearing travels back before ready`() = runTest {
+		val (groupUp, bus, requests) = script(strandAtBank = true)
+		bus.call()
+
+		assertTrue(groupUp.step("Renoir"))
+		val call = bus.groupUpCall()!!
+		assertTrue("Renoir" in call.ready, "ready is marked once actually back on the tile")
+		assertTrue(
+			requests.any { it.first == "my/Renoir/action/move" },
+			"the gear trip's return leg happened before ready",
+		)
+
+		// The rendezvous completes: the leader is not left waiting on a
+		// participant the bank stranded (the call used to expire instead).
+		groupUp.step("Kepo")
+		groupUp.step("Cloud")
+		assertEquals(GroupUpState.READY, bus.groupUpCall()?.state)
+		groupUp.step("Cloud")
+
+		requests.single { it.first == "my/Cloud/action/fight" }
+		assertNull(bus.groupUpCall(), "the call clears after the fight")
+	}
+
+	@Test
+	fun `the rendezvous dresses the leader as tank and the helpers as strikers`() = runTest {
+		val (groupUp, bus, _) = script(strandAtBank = true)
+		bus.call()
+
+		groupUp.step("Renoir")
+		groupUp.step("Kepo")
+		groupUp.step("Cloud")
+
+		assertEquals(GroupFightRole.TANK, dressedAs["Cloud"], "the fighter leads and takes the hits")
+		assertEquals(GroupFightRole.STRIKER, dressedAs["Renoir"])
+		assertEquals(GroupFightRole.STRIKER, dressedAs["Kepo"])
 	}
 
 	@Test

@@ -354,7 +354,9 @@ class RaidService(
 			return
 		}
 		// Equipping trips to the bank: come back to the raid map afterwards.
-		val geared = gear.equipCombatGear(there)
+		// The group-fight doctrine dresses the trio by role: the leader (the
+		// fighter) tanks, the two helpers strike.
+		val geared = gear.equipGroupFightGear(there, plan.boss.code, groupFightRoleOf(name))
 		val stocked = equipRaidPotions(geared, plan.potions[name].orEmpty())
 		val back = movement.travelTo(stocked, plan.target)
 		if (!onTile(back, plan.target)) {

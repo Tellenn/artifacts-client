@@ -6,6 +6,27 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-28 — A group-up left a participant marked ready at the bank, so the leader waited forever
+
+- **Symptom:** a group-up call never fought: the leader kept waiting for a
+  participant that never came back to the boss tile, and the call expired
+  after its 30-minute TTL (first captured 2026-12-08, then OPEN).
+- **Root cause:** `GroupUpService.prepare` calls
+  `TaskGearService.equipFightGear`, which (when the bank holds an upgrade)
+  travels to the nearest bank to withdraw, equip and deposit — and ends the
+  trip there. Ready was then marked without re-traveling to the call tile,
+  and the leader's map verification could never pass.
+- **Fix:** `prepare` returns with `MovementService.moveTo` after gearing and
+  marks ready only once actually back on the call tile. `moveTo`, not the
+  raid's `travelTo`: a bank on the boss's own map is the same-map case, where
+  `travelTo`'s planner sees "already there" and stays put. A return leg still
+  mid-way just retries on the participant's next pass.
+- **Regression test:** `GroupUpServiceTest` "a participant left at the bank
+  by gearing travels back before ready" — gearing parks the participant at
+  the bank and the live snapshots follow, so the leader's verification sees
+  the truth: the old code never walked back (no move request) and never
+  fought.
+
 ## 2026-12-28 — The crafter stuck for days in a 483 equip-refusal loop at 1/540 HP
 
 - **Symptom:** Renoir (CRAFTER) had been idle for 5 days at 1/540 HP. Every
@@ -752,19 +773,6 @@ yet.
   `CharacterMultiFightResult.characterName`.
 - **Regression test:** `GameApiRealPayloadTest` "fight action payload decodes
   character_name".
-
-## 2026-12-08 — OPEN: group-up marks a character ready while it is still at the bank
-
-- **Symptom:** a group-up call never fights: the leader keeps waiting for a
-  participant that never comes back to the boss tile, and the call expires
-  after 30 minutes.
-- **Root cause:** `GroupUpService.prepare` calls
-  `TaskGearService.equipFightGear`, which (when the bank holds an upgrade)
-  travels to the nearest bank to withdraw, equip and deposit — and leaves the
-  character there. Ready is then marked without re-traveling to the call tile.
-- **Fix:** none yet — re-travel to the call tile after gearing (the raid
-  preparation in `RaidService.prepare` already does this).
-- **Regression test:** none yet (pending the fix).
 
 ## 2026-12-07 — Flaky task test: the sim gate's concurrent fetches raced
 

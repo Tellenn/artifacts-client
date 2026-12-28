@@ -113,7 +113,9 @@ class RaidServiceTest {
 					),
 				)
 
-				path == "my/Cloud/action/bank/withdraw/item" -> respond(
+				path == "monsters/raid_boss" -> respond(envelope(Monster.serializer(), boss()))
+
+			path == "my/Cloud/action/bank/withdraw/item" -> respond(
 					envelope(
 						BankItemActionData.serializer(),
 						BankItemActionData(

@@ -20,6 +20,9 @@ object GearScoring {
 		"hp", "haste", "critical_strike",
 	)
 
+	/** The stat effect codes the tank's kit is scored on. */
+	val TANK_EFFECTS = setOf("res_fire", "res_earth", "res_water", "res_air", "hp", "threat")
+
 	/** An item's total wisdom. */
 	fun wisdom(item: Item): Int =
 		item.effects.filter { it.code == "wisdom" }.sumOf { it.value }
@@ -57,6 +60,42 @@ object GearScoring {
 		val expectedCritMultiplier = 1.0 + crit * 0.5 / 100.0
 		return (damage * expectedCritMultiplier).roundToInt() + flat
 	}
+
+	/**
+	 * An item's tank value **against [monster]** (the group-fight doctrine,
+	 * [GroupFightRole.TANK]): HP and threat count at face value, each
+	 * resistance for the share of the monster's attack carried by its
+	 * element — a resistance to an element the monster never strikes with is
+	 * dead weight, and the element carrying most of its damage is the one
+	 * worth resisting. Threat is deliberate: the monster targets the
+	 * highest-threat character 90% of the time, so the tank's job is to be
+	 * the one the boss looks at, not the strikers.
+	 *
+	 * A monster that attacks with nothing makes every resistance worthless:
+	 * only HP and threat then count.
+	 */
+	fun tankAgainst(item: Item, monster: Monster): Int {
+		val totalAttack = monster.attackFire + monster.attackEarth + monster.attackWater + monster.attackAir
+		return item.effects.filter { it.code in TANK_EFFECTS }.sumOf { effect ->
+			when (effect.code) {
+				"res_fire" -> if (totalAttack > 0) effect.value * monster.attackFire / totalAttack else 0
+				"res_earth" -> if (totalAttack > 0) effect.value * monster.attackEarth / totalAttack else 0
+				"res_water" -> if (totalAttack > 0) effect.value * monster.attackWater / totalAttack else 0
+				"res_air" -> if (totalAttack > 0) effect.value * monster.attackAir / totalAttack else 0
+				else -> effect.value
+			}
+		}
+	}
+
+	/**
+	 * A rune's value for [role] in a group fight: the sum of the combat
+	 * keywords that role fights for ([GroupFightRole.runeKeywords]), at face
+	 * value. Stat effects are not counted — the rune catalog carries combat
+	 * keywords only, so the keywords are the whole quality of a rune for its
+	 * wearer.
+	 */
+	fun rune(item: Item, role: GroupFightRole): Int =
+		item.effects.filter { it.code in role.runeKeywords }.sumOf { it.value }
 
 	private val ELEMENTS = setOf("fire", "earth", "water", "air")
 

@@ -191,7 +191,8 @@ report API, and a local battle simulator shared by gates and gear decisions.
   persist across passes, observable banked and carried progress, 30-minute lazy expiry, release
   with progress.
 - Group-up: call state machine (REQUESTED → READY → FIGHTING, 30-minute TTL),
-  interrupt flagging, travel, combat gear, leader verification, participants fight.
+  interrupt flagging, travel, group-fight gear by role (tank vs strikers, runes
+  included), leader verification, participants fight.
   Trigger and boss gate are wired in the working tree (the roadmap text is stale).
 - Interrupt story v1: action-granular, coordinated through the shared flag.
 
@@ -233,7 +234,9 @@ report API, and a local battle simulator shared by gates and gear decisions.
 - Material cost estimator: gather cooldown, recursive recipe cost, fight estimate,
   pessimistic unknown.
 - Equip-for-task: wisdom gear for non-fighters; the fighter's wisdom-vs-combat choice
-  arbitrated by the simulator, the combat set ranked against the monster's resistances.
+  arbitrated by the simulator, the combat set ranked against the monster's resistances;
+  group-fight gearing by role — the fighter tanks (resistances scaled by the boss's
+  attack, HP, threat, protection rune), the helpers strike (attack kit, offensive rune).
 - Crew crafting benchmark driving the gatherers' hunt fallback.
 - Task-pass progression available to any role.
 
@@ -336,7 +339,7 @@ report API, and a local battle simulator shared by gates and gear decisions.
 | Bank cache + reservations | ✅ | ❌ | |
 | Bank-first crafting | ✅ | ✅ | |
 | Autonomous craft progression | ✅ | ✅ | v2 adds the cost-ranked planner |
-| Recycle-for-leveling | ✅ | ✅ | v2 recycles the leveling grind, enhanced when it recovers more and the bank can pay |
+| Recycle-for-leveling | ✅ | ✅ | v2 recycles the leveling grind, enhanced whenever the bank can pay (gold pocketed before the craft) |
 | Grand Exchange autonomy | ✅ | ❌ | v2 has the API only |
 | GE order missions + REST | ✅ | ❌ | |
 | NPC merchant trading | ✅ | 🟡 | v2 buys craft-only materials and sells unused items at temporary merchants; no one-time purchase registry |

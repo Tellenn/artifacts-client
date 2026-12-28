@@ -160,8 +160,9 @@ class ProductionService(
 	 * With [recycle] the products are broken down at the same workshop
 	 * before banking (roadmap #16): the reclaimed materials go back to the
 	 * bank and feed the next craft. Enhanced recycling is planned by
-	 * [RecyclingService] and its gold is withdrawn up front, so the item is
-	 * recycled with the better recovery whenever paying actually buys more.
+	 * [RecyclingService] and its gold is withdrawn up front — at the bank,
+	 * before the craft — so every craft is followed by the enhanced recycle
+	 * whenever the bank can pay for it.
 	 */
 	suspend fun craftFromBank(
 		character: Character,

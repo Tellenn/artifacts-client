@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.services.GroupFightRole
 
 /**
  * A pilot role — our own concept, not an in-game one. It is what guides what a
@@ -43,3 +44,24 @@ fun CharacterRole.affinity(skill: GatheringSkill?): Int = when (this) {
 	}
 	CharacterRole.FIGHTER, CharacterRole.CRAFTER -> if (skill == null) 0 else 1
 }
+
+/**
+ * This role's job in a **group fight** (boss rendezvous, raid) — the crew's
+ * doctrine, not the game's: the fighter leads and **tanks** (resistances,
+ * HP, threat, the protection rune — the monster strikes the highest-threat
+ * character 90% of the time, so it is the one the boss must look at), every
+ * other role **strikes** (attack gear, offensive rune). See
+ * [com.tellenn.artifacts.services.GroupFightRole] and
+ * `TaskGearService.equipGroupFightGear`.
+ */
+fun CharacterRole.groupFightRole(): GroupFightRole = when (this) {
+	CharacterRole.FIGHTER -> GroupFightRole.TANK
+	else -> GroupFightRole.STRIKER
+}
+
+/**
+ * A named crew member's group-fight job; a name outside the roster strikes —
+ * attack is the default combat behavior, tanking is a deliberate doctrine.
+ */
+fun groupFightRoleOf(name: String): GroupFightRole =
+	CharacterRoster.byName(name)?.role?.groupFightRole() ?: GroupFightRole.STRIKER

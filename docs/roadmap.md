@@ -319,10 +319,11 @@ anyone moves. A manual command comes later.
   crafter's whole pass to end. The flag is one-shot.
 - **The group-up pass** (`pilot/GroupUpService`, run instead of the job pass
   while a call is live): releases the work-chunk lock the interrupted pass
-  held, travels to the boss tile, equips **combat** gear (not wisdom),
-  marks ready; the fighter (leader) verifies all three are on the boss map,
-  fights with `participants`, and clears the call. Loot banks on the next
-  normal pass.
+  held, travels to the boss tile, equips **group-fight gear by role** (not
+  wisdom — the doctrine lives in #8's equip-for-task: the fighter tanks,
+  the helpers strike, runes included), marks ready; the fighter (leader)
+  verifies all three are on the boss map, fights with `participants`, and
+  clears the call. Loot banks on the next normal pass.
 - **After the fight** every participant's next pass banks its own loot
   (boss rewards are per character, independently). A call expires like a
   chunk (30 minutes) so a stuck boss never freezes the crew.
@@ -336,6 +337,31 @@ crafter, runs the 3-member team simulation on each (≥90% over 30 battles,
 #7) and posts the call for the nearest winnable one, flagging all three
 participants. No boss passes → the task fallback runs as before. One call at
 a time; a manual command comes later.
+
+**The combat lane's trigger (landed, 2026-12-28):** the same ask now covers
+**materials**, not just gear. A chunk whose item only boss-type monsters drop
+(`king_slimeball`, dropped by King Slime alone) can never be served by the
+solo lane — `RoamingCombatService` targets NORMAL/ELITE monsters only — so
+before, the fighter claimed it, failed the grind, released it and repeated
+every 30 minutes forever. `CombatChunkWork` now classifies those items as
+group content (`MaterialCostEstimator.monstersDropping`): the chunk is never
+claimed, never counted as servable work (the fighter's task pass is not held
+hostage), and `requestGroupFights` posts the same `requestBossFor` call for
+the boss that drops it. The chunk stays open, unclaimed, while the trio
+fights, loots and banks; the requester's next reconcile completes the need
+from the bank — no new completion path.
+
+- **The coverage gate** counts the whole crew before asking for another
+  fight: bank stock of the item **plus the units every account character
+  still carries**. A group fight loots each participant independently (boss
+  rewards are granted per character), so the previous fight's loot in
+  transit already counts toward the need — the crew does not queue a second
+  boss fight while the first one's drops still cover it.
+- **Backoffs** mirror the solo lane: a refused ask (no winnable boss at the
+  team gate) backs the item off 30 minutes and retries at that cadence; a
+  live call suppresses the ask entirely, and a finished fight may ask again
+  while the need still stands (a multi-fight need, e.g. a 1-in-12 drop rate,
+  fights on until covered).
 
 **Deferred: raids** moved to their own chapter — see #9.
 
@@ -564,6 +590,17 @@ the lowest-HP ally for 30% of the HP damage dealt that turn (floored;
 official 95 → 28, 35 → 10), at most once every 3 turns and never the
 bearer.
 
+Engine note (2026-12-28): runes are now **worn** per the #8 group-fight
+doctrine, so their keywords show up on the trio's snapshots. The four hero
+keywords above are simulated; a rune carrying a **monster-side** keyword
+(`burn`, `lifesteal`, `healing`, `frenzy`, `greed`, `enchanted_mirror` —
+e.g. the bank's `burn_rune`) is **not** applied to a hero by either engine
+path (`MonsterEffect` decoding runs for the foe only). The gates are
+therefore pessimistic when such a rune is worn — unseen offense shortens
+no survival, and unseen sustain heals nobody — which is the safe direction;
+simulating character-side monster keywords is a follow-up if a gate ever
+needs the honesty.
+
 Open questions: none.
 
 ## 8. High-level services
@@ -659,6 +696,33 @@ element never wins on raw stats. One bank trip per upgrade: withdraw, one
 equip call, bank the replaced pieces; a full no-op when nothing beats what
 is worn.
 
+Landed since (2026-12-28): **group-fight gearing by role**
+(`TaskGearService.equipGroupFightGear` + `GroupFightRole`, wired into the
+#4 boss rendezvous and the #9 raid prepare): the crew does not dress
+identically for a shared boss. Upstream, the monster strikes the
+**highest-threat** character 90% of the time (ties: lowest HP, then
+random), so the crew splits by pilot role —
+`CharacterRole.groupFightRole`: the fighter (Cloud, the leader) **tanks**,
+everyone else **strikes**. The tank wears the bank's best defensive kit
+against that boss — each resistance scaled by the share of the boss's
+attack carried by its element (`GearScoring.tankAgainst`: resisting what
+the boss never swings is dead weight), HP and threat at face value — plus
+the bank's best protection rune; its **weapon stays scored for attack** (a
+tank that never swings contributes nothing to the ≥90% win gate the
+rendezvous is gated on). A striker wears the best attack kit against that
+boss plus the best offensive rune (`GearScoring.rune` sums the keywords the
+role fights for; sustain keywords count for both roles — the healing aura
+never heals its bearer, so on a striker it is pure team value). The rune
+slot is dressed by this pass and **only** this pass: a rune is a combat
+ability whose keywords matter in group fights, with no out-of-combat
+downside, so a worn rune stays on between fights instead of churning the
+bank (solo passes never touch the slot). Runes are bank stock like any
+gear: when a withdrawal shortfalls (478 — another character took the last
+copy between the decision and the trip, e.g. two strikers racing for one
+attack rune), the pass re-decides **once** on the resynced bank state
+before failing — the leftover rune gets worn instead of idling the
+rendezvous on a stock race.
+
 Landed since: **gather N × item** (`ProductionService.gather(character,
 position, itemCode, quantity)`): harvest a quota at the resource tile, and
 whenever the bag reaches its unload threshold, walk to the nearest
@@ -738,9 +802,10 @@ Raid plan v1 (decided):
   on our team against the raid's boss (`monster` on the catalog entry),
   with the bank potions that make the difference. If the team cannot survive
   even with them, ignore that instance. If it survives, prepare (equip
-  combat gear and the resolved potions from the bank, heal to full) and
-  travel so the team stands on a raid map (content code = raid code) and
-  fights.
+  group-fight gear by role — the fighter tanks, the two helpers strike,
+  runes included, see #8 — and the resolved potions from the bank, heal to
+  full) and travel so the team stands on a raid map (content code = raid
+  code) and fights.
 - **Already started → ignore.** A raid whose opening has passed is never
   joined; we wait for the next one.
 - **Survive over damage.** The goal is damage, but never at the cost of a
@@ -774,7 +839,9 @@ Decisions:
 
 Landed: `pilot/RaidService` (catalog scheduler + per-pass step),
 `RaidEncounter`/`RaidPhase`, `survivalRate` on the team simulation report,
-`PotionResolver`'s metric parameter, `TaskGearService.equipCombatGear`,
+`PotionResolver`'s metric parameter, `TaskGearService.equipCombatGear`
+(and, since 2026-12-28, the role-split `equipGroupFightGear` for the raid
+prepare — #8's doctrine),
 `services/PendingItemsService` (pending list + claim), the crafter's
 start-of-pass housekeeping, the JobEngine priority (a raid outranks world
 events for the trio) and the BootRoutine start-up step.
@@ -1141,17 +1208,20 @@ Gear crafts are never recycled — the crew keeps what it wears.
 - **Enhanced mode** recovers 30% more (rounded, capped at the recipe's units)
   for `recipe units × quantity × gold per ingredient`, priced by the item's
   level bracket (5/10/15/20/25 gold at levels 1-20/21-30/31-40/41-45/46+). The
-  gold is withdrawn from the bank before the recycle; leftovers are
+  gold is withdrawn from the bank before the craft; leftovers are
   deposited after.
-- **Pay when it buys materials**: enhanced is used whenever it recovers more
-  than the free mode and the bank (plus carried gold) can pay. The 30% rounds
-  away for small recipes (1.3 → 1), so those recycle plain instead of burning
-  gold for nothing.
+- **Enhanced whenever the bank can pay** (owner's call, 2026-12): the
+  enhanced gold is paid even when the 30% rounds away on a small recipe
+  (1.3 → 1) — every extra material matters more than the gold, which the
+  crew's stock of it covers. The gold is withdrawn **before the craft**, so
+  each cycle goes pocket-the-gold → craft → enhanced recycle. A bank (plus
+  carried gold) that cannot pay falls back to plain: the action would fail
+  on unpaid gold, and a plain recycle still returns the materials.
 - **The pass is capped**: recycling can feed a recipe forever (a one-material
   recipe exactly does), so a grind pass runs `GRIND_CYCLES` (10)
   craft-and-recycle cycles and ends; the next pass re-plans and continues.
-  When the bank cannot pay, the one-shot self-gathered top-up still ends the
-  grind (also recycled).
+  When the bank runs out of materials, the one-shot self-gathered top-up still
+  ends the grind (also recycled).
 
 **Loop-start cleanup (landed).** Before the gear stock and the grind, a
 crafter pass recycles the bank's obsolete equipment. The yardstick is his
@@ -1159,8 +1229,8 @@ crafter pass recycles the bank's obsolete equipment. The yardstick is his
 bottleneck #3 watches: a crafted, recyclable equipment piece (a gear-slot item
 with a recipe of those three skills) more than ten levels below it can no
 longer be worn usefully, so up to ten units per pass are recycled at the
-workshop of their craft skill (lowest level first, enhanced when it recovers
-more and the bank can pay) and the materials are banked. The bank stops
+workshop of their craft skill (lowest level first, enhanced when the bank
+can pay) and the materials are banked. The bank stops
 silting up with gear nobody needs, and the recovered materials feed the same
 pass.
 

@@ -449,7 +449,7 @@ class CraftProgressionServiceTest {
 		// miner exists), never self-gathered.
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: the crew produces copper")
 		assertEquals(1, bus.queue().size, "the sword top-up waits on the crew")
-		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: enhanced buys nothing on a 1-unit recipe")
+		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: the bank holds none, so plain stays the fallback")
 	}
 
 	@Test
@@ -516,7 +516,7 @@ class CraftProgressionServiceTest {
 	}
 
 	@Test
-	fun `enhanced recycling is paid for when it recovers more and the bank can afford it`() = runTest {
+	fun `enhanced recycling is paid for whenever the bank can afford it`() = runTest {
 		val bigRing = catalogItem("big_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 6))))
 		val (flow, bus, requests) = script(
 			initialBank = mapOf("copper" to 6),
@@ -554,6 +554,37 @@ class CraftProgressionServiceTest {
 		assertEquals("""{"code":"big_ring"}""", recycle.second, "30 gold for enhanced, the bank has 10: recycle plain")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" })
 		assertEquals(4, bus.queue().single().quantity, "2 copper came back, so 4 are missing")
+	}
+
+	@Test
+	fun `enhanced recycling is paid for even when the thirty percent rounds away`() = runTest {
+		// The grind's ring: a one-unit recipe whose enhanced recycle returns
+		// the same single copper as the plain one — the gold is paid anyway
+		// (owner's call, 2026-12), pocketed at the bank before the craft.
+		val (flow, bus, requests) = script(
+			initialBank = mapOf("copper" to 1),
+			initialGold = 100,
+			catalog = listOf(copperRing),
+		)
+		val crew = listOf(sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"))
+
+		flow.work(renoir, crew)
+
+		val recycles = requests.filter { it.first == "my/Renoir/action/recycling" }
+		assertEquals(10, recycles.size, "the recycled copper keeps the recipe fed to the per-pass cap")
+		assertTrue(
+			recycles.all { it.second == """{"code":"copper_ring","enhanced":true}""" },
+			"every recycle is enhanced, even returning the same 1 copper",
+		)
+		val goldWithdrawn = requests.filter { it.first == "my/Renoir/action/bank/withdraw/gold" }
+		assertEquals(10, goldWithdrawn.size, "one withdrawal per craft-and-recycle cycle")
+		assertTrue(goldWithdrawn.all { it.second == """{"quantity":5}""" }, "1 ingredient × 5 gold (item level 1)")
+		assertTrue(
+			requests.indexOfFirst { it.first == "my/Renoir/action/bank/withdraw/gold" } <
+				requests.indexOfFirst { it.first == "my/Renoir/action/crafting" },
+			"the gold is pocketed before the craft it pays for",
+		)
+		assertEquals(emptyList(), bus.queue(), "nothing delegated: the ring recycles its own copper back")
 	}
 
 	@Test

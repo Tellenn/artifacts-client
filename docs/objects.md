@@ -266,7 +266,15 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   covers a resource the world exposes no tiles for (an event-only resource
   between windows): `ResourceProduction` releases the lock, banks what the
   pass gathered, and remembers the resource until restart, so no pass dies on
-  the missing tile. The bank is the
+  the missing tile. A chunk whose item only boss-type monsters drop is
+  **group content**: no lane claims it (the roaming grind targets NORMAL/ELITE
+  monsters only) and it never counts as servable solo work; the combat lane
+  instead asks the group-up for the boss that drops it, the trio fights, loots
+  and banks, and the requester's reconcile completes the need from the bank.
+  Before another fight is asked for, a coverage gate counts the bank plus
+  every account character's carried units — a group fight loots each
+  participant independently, so the drops still in the three bags already
+  count toward the need. The bank is the
   hand-off — there is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
   observable via `InterCharacterBus.queue()` (the read the report API, #6,
@@ -279,8 +287,9 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   upstream.
 - **Shape (planned):** `bossCode` (the monster), `target` (map tile of the
   boss), `participants` (v1: fighter leader + crafter + woodworker),
-  `requestedBy` (the crafter), `state` (`REQUESTED` / `TRAVELING` / `READY` /
-  `FIGHTING` / `DONE` / `FAILED`), per-participant readiness, `createdAt`
+  `requestedBy` (the crafter for uncraftable gear needs, the serving combat
+  pass for boss-only material chunks), `state` (`REQUESTED` / `TRAVELING` /
+  `READY` / `FIGHTING` / `DONE` / `FAILED`), per-participant readiness, `createdAt`
   (30-minute expiry, like chunks).
 - **Upstream mechanics it must respect:** multi-character fights are
   `boss`/`raid_boss` only, max 3 of our characters, all on the same map,
@@ -289,8 +298,10 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   wisdom; boss rewards are granted per character.
 - **Status:** pinned for the call and the pass — `GroupUpCall`'s state machine
   lives on `InterCharacterBus` and `pilot/GroupUpService` runs it; the
-  crafter's trigger and the manual boss order (`GroupUpService.requestBoss`,
-  roadmap #12) both post calls through the same team gate.
+  crafter's trigger, the combat lane's boss-only-chunk trigger
+  (`CombatChunkWork.requestGroupFights`, 2026-12-28) and the manual boss
+  order (`GroupUpService.requestBoss`,
+  roadmap #12) all post calls through the same team gate.
 
 ## ApiErrorRecord (API error log)
 
@@ -523,7 +534,12 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   dealt HP damage, heals the lowest-HP ally for 30% of the HP damage dealt
   that turn (floored), at most once every 3 turns, never the bearer (the
   absolute-vs-percent HP choice is unverified: all official test characters
-  shared one max HP). `christmas_magic` is not decoded (seasonal).
+  shared one max HP). `christmas_magic` is not decoded (seasonal). Runes are
+  equipped per the group-fight doctrine (roadmap #8: the tank wears the
+  protection rune, the strikers offensive runes); a rune carrying a
+  monster-side keyword (`burn`, `lifesteal`, …) is worn but **not**
+  simulated for a hero — the gates stay pessimistic, which is safe
+  (roadmap #7's engine note).
 - **Status:** pinned for shell, healing aura, guard and vampiric strike
   against the official logs (14 damage → 8 under shell, crit 21 → 12; +19 HP
   on a 190-HP ally; 28 of 56 damage redirected by guard; 95 damage → 28 HP

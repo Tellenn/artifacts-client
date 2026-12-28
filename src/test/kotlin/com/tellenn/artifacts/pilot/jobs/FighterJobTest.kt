@@ -7,15 +7,21 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.pilot.GroupUpService
+import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.RoamingCombatService
 import com.tellenn.artifacts.services.TaskManagementService
+import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -79,11 +85,56 @@ class FighterJobTest {
 					)
 				}
 
+				"monsters" -> {
+					val drop = request.url.parameters["drop"]
+					val data = if (drop == null) emptyList() else listOf(normalMonster(drop))
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Monster.serializer()),
+							DataPage(data = data, total = data.size, page = 1, size = 100, pages = if (data.isEmpty()) 0 else 1),
+						),
+					)
+				}
+
 				else -> error("unexpected path: $path")
 			}
 		}
 		return GameApi(GameApiConfig(), GameApiHttp(GameApiConfig(), json, HttpClient(engine)))
 	}
+
+	/** A NORMAL monster dropping [code] — every item here is a solo roam target, never group content. */
+	private fun normalMonster(code: String) = Monster(
+		name = "Dropper of $code",
+		code = "dropper_$code",
+		level = 1,
+		type = MonsterType.NORMAL,
+		hp = 10,
+		attackFire = 0,
+		attackEarth = 0,
+		attackWater = 0,
+		attackAir = 0,
+		resFire = 0,
+		resEarth = 0,
+		resWater = 0,
+		resAir = 0,
+		criticalStrike = 0,
+		initiative = 0,
+		effects = emptyList(),
+		minGold = 0,
+		maxGold = 0,
+		drops = listOf(DropRate(code = code, rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
+	/** The combat-chunk lane under test: a group-up that is never posted, over the scripted API. */
+	private fun combatLane(bus: InterCharacterBus, api: GameApi, roaming: RoamingCombatService): CombatChunkWork =
+		CombatChunkWork(
+			bus,
+			MaterialCostEstimator(api),
+			roaming,
+			mock(GroupUpService::class.java),
+			api,
+			BankService(api, PassthroughBankState(api)),
+		)
 
 	@Test
 	fun `a monster-drop chunk is ground first and its progress reported from the fighter's own snapshots`() = runTest {
@@ -98,7 +149,7 @@ class FighterJobTest {
 			progress(cloud) // the bank trip empties the bag
 			cloud
 		}.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 
 		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
@@ -117,7 +168,7 @@ class FighterJobTest {
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 		doReturn(cloud).`when`(taskManagement).work(eqValue(cloud), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 
 		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
@@ -134,7 +185,7 @@ class FighterJobTest {
 		val roaming = mock(RoamingCombatService::class.java)
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 		var now = Instant.parse("2026-12-21T12:00:00Z")
 		combatChunks.clock = Clock.fixed(now, ZoneOffset.UTC)
 
@@ -160,7 +211,7 @@ class FighterJobTest {
 		doReturn(cloud).`when`(taskManagement).work(eqValue(cloud), anyValue())
 
 		val api = gameApi()
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 		FighterJob(api, taskManagement, combatChunks, InterruptFlag()).pass("Cloud")
 
 		verify(taskManagement).work(eqValue(cloud), anyValue())
@@ -180,7 +231,7 @@ class FighterJobTest {
 			armedDuringTask = interrupts.hasStanding("Cloud", CrewHelpGuard.REASON)
 			cloud
 		}.`when`(taskManagement).work(eqValue(cloud), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 
 		FighterJob(api, taskManagement, combatChunks, interrupts).pass("Cloud")
 
@@ -229,7 +280,7 @@ class FighterJobTest {
 			progress(cloud)
 			cloud
 		}.`when`(roaming).grind(eqValue(cloud), eqValue("chicken_wing"), eqValue(10), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 		val fighter = FighterJob(api, taskManagement, combatChunks, interrupts)
 
 		assertFailsWith<PassInterrupted> { fighter.pass("Cloud") }
@@ -255,7 +306,7 @@ class FighterJobTest {
 			armedDuringTask = interrupts.hasStanding("Cloud", CrewHelpGuard.REASON)
 			cloud
 		}.`when`(taskManagement).work(eqValue(cloud), anyValue())
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 
 		FighterJob(api, taskManagement, combatChunks, interrupts).pass("Cloud")
 
@@ -268,7 +319,7 @@ class FighterJobTest {
 		val api = gameApi(resourceDrops = setOf("ash_wood"))
 		val bus = InterCharacterBus()
 		val roaming = mock(RoamingCombatService::class.java)
-		val combatChunks = CombatChunkWork(bus, MaterialCostEstimator(api), roaming)
+		val combatChunks = combatLane(bus, api, roaming)
 
 		bus.queueWork(requester = "Renoir", itemCode = "ash_wood", quantity = 10)
 		assertFalse(combatChunks.canServe("Cloud"), "a gatherer's chunk is not combat work")
@@ -280,7 +331,7 @@ class FighterJobTest {
 
 		val other = InterCharacterBus()
 		other.queueWork(requester = "Renoir", itemCode = "blue_slimeball", quantity = 2)
-		val failing = CombatChunkWork(other, MaterialCostEstimator(api), roaming)
+		val failing = combatLane(other, api, roaming)
 		doThrow(IllegalStateException("No winnable monster"))
 			.`when`(roaming).grind(eqValue(cloud), eqValue("blue_slimeball"), eqValue(2), anyValue())
 		failing.serve(cloud)

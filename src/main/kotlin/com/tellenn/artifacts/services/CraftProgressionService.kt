@@ -210,7 +210,10 @@ class CraftProgressionService(
 		return Step(current, worked)
 	}
 
-	/** Withdraw [quantity] of [code], recycle it at its skill's workshop, bank the materials. */
+	/**
+	 * Withdraw [quantity] of [code] plus the enhanced-recycling gold (when the
+	 * bank can pay it), recycle it at its skill's workshop, bank the materials.
+	 */
 	private suspend fun recycleAtWorkshop(character: Character, code: String, quantity: Int, recipe: Craft): Character {
 		var current = movement.moveToNearest(character, MapContentType.BANK)
 		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))

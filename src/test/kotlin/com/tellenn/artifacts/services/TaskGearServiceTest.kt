@@ -54,7 +54,10 @@ class TaskGearServiceTest {
 	 * tile and actions. A rest heals [character] to full (the recovery's
 	 * visible action — no food is ever carried here), and the first
 	 * [equipRefusals] equip calls are answered with the game's 483 unequip
-	 * refusal instead of succeeding.
+	 * refusal instead of succeeding. When [stealFirstWithdrawal] is set, the
+	 * first withdrawal is answered with the game's 478 stock-shortfall
+	 * refusal and the requested code leaves the stock — exactly what another
+	 * character taking the last copy of a banked item looks like.
 	 */
 	private fun script(
 		stock: Map<String, Int>,
@@ -62,9 +65,13 @@ class TaskGearServiceTest {
 		character: Character,
 		monster: Monster = chicken,
 		equipRefusals: Int = 0,
+		stealFirstWithdrawal: Boolean = false,
 	): Pair<TaskGearService, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var equipsRefused = 0
+		var withdrawalsStolen = 0
+		val liveStock = stock.toMutableMap()
+		val name = character.name
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			val body = (request.body as? TextContent)?.text
@@ -74,8 +81,8 @@ class TaskGearServiceTest {
 					json.encodeToString(
 						DataPage.serializer(SimpleItem.serializer()),
 						DataPage(
-							data = stock.entries.map { SimpleItem(it.key, it.value) },
-							total = stock.size,
+							data = liveStock.entries.map { SimpleItem(it.key, it.value) },
+							total = liveStock.size,
 							page = 1,
 							size = 100,
 							pages = 1,
@@ -93,7 +100,7 @@ class TaskGearServiceTest {
 					)
 				}
 
-				path == "characters/Cloud" -> respond(
+				path == "characters/$name" -> respond(
 					envelope(Character.serializer(), character),
 				)
 
@@ -103,14 +110,14 @@ class TaskGearServiceTest {
 
 				path == "maps" -> respond(page(bankTile))
 
-				path == "my/Cloud/action/move" -> respond(
+				path == "my/$name/action/move" -> respond(
 					envelope(
 						MoveActionData.serializer(),
 						MoveActionData(cooldown(), destination = bankTile, path = emptyList(), character = character),
 					),
 				)
 
-				path == "my/Cloud/action/rest" -> respond(
+				path == "my/$name/action/rest" -> respond(
 					envelope(
 						RestActionData.serializer(),
 						RestActionData(
@@ -121,14 +128,25 @@ class TaskGearServiceTest {
 					),
 				)
 
-				path == "my/Cloud/action/bank/withdraw/item" -> respond(
-					envelope(
-						BankItemActionData.serializer(),
-						BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = character),
-					),
-				)
+				path == "my/$name/action/bank/withdraw/item" ->
+					if (stealFirstWithdrawal && withdrawalsStolen == 0) {
+						withdrawalsStolen += 1
+						Regex("\"code\":\"(\\w+)\"").find(body ?: "")!!.groupValues[1]
+							.let { stolen -> liveStock.remove(stolen) }
+						respond(
+							"""{"error":{"code":478,"message":"Item not found in bank."}}""",
+							HttpStatusCode(478, "Item not found"),
+						)
+					} else {
+						respond(
+							envelope(
+								BankItemActionData.serializer(),
+								BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = character),
+							),
+						)
+					}
 
-				path == "my/Cloud/action/equip" -> if (equipsRefused < equipRefusals) {
+				path == "my/$name/action/equip" -> if (equipsRefused < equipRefusals) {
 					equipsRefused += 1
 					respond(
 						"""{"error":{"code":483,"message":"The character does not have enough HP to unequip this item."}}""",
@@ -156,7 +174,7 @@ class TaskGearServiceTest {
 					)
 				}
 
-				path == "my/Cloud/action/bank/deposit/item" -> respond(
+				path == "my/$name/action/bank/deposit/item" -> respond(
 					envelope(
 						BankItemActionData.serializer(),
 						BankItemActionData(cooldown(), items = emptyList(), bank = emptyList(), character = character),
@@ -522,6 +540,187 @@ class TaskGearServiceTest {
 		assertEquals(
 			"""[{"code":"battle_idol","slot":"artifact1"}]""",
 			requests.first { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	// --- group-fight doctrine (roadmap #4/#9): the tank tanks, the strikers strike ---
+
+	/** The bank's real runes, as the item catalog spells them. */
+	private fun runeFixtures() = mapOf(
+		"protection_rune" to gear(
+			"protection_rune", "rune", level = 20,
+			effects = listOf(SimpleEffect("shell", 40, "When below 40% HP, +40% resistance for 3 turns.")),
+		),
+		"healing_aura_rune" to gear(
+			"healing_aura_rune", "rune", level = 20,
+			effects = listOf(SimpleEffect("healing_aura", 10, "Every 2 played turns, heals all allies for 10% max HP.")),
+		),
+		"burn_rune" to gear(
+			"burn_rune", "rune", level = 20,
+			effects = listOf(SimpleEffect("burn", 20, "On the first turn, applies a burn of 20% of the attack.")),
+		),
+	)
+
+	/** The fire boss the group fixture fights: only fire ever comes in. */
+	private val fireBoss = monster(hp = 500, attackFire = 30)
+
+	@Test
+	fun `the group tank wears the protection rune and the defensive kit`() = runTest {
+		val items = runeFixtures() + mapOf(
+			"bulwark_armor" to gear(
+				"bulwark_armor", "body_armor",
+				effects = listOf(SimpleEffect("res_fire", 20, "Thick."), SimpleEffect("hp", 30, "Sturdy.")),
+			),
+			"assault_armor" to gear(
+				"assault_armor", "body_armor",
+				effects = listOf(SimpleEffect("attack_fire", 60, "Sharp.")),
+			),
+		)
+		val tank = sampleCharacter(name = "Cloud").copy(level = 20, attackFire = 12)
+		val (service, requests) = script(
+			stock = items.keys.associateWith { 1 },
+			items = items,
+			character = tank,
+			monster = fireBoss,
+		)
+
+		service.equipGroupFightGear(tank, "chicken", GroupFightRole.TANK)
+
+		// The tank: shell over burn (defense rune), resistances + HP over raw
+		// attack on the armor — the boss only swings fire, so res_fire is the
+		// whole defensive value of the piece.
+		assertEquals(
+			"""[{"code":"protection_rune","slot":"rune"},{"code":"bulwark_armor","slot":"body_armor"}]""",
+			requests.single { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `a group striker wears the attack rune and the attack kit`() = runTest {
+		val items = runeFixtures() + mapOf(
+			"bulwark_armor" to gear(
+				"bulwark_armor", "body_armor",
+				effects = listOf(SimpleEffect("res_fire", 20, "Thick."), SimpleEffect("hp", 30, "Sturdy.")),
+			),
+			"assault_armor" to gear(
+				"assault_armor", "body_armor",
+				effects = listOf(SimpleEffect("attack_fire", 60, "Sharp.")),
+			),
+		)
+		val striker = sampleCharacter(name = "Kepo").copy(level = 20, attackFire = 12)
+		val (service, requests) = script(
+			stock = items.keys.associateWith { 1 },
+			items = items,
+			character = striker,
+			monster = fireBoss,
+		)
+
+		service.equipGroupFightGear(striker, "chicken", GroupFightRole.STRIKER)
+
+		// The striker: burn over shell (offense rune), the attack armor over
+		// the defensive one even though the defensive piece carries combat
+		// stats too.
+		assertEquals(
+			"""[{"code":"burn_rune","slot":"rune"},{"code":"assault_armor","slot":"body_armor"}]""",
+			requests.single { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `the tank keeps its weapon scored for attack`() = runTest {
+		val items = runeFixtures() + mapOf(
+			"sharp_sword" to gear(
+				"sharp_sword", "weapon",
+				effects = listOf(SimpleEffect("attack_fire", 30, "Sharp blade.")),
+			),
+			"heavy_shield" to gear(
+				"heavy_shield", "shield",
+				effects = listOf(SimpleEffect("res_fire", 20, "Heavy."), SimpleEffect("threat", 12, "Loud.")),
+			),
+		)
+		val tank = sampleCharacter(name = "Cloud").copy(level = 20, attackFire = 12)
+		val (service, requests) = script(
+			stock = items.keys.associateWith { 1 },
+			items = items,
+			character = tank,
+			monster = fireBoss,
+		)
+
+		service.equipGroupFightGear(tank, "chicken", GroupFightRole.TANK)
+
+		// The weapon is the tank's exception: it stays scored for attack
+		// (a tank that never swings contributes nothing to the win gate),
+		// while the shield goes for resistances and threat.
+		assertEquals(
+			"""[{"code":"sharp_sword","slot":"weapon"},{"code":"protection_rune","slot":"rune"},{"code":"heavy_shield","slot":"shield"}]""",
+			requests.single { it.first.endsWith("/equip") }.second,
+		)
+	}
+
+	@Test
+	fun `a rune above the character's level is never equipped`() = runTest {
+		val items = runeFixtures()
+		val rookie = sampleCharacter(name = "Cloud").copy(attackFire = 12)
+		val (service, requests) = script(
+			stock = items.keys.associateWith { 1 },
+			items = items,
+			character = rookie,
+			monster = fireBoss,
+		)
+
+		service.equipGroupFightGear(rookie, "chicken", GroupFightRole.TANK)
+
+		assertTrue(
+			requests.none { it.first.endsWith("/equip") || it.first.endsWith("withdraw/item") },
+			"every banked rune demands level 20; a level-1 character equips none",
+		)
+	}
+
+	@Test
+	fun `the solo passes never touch the rune slot`() = runTest {
+		val items = runeFixtures()
+		val dressed = sampleCharacter(name = "Cloud").copy(level = 20)
+		val (service, requests) = script(
+			stock = items.keys.associateWith { 1 },
+			items = items,
+			character = dressed,
+		)
+
+		service.equipWisdomGear(dressed)
+
+		assertTrue(
+			requests.none { it.first.endsWith("/equip") || it.first.endsWith("withdraw/item") },
+			"a rune is a combat ability, not a gear choice for the wisdom pass",
+		)
+	}
+
+	@Test
+	fun `a withdrawn rune stolen by another character re-decides on the fresh stock`() = runTest {
+		val items = runeFixtures()
+		val striker = sampleCharacter(name = "Kepo").copy(level = 20, attackFire = 12)
+		val (service, requests) = script(
+			stock = mapOf("burn_rune" to 1, "healing_aura_rune" to 1),
+			items = items,
+			character = striker,
+			monster = fireBoss,
+			stealFirstWithdrawal = true,
+		)
+
+		service.equipGroupFightGear(striker, "chicken", GroupFightRole.STRIKER)
+
+		val withdrawals = requests.filter { it.first.endsWith("withdraw/item") }.map { it.second }
+		assertEquals(
+			listOf(
+				"""[{"code":"burn_rune","quantity":1}]""",
+				"""[{"code":"healing_aura_rune","quantity":1}]""",
+			),
+			withdrawals,
+			"the attack rune first, then the leftover support rune once the bank ran dry",
+		)
+		assertEquals(
+			"""[{"code":"healing_aura_rune","slot":"rune"}]""",
+			requests.single { it.first.endsWith("/equip") }.second,
+			"the re-decided rune is what gets worn",
 		)
 	}
 

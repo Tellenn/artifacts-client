@@ -1,10 +1,14 @@
 package com.tellenn.artifacts.pilot.jobs
 
+import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.WorkChunk
+import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.InventoryFill
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.RoamingCombatService
 import kotlinx.coroutines.CancellationException
@@ -29,6 +33,14 @@ import java.util.concurrent.ConcurrentHashMap
  * and the failed one stops retrying it every pass without being locked out
  * forever (the gate is a probabilistic verdict).
  *
+ * **Group content is not solo work** (roadmap #4's boss half): a chunk whose
+ * item only boss-type monsters drop can never be ground — the roaming lane
+ * targets NORMAL/ELITE monsters only — so it is never claimed here. Instead
+ * [requestGroupFights] asks the group-up lane ([GroupUpService]) for the boss
+ * that drops it: the crew's trio fights together, each participant loots and
+ * banks independently, and the requester's next reconcile completes the need
+ * from the bank. The chunk itself stays open, unclaimed, until then.
+ *
  * Shared by the roles whose pool specialty is combat ([com.tellenn.artifacts.pilot.CharacterRole.affinity]):
  * the fighter (its first lane, before the task cycle) and the crafter (when
  * nothing is craftable and before it hunts a task).
@@ -38,6 +50,9 @@ class CombatChunkWork(
 	private val bus: InterCharacterBus,
 	private val costs: MaterialCostEstimator,
 	private val roaming: RoamingCombatService,
+	private val groupUp: GroupUpService,
+	private val gameApi: GameApi,
+	private val bank: BankService,
 ) {
 
 	/**
@@ -50,7 +65,7 @@ class CombatChunkWork(
 	 */
 	private val unservable: MutableMap<String, MutableMap<String, Instant>> = ConcurrentHashMap()
 
-	/** The clock behind the retry backoff; overridable in tests. */
+	/** The clock behind the retry backoffs; overridable in tests. */
 	internal var clock: Clock = Clock.systemUTC()
 
 	/**
@@ -61,11 +76,29 @@ class CombatChunkWork(
 	private val monsterDrops: MutableMap<String, Boolean> = ConcurrentHashMap()
 
 	/**
+	 * Item codes whose every dropper is group content (a boss or a raid
+	 * boss), cached per code like [monsterDrops]: no NORMAL/ELITE monster
+	 * drops them, so the solo roaming lane can never supply the item — the
+	 * crew's group-up fights the boss instead ([requestGroupFights]).
+	 */
+	private val groupContentDrops: MutableMap<String, Boolean> = ConcurrentHashMap()
+
+	/**
+	 * Item codes whose group-up ask was refused (no boss passes the team
+	 * gate), mapped to the instant they may be asked for again: like a failed
+	 * grind, a refusal is one sample, not a proof — the crew gears up — so it
+	 * expires ([RETRY_AFTER]) instead of lasting until restart.
+	 */
+	private val groupUpRefused: MutableMap<String, Instant> = ConcurrentHashMap()
+
+	/**
 	 * Whether [character] has combat work worth serving right now: an OPEN
 	 * chunk of a monster-drop item it has not already failed, with no chunk
-	 * lock of its own in flight. Cheap by design (in memory after the first
-	 * classification): the full winnability gate stays in [serve], which is
-	 * where a chunk is actually claimed.
+	 * lock of its own in flight. Group-content chunks (boss-only drops) do
+	 * not count — they are the trio's work, not a solo grind, and must not
+	 * hold the fighter's task pass hostage. Cheap by design (in memory after
+	 * the first classification): the full winnability gate stays in [serve],
+	 * which is where a chunk is actually claimed.
 	 */
 	suspend fun canServe(character: String): Boolean {
 		val chunks = bus.queue()
@@ -73,7 +106,8 @@ class CombatChunkWork(
 		return chunks.any { chunk ->
 			chunk.state == ChunkState.OPEN &&
 				!isUnservable(character, chunk.itemCode) &&
-				isMonsterDrop(chunk.itemCode)
+				isMonsterDrop(chunk.itemCode) &&
+				!isGroupContentDrop(chunk.itemCode)
 		}
 	}
 
@@ -91,6 +125,7 @@ class CombatChunkWork(
 
 	/** Serve one combat chunk for [character]; the objective says what is chased. */
 	suspend fun serve(character: Character, objective: PassObjective = PassObjective.NONE): Outcome {
+		requestGroupFights(character, objective)
 		val chunk = bus.lockedBy(character.name) ?: claimMonsterDrop(character.name) ?: return Outcome.NONE
 		// The chunk's material is a monster drop by construction (only combat
 		// supplies what no resource drops): grind it, reporting the loot from
@@ -126,16 +161,60 @@ class CombatChunkWork(
 	/**
 	 * Claim the first OPEN chunk only combat can supply: an item no resource
 	 * drops (a monster drop) that this character has not already failed.
-	 * Gatherable chunks are left to the gatherers.
+	 * Gatherable chunks are left to the gatherers, and boss-only drops are
+	 * left to the group-up lane — a solo grind of them can only fail.
 	 */
 	private suspend fun claimMonsterDrop(name: String): WorkChunk? {
 		for (chunk in bus.queue()) {
 			if (chunk.state != ChunkState.OPEN) continue
 			if (!isMonsterDrop(chunk.itemCode)) continue
+			if (isGroupContentDrop(chunk.itemCode)) continue
 			if (isUnservable(name, chunk.itemCode)) continue
 			return bus.claim(name, chunk.id)
 		}
 		return null
+	}
+
+	/**
+	 * Ask the group-up lane for the boss behind the pool's group-content
+	 * chunks — the one combat work this lane cannot serve solo. One ask per
+	 * pass, the first qualifying chunk only: a call is one fight for one
+	 * item, and the next pass re-evaluates against the fresh loot anyway.
+	 *
+	 * The coverage gate counts the **whole crew**: a group fight loots every
+	 * participant independently (boss rewards are granted per character), so
+	 * the units the characters still carry — the previous fight's loot in
+	 * transit — already count toward the need, bank stock included. No second
+	 * call is posted while that covers the chunk; the loot banks on the
+	 * participants' next passes and the requester's reconcile closes the need
+	 * from the bank.
+	 *
+	 * A live call suppresses the ask entirely (one fight at a time); a
+	 * refused one (no winnable boss) backs the item off like a failed grind,
+	 * so a too-strong boss is retried at the [RETRY_AFTER] cadence, not every
+	 * pass.
+	 */
+	private suspend fun requestGroupFights(character: Character, objective: PassObjective) {
+		if (bus.groupUpCall() != null) return
+		val chunk = bus.queue().firstOrNull {
+			it.state == ChunkState.OPEN &&
+				!isGroupUpRefused(it.itemCode) &&
+				isMonsterDrop(it.itemCode) &&
+				isGroupContentDrop(it.itemCode)
+		} ?: return
+		val remaining = chunk.quantity - chunk.banked
+		val covered = (bank.contents()[chunk.itemCode] ?: 0) +
+			gameApi.docs.account.myCharacters().sumOf { InventoryFill.carried(it, chunk.itemCode) }
+		if (covered >= remaining) return
+		if (groupUp.requestBossFor(chunk.itemCode, character)) {
+			objective.say("Je convoque la troupe pour ${chunk.itemCode}")
+			return
+		}
+		groupUpRefused[chunk.itemCode] = clock.instant().plus(RETRY_AFTER)
+		log.warn(
+			"{}: no group-up could be posted for {} ×\"{}\" ({} needs it) — retrying in {}.",
+			character.name, remaining, chunk.itemCode, chunk.requester, RETRY_AFTER,
+		)
 	}
 
 	/** Whether only monsters supply [itemCode] - cached, see [monsterDrops]. */
@@ -146,9 +225,25 @@ class CombatChunkWork(
 		return onlyMonsters
 	}
 
+	/** Whether only group monsters (boss/raid boss) drop [itemCode] - cached, see [groupContentDrops]. */
+	private suspend fun isGroupContentDrop(itemCode: String): Boolean {
+		groupContentDrops[itemCode]?.let { return it }
+		val droppers = costs.monstersDropping(itemCode)
+		val groupOnly = droppers.isNotEmpty() &&
+			droppers.all { it.type == MonsterType.BOSS || it.type == MonsterType.RAID_BOSS }
+		groupContentDrops[itemCode] = groupOnly
+		return groupOnly
+	}
+
 	/** Whether the item is still in this character's backoff window. */
 	private fun isUnservable(name: String, itemCode: String): Boolean {
 		val until = unservable[name]?.get(itemCode) ?: return false
+		return clock.instant().isBefore(until)
+	}
+
+	/** Whether the item's group-up ask is still in its backoff window. */
+	private fun isGroupUpRefused(itemCode: String): Boolean {
+		val until = groupUpRefused[itemCode] ?: return false
 		return clock.instant().isBefore(until)
 	}
 

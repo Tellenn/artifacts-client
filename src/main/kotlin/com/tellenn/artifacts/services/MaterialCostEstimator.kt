@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.resource.Resource
 import org.springframework.stereotype.Service
 import kotlin.math.max
@@ -50,6 +51,15 @@ class MaterialCostEstimator(
 	 */
 	suspend fun droppedByMonster(code: String): Boolean =
 		gameApi.docs.monsters.getAll(drop = code, page = 1, size = 1).data.isNotEmpty()
+
+	/**
+	 * Every monster dropping [code], types included: a NORMAL/ELITE dropper
+	 * is a solo roam target, only BOSS/RAID_BOSS droppers make the item group
+	 * content the crew must fight together. Complements [droppedByMonster]
+	 * (a one-element page cannot tell the two apart).
+	 */
+	suspend fun monstersDropping(code: String): List<Monster> =
+		gameApi.docs.monsters.getAll(drop = code, page = 1, size = MONSTER_PAGE).data
 
 	private suspend fun resolve(
 		code: String,
@@ -104,5 +114,8 @@ class MaterialCostEstimator(
 
 		/** A banked unit: the withdrawal and the walk to the bank, nothing to produce. */
 		private const val WITHDRAW_SECONDS = 1.0
+
+		/** One page of monster droppers — the whole catalog fits in a page upstream. */
+		private const val MONSTER_PAGE = 100
 	}
 }

@@ -28,7 +28,8 @@ import kotlin.math.abs
  *
  *  - **REQUESTED** — release the work-chunk lock the interrupted pass held
  *    (the queue must not keep a ghost lock), travel to the boss tile, equip
- *    combat gear for the boss, mark ready;
+ *    group-fight gear for the boss by role (the fighter tanks, the two
+ *    helpers strike — `TaskGearService.equipGroupFightGear`), mark ready;
  *  - **READY** — the leader (the fighter) verifies the whole team stands on
  *    the boss map, starts the fight with `participants`, then clears the call.
  *
@@ -79,7 +80,21 @@ class GroupUpService(
 			)
 			return false
 		}
-		gear.equipFightGear(there, call.bossCode)
+		// Equipping can trip to the bank (withdraw, equip, deposit) and ends
+		// there: come back to the call tile before ready — a participant
+		// marked ready at the bank stalls the leader until the call expires
+		// (bugs.md, 2026-12-08). [moveTo] also covers the same-map bank,
+		// where [travelTo] would stay put. The group-fight doctrine dresses
+		// the crew by role: the leader (the fighter) tanks, the others strike.
+		val geared = gear.equipGroupFightGear(there, call.bossCode, groupFightRoleOf(there.name))
+		val back = movement.moveTo(geared, tile)
+		if (back.mapId != tile.mapId || back.x != tile.x || back.y != tile.y) {
+			log.info(
+				"{} geared for \"{}\" but is not back on the tile yet (map {} ({},{})).",
+				character.name, call.bossCode, back.mapId, back.x, back.y,
+			)
+			return false
+		}
 		log.info("{} is ready for the group-up on \"{}\".", character.name, call.bossCode)
 		return true
 	}
@@ -110,11 +125,14 @@ class GroupUpService(
 	}
 
 	/**
-	 * The crafter's trigger: [itemCode] cannot be crafted and may drop from a
-	 * boss. Among the bosses that drop it, nearest first, the first whose team
-	 * fight passes the gate (≥[MIN_WIN_RATE]% over [SIM_BATTLES] battles) gets a
-	 * group-up call, and every participant is flagged for the interrupt.
-	 * Returns true when a call was posted.
+	 * The boss trigger: [itemCode] may drop from a boss — either a gear need
+	 * the crafter cannot craft at all ([CrafterJob]'s `bossOnlyNeeds`), or a
+	 * queued chunk whose item only boss-type monsters drop (the combat lane
+	 * [com.tellenn.artifacts.pilot.jobs.CombatChunkWork], which cannot grind
+	 * it solo). Among the bosses that drop it, nearest first, the first whose
+	 * team fight passes the gate (≥[MIN_WIN_RATE]% over [SIM_BATTLES] battles)
+	 * gets a group-up call, and every participant is flagged for the
+	 * interrupt. Returns true when a call was posted.
 	 */
 	suspend fun requestBossFor(itemCode: String, requester: Character): Boolean {
 		if (bus.groupUpCall() != null) return false

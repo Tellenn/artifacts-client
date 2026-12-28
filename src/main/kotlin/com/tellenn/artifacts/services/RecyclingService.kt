@@ -30,12 +30,13 @@ class RecyclingService(
 	/**
 	 * Whether to recycle [itemCode] right now and how: null keeps the item
 	 * (the catalog says it is not recyclable), otherwise the gold to carry
-	 * when enhanced recycling is worth paying for (null = recycle plain).
+	 * for enhanced recycling (null = recycle plain).
 	 *
-	 * Paying is worth it only when it **buys** materials: the 30% bonus
-	 * rounds away for small recipes, so an enhanced recycle that returns the
-	 * same count as the free one is never paid for. Otherwise enhanced wins
-	 * whenever the bank (plus carried gold) can afford it.
+	 * Enhanced is the default (owner's call, 2026-12): the gold is paid even
+	 * when the 30% bonus rounds away on a small recipe. Plain remains only
+	 * the fallback for a bank (plus carried gold) that cannot pay — the
+	 * action would fail on unpaid gold, and a plain recycle still returns
+	 * the materials.
 	 *
 	 * [bankGold] is the caller's local bank state, not a live read: planning ran
 	 * on every recyclable candidate of every pass, and one `GET my/bank` per
@@ -46,9 +47,8 @@ class RecyclingService(
 		if (!item.recyclable) return null
 		val units = item.craft?.items?.sumOf { it.quantity } ?: 0
 		val cost = units * quantity * goldPerIngredient(item.level)
-		val worthIt = cost > 0 && enhancedRecovery(units) > normalRecovery(units) &&
-			bankGold + character.gold >= cost
-		return RecyclePlan(goldForEnhanced = cost.takeIf { worthIt })
+		val payable = cost > 0 && bankGold + character.gold >= cost
+		return RecyclePlan(goldForEnhanced = cost.takeIf { payable })
 	}
 
 	/**
@@ -70,8 +70,8 @@ class RecyclingService(
 
 	/**
 	 * What recycling [itemCode] would decide: [goldForEnhanced] is the gold to
-	 * carry for enhanced recycling (non-null only when it recovers more than
-	 * the free mode and the bank can pay it).
+	 * carry for enhanced recycling (non-null whenever the bank can pay it,
+	 * plain only as the short-on-gold fallback).
 	 */
 	data class RecyclePlan(
 		val goldForEnhanced: Int?,
