@@ -24,6 +24,27 @@ sealed interface RouteLeg {
 }
 
 /**
+ * The world exposes no tile matching the requested content type and/or code,
+ * so the character cannot move there — typically an event-only resource whose
+ * window closed (no tiles until it returns). Typed so a caller can defer the
+ * work that needs the content instead of failing its whole pass; the message
+ * stays the plain one the logs and the ERROR objective show.
+ */
+class NoContentTilesException(
+	/** The requested content type, when the lookup filtered by one. */
+	val contentType: MapContentType?,
+	/** The requested content code, when the lookup filtered by one. */
+	val contentCode: String?,
+) : IllegalStateException(
+	"The world exposes no tiles (" +
+		listOfNotNull(
+			contentType?.let { "content_type=${it.queryValue()}" },
+			contentCode?.let { "content_code=$it" },
+		).joinToString(", ") +
+		"); cannot move.",
+)
+
+/**
  * High-level movement: callers say where they want a character to be, and this
  * service resolves the destination and paces the API calls. It sits on top of
  * the raw API client so the pilot loops never deal with tiles-by-hand.
@@ -385,13 +406,7 @@ class MovementService(
 			error("A tile lookup needs a content type and/or a content code; bare nearest-tile is meaningless (and would fetch the whole world).")
 		}
 		val tiles = allTiles(contentType, contentCode)
-		if (tiles.isEmpty()) {
-			val filters = listOfNotNull(
-				contentType?.let { "content_type=${it.queryValue()}" },
-				contentCode?.let { "content_code=$it" },
-			).joinToString(", ")
-			error("The world exposes no tiles ($filters); cannot move.")
-		}
+		if (tiles.isEmpty()) throw NoContentTilesException(contentType, contentCode)
 
 		val sameLayer = tiles.filter { it.layer == character.layer }
 		val candidates = if (sameLayer.isNotEmpty()) sameLayer else tiles

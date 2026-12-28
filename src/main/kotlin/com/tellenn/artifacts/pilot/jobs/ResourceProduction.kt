@@ -22,10 +22,12 @@ import com.tellenn.artifacts.services.HuntFallback
 import com.tellenn.artifacts.services.InventoryFill
 import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MovementService
+import com.tellenn.artifacts.services.NoContentTilesException
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.TaskGearService
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The starter activity a gatherer role runs, in priority order (roadmap #3):
@@ -73,6 +75,16 @@ class ResourceProduction(
 ) {
 
 	private val log = LoggerFactory.getLogger(ResourceProduction::class.java)
+
+	/**
+	 * Resource codes the world currently exposes no tiles for — an event-only
+	 * resource whose window closed (e.g. `strange_rocks` outside the "Strange
+	 * Apparition" hour). Remembered until restart, like the bus remembers its
+	 * chunks: work needing one of them is deferred (the chunk released, the
+	 * pass moving on to its other lanes) instead of re-claimed every pass to
+	 * fail on the same missing tile.
+	 */
+	private val resourcesWithoutTiles: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
 	/** What a [ResourceProduction] pass works on. */
 	data class Spec(
@@ -123,8 +135,10 @@ class ResourceProduction(
 		if (refined) return true
 		val leveling = levelingProduct(current, spec)
 		if (leveling != null) {
-			craftForLevel(current, leveling, objective)
-			return true
+			// Null = the leveling craft was skipped (a material's resource has
+			// no tiles in the world right now): the pass falls through to its
+			// default gather instead of failing.
+			if (craftForLevel(current, leveling, objective) != null) return true
 		}
 		if (!gatherDefault) {
 			log.info("{}: the bank already covers \"{}\" — skipping the default gather.", name, spec.resource)
@@ -148,6 +162,10 @@ class ResourceProduction(
 	 * recipe of that skill whose materials this character can gather
 	 * ([CraftPlanner.gatherLevelChoices]). Null while the product still grants
 	 * XP, or when nothing better is reachable — the pass keeps its default.
+	 *
+	 * A recipe needing a resource with no tiles in the world right now (see
+	 * [resourcesWithoutTiles]) is skipped too: the leveling ladder works the
+	 * next best recipe instead of re-picking the dead one every pass.
 	 */
 	private suspend fun levelingProduct(character: Character, spec: Spec): String? {
 		val product = spec.product ?: return null
@@ -156,7 +174,11 @@ class ResourceProduction(
 		val units = recipe.items.sumOf { it.quantity }
 		val xp = CraftXp.perCraft(recipe.level ?: 0, character.craftLevel(skill), units, character.wisdom)
 		if (xp > 0) return null
-		return planner.gatherLevelChoices(character, skill).firstOrNull()?.code
+		val choices = planner.gatherLevelChoices(character, skill)
+		if (resourcesWithoutTiles.isEmpty()) return choices.firstOrNull()?.code
+		return choices.firstOrNull { candidate ->
+			recipeResources(candidate.code).none { it in resourcesWithoutTiles }
+		}?.code
 	}
 
 	/**
@@ -164,8 +186,13 @@ class ResourceProduction(
 	 * resource tile ([ProductionService.gather] banks whenever the bag fills),
 	 * then the batch is crafted bank-first and the products banked. The next
 	 * pass re-plans, so leveling climbs the recipe ladder as the skill grows.
+	 *
+	 * Returns null — the caller falls back to its default gather — when a
+	 * material's resource has no tiles in the world right now (an event
+	 * resource whose window closed): the failing code is remembered so later
+	 * passes pick a different recipe instead of retracing the dead one.
 	 */
-	private suspend fun craftForLevel(character: Character, product: String, objective: PassObjective): Character {
+	private suspend fun craftForLevel(character: Character, product: String, objective: PassObjective): Character? {
 		objective.say("Je fabrique $product pour monter de niveau")
 		val recipe = craft.recipe(product)
 		val perCraft = recipe.items.sumOf { it.quantity }
@@ -176,7 +203,16 @@ class ResourceProduction(
 			val resource = checkNotNull(costs.resourceDropping(material.code)) {
 				"\"$product\" needs \"${material.code}\" but no resource drops it."
 			}
-			val tile = movement.nearestTile(current, contentCode = resource.code)
+			val tile = try {
+				movement.nearestTile(current, contentCode = resource.code)
+			} catch (noTiles: NoContentTilesException) {
+				noTiles.contentCode?.let { resourcesWithoutTiles += it }
+				log.info(
+					"{} skips the leveling craft of \"{}\": resource \"{}\" has no tiles in the world (event resource gone?) — gathering instead.",
+					character.name, product, noTiles.contentCode,
+				)
+				return null
+			}
 			current = production.gather(current, tile, material.code, material.quantity)
 		}
 		current = movement.moveToNearest(current, MapContentType.BANK)
@@ -257,6 +293,12 @@ class ResourceProduction(
 	 * time, #4), and the crafter no longer self-gathers what it delegates
 	 * — so a covered chunk cannot be claimed in the first place, and a
 	 * chunk's supply is bounded by its own quantity.
+	 *
+	 * A chunk whose needed resource has no tiles in the world right now
+	 * (an event-only resource whose window closed) is never worked to
+	 * failure: it is deferred — the lock released with its progress kept,
+	 * the resource remembered until restart — and false returned, so the
+	 * pass falls through to its other lanes.
 	 */
 	private suspend fun serveChunk(character: Character, fallback: Spec?, objective: PassObjective): Boolean {
 		val chunk = bus.lockedBy(character.name) ?: claimable(character, fallback?.product) ?: return false
@@ -282,19 +324,45 @@ class ResourceProduction(
 		// gather's quota is a total to hold, carried units included: the chunk's
 		// whole need, not the remaining new units.
 		val need = (chunk.quantity - chunk.banked).coerceAtLeast(0)
+
+		// A resource the world exposes no tiles for right now can be gathered
+		// by no one (an event-only resource whose window closed): defer the
+		// chunk — never work it to failure. The lock is released (an
+		// interrupted chunk is unclaimed, not orphaned) and the resource is
+		// remembered, so this pass falls through to its other work and later
+		// passes do not re-claim the same dead chunk.
+		if (remaining > 0) {
+			deferredResource(chunk.itemCode, crafted = spec.product == chunk.itemCode)?.let { resource ->
+				defer(character.name, chunk, resource)
+				return false
+			}
+		}
+
 		log.info(
 			"{} works {}'s chunk: {}/{} ×\"{}\" banked, {} left after what it carries.",
 			character.name, chunk.requester, chunk.banked, chunk.quantity, chunk.itemCode, remaining,
 		)
 		objective.say("Je récolte ${chunk.itemCode} pour ${chunk.requester}")
 
-		if (remaining > 0) {
-			current = if (spec.product == chunk.itemCode) {
-				serveCrafts(current, chunk.itemCode, remaining, delivery)
-			} else {
-				val tile = movement.nearestTile(current, contentCode = spec.resource)
-				production.gather(current, tile, chunk.itemCode, need, delivery::observe)
+		try {
+			if (remaining > 0) {
+				current = if (spec.product == chunk.itemCode) {
+					serveCrafts(current, chunk.itemCode, remaining, delivery)
+				} else {
+					val tile = movement.nearestTile(current, contentCode = spec.resource)
+					production.gather(current, tile, chunk.itemCode, need, delivery::observe)
+				}
 			}
+		} catch (noTiles: NoContentTilesException) {
+			// The resource's tiles vanished between the guard and the gather
+			// (the event window just closed): bank whatever this pass already
+			// gathered — a full bag must never strand the work — then defer
+			// like the guard above.
+			current = movement.moveToNearest(current, MapContentType.BANK)
+			current = bank.depositAll(current)
+			delivery.observe(current)
+			defer(character.name, chunk, noTiles.contentCode)
+			return false
 		}
 
 		current = movement.moveToNearest(current, MapContentType.BANK)
@@ -368,13 +436,33 @@ class ResourceProduction(
 
 	/**
 	 * How much [character] wants to serve [chunk]: null when it cannot serve
-	 * it at all (its skill level is short, or the item is a monster drop the
-	 * fighter supplies), otherwise the rank [affinity] gives the chunk's kind
-	 * (0 = the role's own trade).
+	 * it at all (its skill level is short, the item is a monster drop the
+	 * fighter supplies, or a needed resource has no tiles in the world right
+	 * now), otherwise the rank [affinity] gives the chunk's kind (0 = the
+	 * role's own trade).
 	 */
 	private suspend fun serveRank(character: Character, ownProduct: String?, chunk: WorkChunk, role: CharacterRole?): Int? {
-		if (chunk.itemCode == ownProduct) return 0
+		if (chunk.itemCode == ownProduct) {
+			// The character's own crafted product: claimable unless one of its
+			// recipe's resources is deferred — claiming it would just release
+			// it again every pass.
+			deferredResource(chunk.itemCode, crafted = true)?.let { resource ->
+				log.info(
+					"{} leaves {} ×\"{}\" open: resource \"{}\" has no tiles in the world.",
+					character.name, chunk.quantity, chunk.itemCode, resource,
+				)
+				return null
+			}
+			return 0
+		}
 		val resource = costs.resourceDropping(chunk.itemCode) ?: return null
+		if (resource.code in resourcesWithoutTiles) {
+			log.info(
+				"{} leaves {} ×\"{}\" open: resource \"{}\" has no tiles in the world.",
+				character.name, chunk.quantity, chunk.itemCode, resource.code,
+			)
+			return null
+		}
 		val level = character.gatheringLevel(resource.skill)
 		if (level < resource.level) {
 			log.info(
@@ -386,6 +474,42 @@ class ResourceProduction(
 		}
 		return role?.affinity(resource.skill) ?: 1
 	}
+
+	/**
+	 * Release [chunk] for [characterName] — progress kept, the chunk stays
+	 * OPEN for its expiry (an interrupted chunk is unclaimed, not orphaned) —
+	 * and remember [resource] as tile-less so later passes do not re-claim
+	 * work that needs it, until restart.
+	 */
+	private fun defer(characterName: String, chunk: WorkChunk, resource: String?) {
+		resource?.let { resourcesWithoutTiles += it }
+		log.info(
+			"{} releases the chunk of {} ×\"{}\": resource \"{}\" has no tiles in the world (event resource gone?) — deferring.",
+			characterName, chunk.quantity, chunk.itemCode, resource,
+		)
+		bus.release(chunk.id)
+	}
+
+	/**
+	 * The deferred resource a chunk of [itemCode] needs — a code the world
+	 * currently exposes no tiles for ([resourcesWithoutTiles]) — or null when
+	 * the chunk is servable. A crafted product ([crafted]) needs any of its
+	 * recipe materials' resources; a raw item its own dropper. Free while
+	 * nothing is deferred.
+	 */
+	private suspend fun deferredResource(itemCode: String, crafted: Boolean): String? {
+		if (resourcesWithoutTiles.isEmpty()) return null
+		val needed = if (crafted) {
+			recipeResources(itemCode)
+		} else {
+			listOfNotNull(costs.resourceDropping(itemCode)?.code)
+		}
+		return needed.firstOrNull { it in resourcesWithoutTiles }
+	}
+
+	/** The resource codes dropping the materials of [product]'s recipe — what gathering a crafted product needs. */
+	private suspend fun recipeResources(product: String): List<String> =
+		craft.recipe(product).items.mapNotNull { costs.resourceDropping(it.code)?.code }
 
 	companion object {
 		/** Levels under the crafter's lowest crafting level that trigger the hunt rule. */

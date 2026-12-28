@@ -108,6 +108,46 @@ class ResourceProductionTest {
 
 	private val birchWood = hardwoodPlank.copy(name = "Birch Wood", code = "birch_wood", subtype = "wood", craft = null)
 
+	/**
+	 * An event-only tree: its wood exists only while the event window is open,
+	 * and the world exposes no tile for it outside the window.
+	 */
+	private val strangeTree = Resource(
+		name = "Strange Tree",
+		code = "strange_tree",
+		skill = GatheringSkill.WOODCUTTING,
+		level = 1,
+		drops = listOf(DropRate(code = "strange_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
+	private val strangePlank = Item(
+		name = "Strange Plank",
+		code = "strange_plank",
+		level = 1,
+		type = "resource",
+		subtype = "plank",
+		description = "A scripted product.",
+		tradeable = true,
+		// The event wood comes first: a pass that cannot gather it stops before
+		// touching the always-there ash.
+		craft = Craft(
+			skill = CraftSkill.WOODCUTTING,
+			level = 1,
+			items = listOf(SimpleItem("strange_wood", 1), SimpleItem("ash_wood", 1)),
+		),
+	)
+
+	private val strangeWood = strangePlank.copy(name = "Strange Wood", code = "strange_wood", subtype = "wood", craft = null)
+
+	/** A plain second wood of the same trade: a chunk of it is always servable. */
+	private val yewTree = Resource(
+		name = "Yew Tree",
+		code = "yew_tree",
+		skill = GatheringSkill.WOODCUTTING,
+		level = 1,
+		drops = listOf(DropRate(code = "yew_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
 	private val ashTreeResource = Resource(
 		name = "Ash Tree",
 		code = "ash_tree",
@@ -165,6 +205,8 @@ class ResourceProductionTest {
 		extraTrees: List<Resource> = emptyList(),
 		extraItems: List<Item> = emptyList(),
 		initialCarrying: List<InventorySlot> = emptyList(),
+		/** Content codes the world exposes no tiles for — an event resource whose window closed. */
+		missingTiles: MutableSet<String> = mutableSetOf(),
 	): Scripted {
 		val requests = mutableListOf<String>()
 		val crafts = mutableListOf<String>()
@@ -241,13 +283,17 @@ class ResourceProductionTest {
 				path == "maps" -> when {
 					request.url.parameters["content_type"] == "workshop" -> respond(page(workshop))
 					request.url.parameters["content_type"] == "bank" -> respond(page(bank))
-					request.url.parameters["content_code"] != null ->
-						respond(
+					request.url.parameters["content_code"] != null -> when {
+						// An event resource whose window closed: the world exposes no
+						// tile for it — an empty page, like the live API answers.
+						request.url.parameters["content_code"] in missingTiles -> respond(page())
+						else -> respond(
 							page(
 								knownTiles.firstOrNull { it.skin == request.url.parameters["content_code"] }
 									?: error("no tile hosts ${request.url.parameters["content_code"]}"),
 							),
 						)
+					}
 					else -> error("unexpected maps query: ${request.url.parameters}")
 				}
 
@@ -533,6 +579,133 @@ class ResourceProductionTest {
 	}
 
 	@Test
+	fun `a locked chunk whose event resource vanished is released and deferred, not fatal`() = runTest {
+		// The production shape: a chunk of an event product is worked while the
+		// event window is open; the window closes between two passes, and the
+		// world no longer exposes the event resource's tiles.
+		val eventGone = mutableSetOf<String>()
+		val scripted = script(
+			missingTiles = eventGone,
+			extraTrees = listOf(strangeTree),
+			extraItems = listOf(strangePlank, strangeWood),
+			initialBank = mapOf("strange_wood" to 6, "ash_wood" to 6),
+		)
+		scripted.bus.queueWork("Renoir", "strange_plank", 5)
+		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
+
+		scripted.production.pass("Kepo", spec)
+		val locked = scripted.bus.lockedBy("Kepo")
+		assertEquals(ChunkState.LOCKED, locked?.state, "the window is open: the chunk is locked with progress")
+		assertEquals(2, locked?.banked, "one bag-sized batch of 2 planks was banked")
+
+		eventGone += "strange_tree" // the window closes: no strange_tree tiles anywhere
+
+		val said = mutableListOf<String>()
+		scripted.production.pass("Kepo", spec, PassObjective { said += it })
+
+		val chunk = scripted.bus.queue().single()
+		assertEquals(ChunkState.OPEN, chunk.state, "the lock is released: the chunk is unclaimed, not orphaned")
+		assertNull(chunk.claimedBy)
+		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertEquals(2, chunk.banked, "the progress banked before the window closed is kept")
+		assertEquals(
+			"Je fabrique strange_plank depuis la banque",
+			said.last(),
+			"serveChunk returned false: the pass fell through to its bank refinement",
+		)
+	}
+
+	@Test
+	fun `a later pass does not re-claim a deferred chunk while its resource is still missing`() = runTest {
+		val scripted = script(
+			missingTiles = mutableSetOf("strange_tree"),
+			extraTrees = listOf(strangeTree, yewTree),
+			extraItems = listOf(strangePlank, strangeWood),
+			initialBank = mapOf("strange_wood" to 6, "ash_wood" to 6),
+		)
+		scripted.bus.queueWork("Renoir", "strange_plank", 5)
+		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
+
+		scripted.production.pass("Kepo", spec) // defers: the lock is released, "strange_tree" remembered
+
+		// A servable chunk of the same trade appears: the next pass must claim
+		// and work it, never re-claiming the deferred chunk only to release it
+		// again every pass.
+		scripted.bus.queueWork("Renoir", "yew_wood", 2)
+		val said = mutableListOf<String>()
+		scripted.production.pass("Kepo", spec, PassObjective { said += it })
+
+		assertEquals("Je récolte yew_wood pour Renoir", said.single(), "the servable chunk is claimed and worked")
+		val left = scripted.bus.queue().single()
+		assertEquals("strange_plank", left.itemCode, "the deferred chunk is still waiting, untouched")
+		assertEquals(ChunkState.OPEN, left.state)
+		assertNull(left.claimedBy, "no claim-release churn while the resource is gone")
+		assertEquals(2, scripted.bank["yew_wood"], "the yew chunk was served to completion")
+	}
+
+	@Test
+	fun `a crafted chunk whose materials all have tiles is served as before`() = runTest {
+		val scripted = script(
+			extraTrees = listOf(strangeTree),
+			extraItems = listOf(strangePlank, strangeWood),
+		)
+		scripted.bus.queueWork("Renoir", "strange_plank", 2)
+		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
+
+		scripted.production.pass("Kepo", spec)
+
+		assertEquals(emptyList(), scripted.bus.queue(), "2 planks complete the 2-unit chunk in one pass")
+		assertEquals(2, scripted.bank["strange_plank"])
+		assertTrue(
+			scripted.visited.containsAll(listOf("ash_tree", "strange_tree")),
+			"both woods are gathered at their own trees",
+		)
+	}
+
+	@Test
+	fun `a leveling craft whose material's resource has no tiles is skipped, not fatal`() = runTest {
+		// The leveling lane of the same bug: the best teaching recipe needs an
+		// event material whose window closed.
+		val eventPlank = Item(
+			name = "Event Plank",
+			code = "event_plank",
+			level = 10,
+			type = "resource",
+			subtype = "plank",
+			description = "A scripted product.",
+			tradeable = true,
+			craft = Craft(skill = CraftSkill.WOODCUTTING, level = 10, items = listOf(SimpleItem("strange_wood", 1))),
+		)
+		val eventWood = eventPlank.copy(name = "Event Wood", code = "event_wood", subtype = "wood", craft = null)
+		val scripted = script(
+			woodcuttingLevel = 12,
+			missingTiles = mutableSetOf("strange_tree"),
+			extraTrees = listOf(strangeTree, spruceTree),
+			extraItems = listOf(eventPlank, eventWood, sprucePlank, spruceWood),
+		)
+		val said = mutableListOf<String>()
+
+		scripted.production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je fabrique event_plank pour monter de niveau", said.first(), "ash teaches nothing at 12: the event recipe is the ladder's top")
+		assertEquals(
+			"Je récolte ash_tree pour fabriquer ash_plank",
+			said.last(),
+			"the skipped leveling craft falls back to the default gather instead of failing",
+		)
+		assertEquals(listOf("ash_plank"), scripted.crafts, "the event recipe never crafts: the default product does")
+
+		scripted.production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals(
+			"Je fabrique spruce_plank pour monter de niveau",
+			said.last(),
+			"the next pass levels through the next recipe, never re-picking the dead one",
+		)
+		assertEquals(listOf("ash_plank", "spruce_plank"), scripted.crafts)
+	}
+
+	@Test
 	fun `a gatherer tries its own trade before another skill's chunk`() = runTest {
 		val (production, bus, _) = script()
 		bus.queueWork("Renoir", "adamantite_ore", 2) // mining, first in pool order
@@ -739,9 +912,9 @@ class ResourceProductionTest {
 		access = MapAccess(type = MapAccessType.STANDARD),
 	)
 
-	private fun page(tile: GameMap) = json.encodeToString(
+	private fun page(vararg tiles: GameMap) = json.encodeToString(
 		DataPage.serializer(GameMap.serializer()),
-		DataPage(data = listOf(tile), total = 1, page = 1, size = 100, pages = 1),
+		DataPage(data = tiles.toList(), total = tiles.size, page = 1, size = 100, pages = 1),
 	)
 
 	private fun cooldown() = Cooldown(

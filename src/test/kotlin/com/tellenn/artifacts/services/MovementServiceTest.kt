@@ -304,6 +304,23 @@ class MovementServiceTest {
 	}
 
 	@Test
+	fun `a content code with no tiles in the world fails with the typed no-tiles failure`() = runTest {
+		// The production shape: an event-only resource whose window closed —
+		// zero tiles in the world — must surface its own typed failure so the
+		// caller can defer the work instead of failing its whole pass.
+		val character = sampleCharacter(name = "Tellenn")
+		val (gameApi, requests) = gameApi(character, pages = mapOf(1 to emptyList()))
+
+		val failure = assertFailsWith<NoContentTilesException> {
+			MovementService(gameApi, emptyWorld()).nearestTile(character, contentCode = "strange_rocks")
+		}
+
+		assertEquals("The world exposes no tiles (content_code=strange_rocks); cannot move.", failure.message)
+		assertEquals("strange_rocks", failure.contentCode)
+		assertEquals(1, requests.count { it.first == "maps" }, "the whole world is still searched before failing")
+	}
+
+	@Test
 	fun `nearest tile is searched across every page`() = runTest {
 		val character = sampleCharacter(name = "Kepo", x = 5, y = 5, mapId = 1)
 		val nearOnPage2 = tile(x = 6, y = 5, mapId = 272)
