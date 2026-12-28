@@ -40,7 +40,7 @@
 | **Inter-character bus** | The chunked work pool between character loops: needs split into chunks, left free for any capable crew member to claim (lock) and bank — locks and progress observable | in progress — material work pool landed, group-up deferred — see [roadmap.md](roadmap.md) |
 | **World listener** | Websocket client (`wss://realtime.artifactsmmo.com`) receiving world events / notifications, persisting them to the event store for the report API and feeding the event-priority reaction pass | done (v1) — see [roadmap.md](roadmap.md) |
 | **Report API** | REST endpoints (`/report/...`, plus the manual `/commands` and the local `/simulation` endpoints) consumed by the front-end | in progress — v1 polling endpoints landed (status, objectives, work queue with locks, raids, characters, bank, merchant listings, rate-limit indicator) plus the local simulation endpoint — see [roadmap.md](roadmap.md) |
-| **Observability** | Metrics for the API client, engine passes, manual orders, combat, world events and live engine gauges, exposed to Prometheus through the actuator for Grafana | done — see [roadmap.md](roadmap.md) (§20) |
+| **Observability** | Metrics for the API client, engine passes, manual orders, combat, world events and live engine gauges, exposed to Prometheus through the actuator for Grafana, plus a Discord webhook alerter on failed game API calls (deduplicated, quiet statuses as bursts) | done — see [roadmap.md](roadmap.md) (§20) and [deployment.md](deployment.md) |
 
 ## Concurrency model (direction)
 

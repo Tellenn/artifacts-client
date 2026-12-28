@@ -34,5 +34,20 @@ fun interface ApiErrorRecorder {
 	companion object {
 		/** The no-op recorder (tests, standalone harnesses). */
 		val NONE = ApiErrorRecorder { }
+
+		/** Fan-out of every recorder bean, e.g. the Mongo store and the Discord alerter. */
+		fun of(recorders: List<ApiErrorRecorder>): ApiErrorRecorder =
+			if (recorders.size == 1) recorders[0] else CompositeApiErrorRecorder(recorders)
+	}
+}
+
+/**
+ * Sends every failure to every wrapped recorder, isolating them: one recorder
+ * failing (or hanging) never affects the others — they are all best-effort
+ * by contract anyway.
+ */
+class CompositeApiErrorRecorder(private val recorders: List<ApiErrorRecorder>) : ApiErrorRecorder {
+	override suspend fun record(report: ApiErrorReport) {
+		recorders.forEach { recorder -> runCatching { recorder.record(report) } }
 	}
 }

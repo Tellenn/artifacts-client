@@ -307,6 +307,29 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   `api_errors`, 90-day lazy retention; read via `GET /report/errors`.
 - **Status:** pinned — model `observability/ApiErrorRecord` + `MongoApiErrorStore`.
 
+## DiscordAlert (game API error alert)
+
+- **Represents:** the Discord notification twin of [ApiErrorRecord]: what a
+  failed game API call looks like when it pages a human. Local-only object,
+  no upstream.
+- **Shape:** one Discord embed — title (`Game API <status> error` or
+  `Game API <status> burst`), the call signature (`method path`), the game
+  error code, the character, the message and an occurrence count. Never
+  request/response bodies or stack traces: a Discord destination's
+  retention is out of our control, unlike the local 90-day Mongo log.
+- **Delivery:** a channel webhook (`webhook-url`) and/or a direct message
+  (`bot-token` + `dm-user-id`, a headless bot — the DM channel is opened
+  once per process and reused; no gateway, no intents). The bot token is a
+  full account credential: it only ever travels in the Authorization
+  header, never in a log or a payload.
+- **Posting policy:** one alert per `method + path + status` per 5-minute
+  window (repeats fold into the next alert); the timegate statuses 429/499
+  are quiet — only a burst of 10 inside a window alerts; a rolling
+  5-per-minute ceiling bounds everything. Blank webhook = inert alerter.
+- **Status:** pinned — model `observability/DiscordAlertService` + config
+  `artifacts-client.alerts.discord.*`, fanned out from the game API's error
+  capture by the composite `ApiErrorRecorder`.
+
 ## WsEnvelope (websocket message)
 - **Represents:** the wrapper for messages arriving on the game websocket —
   world events and notifications.

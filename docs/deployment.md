@@ -42,6 +42,8 @@ for the browser experience — the compose still publishes the v1 host ports
 | Variable | Used by | Notes |
 |---|---|---|
 | `ARTIFACTS_API_TOKEN` | app | game API token (`artifacts-client.game-api.token`) |
+| `DISCORD_WEBHOOK_URL` | app | Discord webhook receiving game API error alerts as **channel posts** (`artifacts-client.alerts.discord.webhook-url`); unset = off |
+| `DISCORD_BOT_TOKEN` + `DISCORD_DM_USER_ID` | app | delivers the same alerts as **DMs** instead of (or beside) channel posts (`artifacts-client.alerts.discord.bot-token` / `dm-user-id`); unset = DMs off |
 | `GRAFANA_ADMIN_PASSWORD` | grafana | defaults to `admin` |
 
 v1's `ARTIFACTS_API_KEY` / `ARTIFACTS_API_URL` are gone: v2 reads the token
@@ -73,6 +75,44 @@ from `ARTIFACTS_API_TOKEN`, and the game API base URL is baked into
   UI; provisioning reloads the file every 30s but UI edits are allowed
   (`allowUiUpdates`).
 
+## Alerting (game API errors)
+
+The app alerts on its own failed game API calls — no external watcher needed
+for those: every failure already reaches the `ApiErrorRecorder`, whose wiring
+is now a fan-out (composite recorder) of the Mongo error log **and** a
+Discord webhook alerter (`observability/DiscordAlertService`, config
+`artifacts-client.alerts.discord.*`).
+
+- Two delivery targets, independently configured (a decision reaches every
+  target set):
+  - **Channel post** — `DISCORD_WEBHOOK_URL`: a channel webhook (channel
+    settings → Integrations → Webhooks). Webhooks are channel-bound by
+    Discord design, so this mode cannot DM.
+  - **Direct message** — `DISCORD_BOT_TOKEN` + `DISCORD_DM_USER_ID`: a
+    headless bot (no gateway connection, no intents — sending DMs is two
+    REST calls: open the DM channel once, then post the same payload).
+    Setup, once: Developer Portal → New Application → Bot → **Reset
+    Token** (that token is a full account credential — treat it like the
+    game API token); invite the bot to a server you own
+    (`https://discord.com/oauth2/authorize?client_id=<APP_ID>&scope=bot`,
+    no permissions needed); your user ID is *Copy User ID* with developer
+    mode enabled. The bot must share a server with that user, and the user
+    must allow DMs from server members — a 403 there is logged, never fatal.
+- One alert per `method + path + status` per 5-minute window; repeats are
+  counted silently and folded into the next alert. The in-game timegate
+  statuses 429/499 are never sent one by one — only as a burst alert once 10
+  land inside a window.
+- A rolling 5-alert-decisions-per-minute ceiling bounds everything (each
+  decision reaches every configured target).
+- The embed carries the call signature, status, game error code, character
+  and message — never request/response bodies: a Discord channel's retention
+  is out of our control, unlike the local 90-day Mongo log.
+
+What this does **not** cover: the app being down, the loops stopped or the
+world listener dead — a dead app cannot announce itself. Availability
+alerting stays a deployment concern, tracked in [Todo.md](../Todo.md)
+(Grafana alerting or Alertmanager on the metrics above).
+
 ## Operations
 
 ```bash
@@ -98,5 +138,6 @@ kill or a host reboot.
   game server is the persistence layer, roadmap #1).
 - **No app-level auth.** The report and command APIs trust the deployment's
   reverse proxy (see above).
-- **Alerting** is tracked in [Todo.md](../Todo.md) (the dashboard itself is
-  provisioned).
+- **Alerting** — in-app error alerts to Discord are wired (see "Alerting"
+  above); *availability* alerting (app down, loops stopped, world listener
+  dead) is still tracked in [Todo.md](../Todo.md).

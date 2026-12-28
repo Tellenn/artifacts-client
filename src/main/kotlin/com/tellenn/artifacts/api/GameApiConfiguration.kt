@@ -26,12 +26,22 @@ class GameApiConfiguration {
 	@Bean
 	fun gameApi(
 		config: GameApiConfig,
-		errorRecorder: ApiErrorRecorder,
+		/** Every recorder bean (Mongo error log, Discord alerter, …), fanned out by the composite. */
+		errorRecorders: List<ApiErrorRecorder>,
 		interrupts: InterruptFlag,
 		metrics: ApiCallMetrics,
 		catalog: CatalogCache,
 		snapshots: CharacterSnapshotStore,
 		clock: ServerClock,
 		tracker: RateLimitTracker,
-	): GameApi = GameApi(config, errorRecorder, interrupts, metrics, catalog, snapshots, clock, tracker)
+	): GameApi = GameApi(
+		config,
+		ApiErrorRecorder.of(errorRecorders),
+		interrupts,
+		metrics,
+		catalog,
+		snapshots,
+		clock,
+		tracker,
+	)
 }

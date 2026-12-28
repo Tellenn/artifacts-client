@@ -34,6 +34,24 @@ artifacts-client:
     # read is coalesced to this interval.
     rate-limit:
       refresh-interval: PT1M
+  alerts:
+    discord:
+      # Discord webhook receiving game API error alerts (channel settings →
+      # Integrations → Webhooks). The URL embeds a Discord secret, so it comes
+      # from the environment; unset keeps the alerter inert.
+      webhook-url: ${DISCORD_WEBHOOK_URL:}
+      # Direct-message delivery instead of (or beside) the channel post: a
+      # bot token + the user ID to DM. The bot must share a server with that
+      # user (see docs/deployment.md); unset keeps DMs off.
+      bot-token: ${DISCORD_BOT_TOKEN:}
+      dm-user-id: ${DISCORD_DM_USER_ID:}
+      # One alert per method+path+status per window, repeats counted into the
+      # next one; the timegate statuses below are only alerted as bursts.
+      dedup-window: PT5M
+      quiet-statuses: [429, 499]
+      burst-threshold: 10
+      # Rolling ceiling across all alerts, whatever the keys.
+      max-per-minute: 5
 
 # Exposed for the Prometheus scraper (see monitoring/prometheus.yml and
 # docs/deployment.md). health also backs the docker-compose healthcheck.

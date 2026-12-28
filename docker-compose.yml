@@ -5,7 +5,9 @@
 # below; its reverse proxy routes the website to:
 #   app:8080  grafana:3000  prometheus:9090
 #
-# Required env vars (host): ARTIFACTS_API_TOKEN, optional GRAFANA_ADMIN_PASSWORD.
+# Required env vars (host): ARTIFACTS_API_TOKEN, optional GRAFANA_ADMIN_PASSWORD,
+# optional DISCORD_WEBHOOK_URL (channel alerts) and/or DISCORD_BOT_TOKEN +
+# DISCORD_DM_USER_ID (DM alerts).
 
 services:
   app:
@@ -16,6 +18,13 @@ services:
       - "8880:8080"
     environment:
       - ARTIFACTS_API_TOKEN=${ARTIFACTS_API_TOKEN}
+      # Discord webhook for game API error alerts (docs/deployment.md);
+      # unset keeps the alerter inert.
+      - DISCORD_WEBHOOK_URL=${DISCORD_WEBHOOK_URL:-}
+      # Direct-message delivery (bot token + the user ID to DM); set both to
+      # get alerts as DMs instead of channel posts. Unset = DMs off.
+      - DISCORD_BOT_TOKEN=${DISCORD_BOT_TOKEN:-}
+      - DISCORD_DM_USER_ID=${DISCORD_DM_USER_ID:-}
       # Spring Boot 4 binds Mongo under `spring.mongodb.*` (Boot 3's
       # `spring.data.mongodb.*` is gone). One aligned database name: the URI
       # and the explicit database agree on "tellenn-artifacts".
