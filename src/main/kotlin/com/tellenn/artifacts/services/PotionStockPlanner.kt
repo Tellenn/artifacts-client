@@ -45,19 +45,27 @@ object PotionStockPlanner {
 	 * A kind is eligible when it is under its target *and* either under half
 	 * (the trigger) or already [restocking] from an earlier pass (the
 	 * hysteresis: once started, the refill runs to the target instead of
-	 * stopping at the first batch above half). A started refill goes first;
-	 * among eligible kinds the lowest stock relative to the target wins
-	 * (ties by code).
+	 * stopping at the first batch above half) *and* the crew can supply its
+	 * materials ([canAcquire] — a restock nobody can serve is not planned,
+	 * it would only queue work that idles the crew). A started refill goes
+	 * first; among eligible kinds the lowest stock relative to the target
+	 * wins (ties by code).
+	 *
+	 * [canAcquire] is asked only of kinds already under their trigger, so a
+	 * caller that resolves it expensively (catalog reads) never pays for a
+	 * kind at its target.
 	 */
 	fun next(
 		stock: Map<String, Int>,
 		potions: Map<String, Potion>,
 		canCraft: (String) -> Boolean,
 		restocking: Set<String> = emptySet(),
+		canAcquire: (Need) -> Boolean = { true },
 	): Need? = potions.values
 		.filter { canCraft(it.item.code) }
 		.map { Need(it, stock[it.item.code] ?: 0) }
 		.filter { it.stock < it.target && (it.code in restocking || it.stock * 2 < it.target) }
+		.filter(canAcquire)
 		.minWithOrNull(
 			compareBy<Need> { it.code !in restocking }
 				.thenBy { it.stock.toDouble() / it.target }

@@ -44,6 +44,13 @@ class MaterialCostEstimator(
 	suspend fun resourceDropping(code: String): Resource? =
 		gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
 
+	/**
+	 * Whether some monster drops [code] — an acquirable source the fighter's
+	 * combat-chunk lane supplies (no gathering level gates it).
+	 */
+	suspend fun droppedByMonster(code: String): Boolean =
+		gameApi.docs.monsters.getAll(drop = code, page = 1, size = 1).data.isNotEmpty()
+
 	private suspend fun resolve(
 		code: String,
 		stock: Map<String, Int>,
@@ -81,9 +88,6 @@ class MaterialCostEstimator(
 		resolving.remove(code)
 		return cost
 	}
-
-	private suspend fun droppedByMonster(code: String): Boolean =
-		gameApi.docs.monsters.getAll(drop = code, page = 1, size = 1).data.isNotEmpty()
 
 	companion object {
 		/** Gathering cooldown: "29s + max(1, floor(resource level / 2))" — the documented formula. */

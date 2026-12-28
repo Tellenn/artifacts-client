@@ -12,18 +12,30 @@ import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
+import com.tellenn.artifacts.api.model.map.MapContent
+import com.tellenn.artifacts.api.model.map.MapContentType
+import com.tellenn.artifacts.api.model.map.MapInteraction
+import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.Condition
 import com.tellenn.artifacts.api.model.shared.ConditionOperator
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.DataPage
+import com.tellenn.artifacts.api.model.shared.DropRate
+import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.support.FakeWorldGraph
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
+import com.tellenn.artifacts.world.WorldGraph
+import com.tellenn.artifacts.world.WorldGraphProvider
+import com.tellenn.artifacts.world.computeGrids
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
@@ -106,6 +118,64 @@ class ConsumableStockServiceTest {
 		override suspend fun potions(): Map<String, Potion> = potions.associateBy { it.item.code }
 	}
 
+	/** A gatherable resource fixture: [code]'s tiles drop [drops] at [level] of [skill]. */
+	private fun resource(code: String, skill: GatheringSkill, level: Int, drops: List<String>) = Resource(
+		name = code,
+		code = code,
+		skill = skill,
+		level = level,
+		drops = drops.map { DropRate(code = it, rate = 1, minQuantity = 1, maxQuantity = 1) },
+	)
+
+	/** A raw material catalog entry, craftable through [craft] (null = not craftable). */
+	private fun material(code: String, craft: Craft? = null) = Item(
+		name = code,
+		code = code,
+		level = 1,
+		type = "resource",
+		subtype = "material",
+		description = "A material.",
+		tradeable = true,
+		craft = craft,
+	)
+
+	/** A monster that drops [code] — what the fighter's combat-chunk lane serves. */
+	private fun monsterDropping(code: String) = Monster(
+		name = code,
+		code = "monster_of_$code",
+		level = 1,
+		type = MonsterType.NORMAL,
+		hp = 10,
+		attackFire = 0, attackEarth = 0, attackWater = 0, attackAir = 0,
+		resFire = 0, resEarth = 0, resWater = 0, resAir = 0,
+		criticalStrike = 0, initiative = 0,
+		minGold = 0, maxGold = 0,
+		drops = listOf(DropRate(code = code, rate = 1, minQuantity = 1, maxQuantity = 1)),
+	)
+
+	/** A world tile hosting the resource [code] — what the gate's in-memory scan looks for. */
+	private fun resourceTile(mapId: Int, code: String) = GameMap(
+		mapId = mapId,
+		name = code,
+		skin = "resource",
+		x = 10,
+		y = 10,
+		layer = MapLayer.OVERWORLD,
+		access = MapAccess(type = MapAccessType.STANDARD),
+		interactions = MapInteraction(content = MapContent(MapContentType.RESOURCE, code)),
+	)
+
+	/** The production antidote shape: alchemy 30, two bars, a sap and a leaf per craft. */
+	private fun antidote() = potion(
+		"antidote",
+		PotionKind.OTHER,
+		recipe = Craft(
+			CraftSkill.ALCHEMY, 30,
+			listOf(SimpleItem("strangold_bar", 2), SimpleItem("maple_sap", 1), SimpleItem("glowstem_leaf", 1)),
+			2,
+		),
+	)
+
 	/** An in-memory catalog over [items]: teleport effects become travel stock, heal effects food. */
 	private fun catalog(vararg items: Item): ConsumableCatalog = object : ConsumableCatalog {
 		override suspend fun teleportPotions(): Map<String, TeleportPotion> =
@@ -136,14 +206,23 @@ class ConsumableStockServiceTest {
 
 	/**
 	 * A [ConsumableStockService] over a scripted transport: the account bank is
-	 * [startBank] (kept in sync by deposit/withdraw), and a move parks the
-	 * character on [bankTile]. Captures each request's path and body.
+	 * [startBank] (kept in sync by deposit/withdraw), a move parks the
+	 * character on [bankTile], the servability gate's catalog reads answer
+	 * from [resources] (the resource dropping each material), [items] (the
+	 * materials' own recipes) and [monsterDrops] (what some monster drops),
+	 * and the gate's world scan reads [world]. Captures each request's path
+	 * and body. [Scripted.bank] is the engine's live bank, so a test can
+	 * steer the stock between calls.
 	 */
 	private fun script(
 		character: Character,
 		startBank: Map<String, Int>,
 		catalog: ConsumableCatalog,
-	): Pair<ConsumableStockService, MutableList<Pair<String, String?>>> {
+		resources: Map<String, Resource> = emptyMap(),
+		items: Map<String, Item> = emptyMap(),
+		monsterDrops: Set<String> = emptySet(),
+		world: WorldGraphProvider = emptyWorld(),
+	): Scripted {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var state = character
 		val bank = startBank.toMutableMap()
@@ -158,6 +237,48 @@ class ConsumableStockServiceTest {
 						DataPage(bank.map { SimpleItem(it.key, it.value) }, bank.size, 1, 100, 1),
 					),
 				)
+
+				path == "my/characters" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ListSerializer(Character.serializer())),
+						GameEnvelope(listOf(character)),
+					),
+				)
+
+				// The servability gate: the resource dropping each material.
+				path == "resources" -> {
+					val drop = request.url.parameters["drop"]
+					val data = listOfNotNull(resources[drop])
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Resource.serializer()),
+							DataPage(data, data.size, 1, 1, 1),
+						),
+					)
+				}
+
+				// The servability gate: a material's own craft recipe.
+				path.startsWith("items/") -> {
+					val code = path.removePrefix("items/")
+					respond(
+						json.encodeToString(
+							GameEnvelope.serializer(Item.serializer()),
+							GameEnvelope(items[code] ?: error("unexpected item lookup: $code")),
+						),
+					)
+				}
+
+				// The servability gate: what some monster drops.
+				path == "monsters" -> {
+					val drop = request.url.parameters["drop"]
+					val data = if (drop != null && drop in monsterDrops) listOf(monsterDropping(drop)) else emptyList()
+					respond(
+						json.encodeToString(
+							DataPage.serializer(Monster.serializer()),
+							DataPage(data, data.size, 1, 1, 1),
+						),
+					)
+				}
 
 				path == "maps" -> respond(
 					json.encodeToString(
@@ -194,9 +315,23 @@ class ConsumableStockServiceTest {
 		}
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
-		val service = ConsumableStockService(BankService(gameApi, PassthroughBankState(gameApi), catalog), MovementService(gameApi, emptyWorld()), catalog)
-		return service to requests
+		val service = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi), catalog),
+			MovementService(gameApi, world),
+			catalog,
+			MaterialCostEstimator(gameApi),
+			world,
+			CraftService(gameApi),
+		)
+		return Scripted(service, requests, bank)
 	}
+
+	/** What a scripted service exposes to its test: the flow's captured requests and the live bank. */
+	private data class Scripted(
+		val service: ConsumableStockService,
+		val requests: MutableList<Pair<String, String?>>,
+		val bank: MutableMap<String, Int>,
+	)
 
 	private fun cooldown() = Cooldown(
 		totalSeconds = 1,
@@ -400,7 +535,7 @@ class ConsumableStockServiceTest {
 		)
 		val brews = mutableListOf<Triple<String, String, Int>>()
 
-		val attempt = service.restockPotions(character) { current, code, quantity ->
+		val attempt = service.restockPotions(character, listOf(character)) { current, code, quantity ->
 			brews += Triple(current.name, code, quantity)
 			current
 		}
@@ -421,7 +556,7 @@ class ConsumableStockServiceTest {
 			catalog = potionCatalog(healing),
 		)
 
-		val attempt = service.restockPotions(character) { _, _, _ -> error("nothing should brew at half") }
+		val attempt = service.restockPotions(character, listOf(character)) { _, _, _ -> error("nothing should brew at half") }
 
 		assertEquals(null, attempt)
 	}
@@ -439,7 +574,7 @@ class ConsumableStockServiceTest {
 		)
 		val brewed = mutableListOf<String>()
 
-		service.restockPotions(character) { current, code, _ ->
+		service.restockPotions(character, listOf(character)) { current, code, _ ->
 			brewed += code
 			current
 		}
@@ -459,7 +594,7 @@ class ConsumableStockServiceTest {
 		)
 		val brewed = mutableListOf<String>()
 
-		service.restockPotions(character) { current, code, _ ->
+		service.restockPotions(character, listOf(character)) { current, code, _ ->
 			brewed += code
 			current
 		}
@@ -483,7 +618,7 @@ class ConsumableStockServiceTest {
 		)
 		val brewed = mutableListOf<String>()
 
-		service.restockPotions(character) { current, code, _ ->
+		service.restockPotions(character, listOf(character)) { current, code, _ ->
 			brewed += code
 			current
 		}
@@ -506,7 +641,7 @@ class ConsumableStockServiceTest {
 		)
 		val quantities = mutableListOf<Int>()
 
-		service.restockPotions(character) { current, _, quantity ->
+		service.restockPotions(character, listOf(character)) { current, _, quantity ->
 			quantities += quantity
 			current
 		}
@@ -524,9 +659,176 @@ class ConsumableStockServiceTest {
 			catalog = potionCatalog(healing),
 		)
 
-		val attempt = service.restockPotions(character) { _, _, _ -> null }
+		val attempt = service.restockPotions(character, listOf(character)) { _, _, _ -> null }
 
 		assertEquals(false, attempt?.brewed, "a delegated material shortfall is reported, not a craft")
+	}
+
+	@Test
+	fun `a potion whose materials the crew cannot serve is never attempted`() = runTest {
+		// The 2026-12-22 deadlock, as in production: Aerith can brew the
+		// antidote, the bank holds the bars, but maple_sap needs woodcutting
+		// 40 (best crew 28) and glowstem_leaf alchemy 40 (best crew 30).
+		val aerith = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+			.copy(alchemyLevel = 30)
+		val crew = listOf(
+			aerith,
+			sampleCharacter(name = "Kepo").copy(woodcuttingLevel = 28),
+			sampleCharacter(name = "Tellenn").copy(miningLevel = 35),
+		)
+		val (service, _, bank) = script(
+			aerith,
+			startBank = mapOf("antidote" to 12, "strangold_bar" to 40),
+			catalog = potionCatalog(antidote()),
+			resources = mapOf(
+				"maple_sap" to resource("maple_tree", GatheringSkill.WOODCUTTING, 40, drops = listOf("maple_sap")),
+				"glowstem_leaf" to resource("glowstem", GatheringSkill.ALCHEMY, 40, drops = listOf("glowstem_leaf")),
+			),
+			items = mapOf(
+				"maple_sap" to material("maple_sap", Craft(CraftSkill.WOODCUTTING, 40, listOf(SimpleItem("maple_wood", 1)), 1)),
+			),
+		)
+		val brews = mutableListOf<Pair<String, Int>>()
+
+		val attempt = service.restockPotions(aerith, crew) { current, code, quantity ->
+			brews += code to quantity
+			current
+		}
+
+		assertEquals(null, attempt)
+		assertEquals(emptyList(), brews, "\"maple_sap\" needs woodcutting 40 (best crew 28): nobody can serve the restock")
+
+		// The skip never entered the hysteresis: once above half again (with
+		// the materials bank-covered so the gate passes), nothing brews.
+		bank["antidote"] = 60
+		bank["maple_sap"] = 5
+		bank["glowstem_leaf"] = 5
+		val second = service.restockPotions(aerith, crew) { _, _, _ -> error("above half and servable, a skipped kind must not refill") }
+
+		assertEquals(null, second)
+	}
+
+	@Test
+	fun `a potion the crew can serve brews exactly as before the gate`() = runTest {
+		// The same antidote, but one crew member covers woodcutting 40, one
+		// alchemy 40, and the world exposes maple_tree and glowstem tiles.
+		val aerith = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+			.copy(alchemyLevel = 30)
+		val crew = listOf(
+			aerith,
+			sampleCharacter(name = "Kepo").copy(woodcuttingLevel = 40),
+			sampleCharacter(name = "Cloud").copy(alchemyLevel = 40),
+		)
+		val tiles = listOf(resourceTile(901, "maple_tree"), resourceTile(902, "glowstem"))
+		val (service, _) = script(
+			aerith,
+			startBank = mapOf("antidote" to 12, "strangold_bar" to 40),
+			catalog = potionCatalog(antidote()),
+			resources = mapOf(
+				"maple_sap" to resource("maple_tree", GatheringSkill.WOODCUTTING, 40, drops = listOf("maple_sap")),
+				"glowstem_leaf" to resource("glowstem", GatheringSkill.ALCHEMY, 40, drops = listOf("glowstem_leaf")),
+			),
+			world = FakeWorldGraph(WorldGraph(tiles, computeGrids(tiles))),
+		)
+		val brews = mutableListOf<Triple<String, String, Int>>()
+
+		val attempt = service.restockPotions(aerith, crew) { current, code, quantity ->
+			brews += Triple(current.name, code, quantity)
+			current
+		}
+
+		assertEquals("antidote", attempt?.code)
+		assertEquals(20, attempt?.quantity, "no sap or leaf banked: the full pass batch is requested so the ladder acquires ahead")
+		assertEquals(true, attempt?.brewed)
+		assertEquals(listOf(Triple("Aerith", "antidote", 20)), brews)
+	}
+
+	@Test
+	fun `a material the bank fully covers is servable even when nobody can produce it`() = runTest {
+		// The moon shard has no resource, no recipe the crew covers and no
+		// monster dropping it — but the bank pays for exactly one craft.
+		val aerith = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val mana = potion(
+			"mana_potion",
+			PotionKind.OTHER,
+			recipe = Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("moon_shard", 3)), 1),
+		)
+		val (service, _) = script(
+			aerith,
+			startBank = mapOf("moon_shard" to 3),
+			catalog = potionCatalog(mana),
+		)
+		val brews = mutableListOf<Pair<String, Int>>()
+
+		val attempt = service.restockPotions(aerith, listOf(aerith)) { current, code, quantity ->
+			brews += code to quantity
+			current
+		}
+
+		assertEquals("mana_potion", attempt?.code)
+		assertEquals(listOf("mana_potion" to 1), brews, "three banked shards pay one craft: the gate passes, nobody needs to produce them")
+	}
+
+	@Test
+	fun `a resource with no tiles in the world is not servable at any crew level`() = runTest {
+		// The Tellenn/strange_rocks case: the bar's craft (mining 35) is
+		// covered and the ore's level too, but the event resource has no
+		// tile in the world right now, so nothing can be gathered.
+		val aerith = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+			.copy(alchemyLevel = 30)
+		val crew = listOf(aerith, sampleCharacter(name = "Tellenn").copy(miningLevel = 35))
+		val (service, _) = script(
+			aerith,
+			startBank = mapOf("antidote" to 12),
+			catalog = potionCatalog(antidote()),
+			resources = mapOf(
+				"strange_ore" to resource("strange_rocks", GatheringSkill.MINING, 30, drops = listOf("strange_ore")),
+			),
+			items = mapOf(
+				"strangold_bar" to material("strangold_bar", Craft(CraftSkill.MINING, 35, listOf(SimpleItem("strange_ore", 1)), 1)),
+			),
+		)
+		val brews = mutableListOf<Pair<String, Int>>()
+
+		val attempt = service.restockPotions(aerith, crew) { current, code, quantity ->
+			brews += code to quantity
+			current
+		}
+
+		assertEquals(null, attempt)
+		assertEquals(
+			emptyList(),
+			brews,
+			"\"strangold_bar\" is craftable but \"strange_ore\" has no \"strange_rocks\" tile in the world: not servable",
+		)
+	}
+
+	@Test
+	fun `a monster-dropped material is servable without any gathering level`() = runTest {
+		// The fighter's combat-chunk lane supplies monster drops: no crew
+		// level gates a chicken wing.
+		val aerith = sampleCharacter(name = "Aerith", x = bankTile.x, y = bankTile.y, mapId = bankTile.mapId)
+		val elixir = potion(
+			"rune_elixir",
+			PotionKind.OTHER,
+			recipe = Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("chicken_wing", 1)), 1),
+		)
+		val (service, _) = script(
+			aerith,
+			startBank = emptyMap(),
+			catalog = potionCatalog(elixir),
+			items = mapOf("chicken_wing" to material("chicken_wing")),
+			monsterDrops = setOf("chicken_wing"),
+		)
+		val brews = mutableListOf<Pair<String, Int>>()
+
+		val attempt = service.restockPotions(aerith, listOf(aerith)) { current, code, quantity ->
+			brews += code to quantity
+			current
+		}
+
+		assertEquals("rune_elixir", attempt?.code)
+		assertEquals(listOf("rune_elixir" to 20), brews, "no wing banked: the full batch is requested, the fighter supplies the drops")
 	}
 
 }

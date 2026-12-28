@@ -27,8 +27,10 @@ import org.springframework.stereotype.Service
  *     and the bag ([levelCraft]) - there is no food reserve target, and a
  *     rotation works every payable recipe so no pile starves;
  *  1. **keep the crew's potion reserve stocked** (#21,
- *     [ConsumableStockService.restockPotions]): a potion under half its target
- *     is brewed back up through the shared material ladder;
+ *     [ConsumableStockService.restockPotions]): a potion under half its
+ *     target whose materials the crew can supply is brewed back up through
+ *     the shared material ladder; a kind nobody can serve is skipped, and
+ *     with nothing servable she falls through to her leveling flow;
  *  2. **level** ([AlchemistLevelPlanner]) when no stock needs her: her
  *     lowest of fishing, cooking and alchemy is trained next, ranked with the
  *     bank taken into account (a banked material is cheaper than one to
@@ -73,7 +75,8 @@ class AlchemistCookJob(
 			objective.say("Je cuisine ${cook.code}")
 			return
 		}
-		val potions = stock.restockPotions(character, brewer)
+		val crew = gameApi.docs.account.myCharacters()
+		val potions = stock.restockPotions(character, crew, brewer)
 		if (potions?.brewed == true) {
 			objective.say("Je brasse des potions")
 			return

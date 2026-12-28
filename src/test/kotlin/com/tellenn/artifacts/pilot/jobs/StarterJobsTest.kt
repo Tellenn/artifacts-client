@@ -55,6 +55,7 @@ import io.ktor.http.content.TextContent
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.mock
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -133,6 +134,14 @@ class StarterJobsTest {
 						),
 					)
 				}
+
+				// The potion restock's servability gate: the account's crew.
+				path == "my/characters" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(ListSerializer(Character.serializer())),
+						GameEnvelope(listOf(kepo(name, emptyList()))),
+					),
+				)
 
 				path == "my/$name/action/move" -> {
 					val target = moveTargets[moves]
@@ -415,6 +424,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			potionCatalog(healing),
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val brews = mutableListOf<String>()
 		val labels = mutableListOf<String>()
@@ -457,6 +469,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
@@ -484,6 +499,7 @@ class StarterJobsTest {
 			listOf(
 				"characters/Aerith",
 				"my/bank/items",
+				"my/characters",
 				"characters/Aerith",
 				"my/bank/items",
 				"maps",
@@ -514,6 +530,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
@@ -563,6 +582,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
@@ -614,6 +636,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
@@ -640,6 +665,7 @@ class StarterJobsTest {
 			listOf(
 				"characters/Aerith",
 				"my/bank/items",
+				"my/characters",
 				"items/cooked_gudgeon",
 				"characters/Aerith",
 				"my/bank/items",
@@ -671,6 +697,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)
@@ -728,6 +757,9 @@ class StarterJobsTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			MovementService(gameApi, emptyWorld()),
 			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
 		)
 		val aerith = sampleCharacter(name = "Aerith").copy(inventoryMaxItems = capacity)
 		val planner = mock(AlchemistLevelPlanner::class.java)

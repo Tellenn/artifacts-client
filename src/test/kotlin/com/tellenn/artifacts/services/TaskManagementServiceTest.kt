@@ -256,7 +256,7 @@ class TaskManagementServiceTest {
 			TaskService(gameApi),
 			CombatService(gameApi),
 			taskGear,
-			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty),
+			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty, MaterialCostEstimator(gameApi), emptyWorld(), CraftService(gameApi)),
 			bankService,
 		)
 		return service to requests

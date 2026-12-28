@@ -95,4 +95,54 @@ class PotionStockPlannerTest {
 			PotionStockPlanner.next(emptyMap(), mapOf(elixir.item.code to elixir), canCraft = { false }),
 		)
 	}
+
+	@Test
+	fun `an unacquirable potion is skipped for the next servable one`() {
+		val antidote = potion("antidote", PotionKind.OTHER)
+		val boost = potion("health_boost_potion", PotionKind.OTHER)
+		val potions = mapOf(antidote.item.code to antidote, boost.item.code to boost)
+		val stock = mapOf("antidote" to 10, "health_boost_potion" to 12)
+
+		assertEquals(
+			"health_boost_potion",
+			PotionStockPlanner.next(stock, potions, { true }, canAcquire = { it.code != "antidote" })?.code,
+			"the crew cannot serve the antidote's materials: the next servable kind wins",
+		)
+		assertNull(
+			PotionStockPlanner.next(stock, potions, { true }, canAcquire = { false }),
+			"with every kind unservable nothing is planned",
+		)
+	}
+
+	@Test
+	fun `canAcquire is only asked of kinds under their trigger`() {
+		// The caller's gate may be expensive (catalog reads), so a kind at or
+		// above half its target is never asked.
+		val healing = potion("health_potion", PotionKind.HEALING)
+		val antidote = potion("antidote", PotionKind.OTHER)
+		val potions = mapOf(healing.item.code to healing, antidote.item.code to antidote)
+		val stock = mapOf("health_potion" to 400, "antidote" to 10)
+		val asked = mutableListOf<String>()
+
+		PotionStockPlanner.next(stock, potions, { true }) { need ->
+			asked += need.code
+			false
+		}
+
+		assertEquals(listOf("antidote"), asked, "the gate never pays for a kind at its target")
+	}
+
+	@Test
+	fun `without a canAcquire gate the old selection stands`() {
+		val antidote = potion("antidote", PotionKind.OTHER)
+		val boost = potion("health_boost_potion", PotionKind.OTHER)
+		val potions = mapOf(antidote.item.code to antidote, boost.item.code to boost)
+		val stock = mapOf("antidote" to 10, "health_boost_potion" to 12)
+
+		assertEquals(
+			"antidote",
+			PotionStockPlanner.next(stock, potions, { true })?.code,
+			"the default gate changes nothing: the most depleted kind still wins",
+		)
+	}
 }
