@@ -6,6 +6,112 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-28 — The crafter stuck for days in a 483 equip-refusal loop at 1/540 HP
+
+- **Symptom:** Renoir (CRAFTER) had been idle for 5 days at 1/540 HP. Every
+  ~10 minutes its pass failed with `POST /my/Renoir/action/equip` body
+  `[{"code":"wolf_ears","slot":"helmet"}]` → `483 "The character does not have
+  enough HP to unequip this item."` (223 occurrences since 2026-12-23). The
+  pass never reached any recovery path: `CrafterJob.pass` →
+  `equipWisdomGear` failed first, `JobEngine` published an ERROR objective and
+  retried forever — bank the withdrawn hat, withdraw it again, fail to equip.
+- **Root cause:** the game refuses to unequip an HP-granting item while
+  current HP is at or below the HP that item grants (removing it would drop
+  the character to ≤ 0 HP). `TaskGearService.equipChoice` geared up before any
+  healing could happen, and had no handling for the 483, so a wounded
+  character could never swap gear — the gear-up step itself blocked the only
+  path that would have healed it.
+- **Fix:** `equipChoice` (the seam behind `equipWisdomGear` /
+  `equipCombatGear` / `equipFightGear`) now recovers to full via
+  `CombatService.recover` **before the bank trip** whenever the character is
+  wounded and a change is planned, and defensively catches a 483 around the
+  equip — one recovery, one retry, a second refusal propagates. Full-HP
+  characters and empty gear choices are untouched: no extra API calls.
+- **Regression tests:** `TaskGearServiceTest` "a wounded character is
+  recovered to full before the gear swap bank trip", "a full-HP character
+  gears up without any recovery call", "a wounded character with nothing to
+  equip does not recover either", "an equip refused for missing HP is
+  recovered and retried once", "an equip refused for missing HP twice in a
+  row fails the pass".
+
+## 2026-12-28 — The potion-stock restock planned potions the crew could never supply, deadlocking the crew
+
+- **Symptom:** two OPEN work chunks (`maple_sap` ×20 and `glowstem_leaf` ×20,
+  goal "antidote") sat in the shared pool that no crew member could serve:
+  `maple_sap` needs woodcutting 40 (or a woodcutting-40 craft) with best crew
+  28 (Kepo), `glowstem_leaf` drops from `glowstem` (alchemy 40) with best
+  alchemy 30 (Aerith), and `strangold_bar`'s own material `strange_ore` only
+  drops from `strange_rocks`, an event-only resource with zero tiles in the
+  world. Aerith (ALCHEMIST_COOK, alchemy 30 — she meets the antidote's own
+  level gate) idled waiting for materials while Kepo idled because those
+  chunks were the only open work. The 2026-12-22 rate-limit incident already
+  named this root cause; its backoff fixed the spin, not the planning.
+- **Root cause:** `ConsumableStockService.restockPotions` (via
+  `PotionStockPlanner.next`) selected a restock on the alchemist's craft level
+  alone, never asking whether anyone could actually *supply* the recipe's
+  materials. The brew then delegated its shortfalls to the crew in chunks
+  (`CraftProgressionService`), which stayed OPEN until expiry because no
+  gatherer's level covered the resources — a restock nobody can serve,
+  re-queued every pass.
+- **Fix:** the restock choice is gated on servability.
+  `PotionStockPlanner.next` takes a `canAcquire` predicate (asked only of
+  kinds under their trigger); `restockPotions` takes the crew (fetched by
+  `AlchemistCookJob` like `CrafterJob`) and resolves each craftable kind's
+  material closure: a material is servable when the bank pays for at least one
+  craft of it, a crew member's gathering level covers its resource on a live
+  tile of the local world graph (in-memory scan — an event resource with no
+  tiles is not servable), a crew member covers its craft recipe with servable
+  sub-materials one level deep, or a monster drops it (the fighter's lane). A
+  gated-out kind is logged with the blocking material and reason (e.g.
+  `"maple_sap" needs woodcutting 40 (best crew 28) and the bank cannot pay`),
+  never attempted, and enters no hysteresis; with every kind gated out the
+  alchemist falls through to her leveling flow.
+  `MaterialCostEstimator.droppedByMonster` became public for the gate.
+- **Regression tests:** `PotionStockPlannerTest` "an unacquirable potion is
+  skipped for the next servable one", "canAcquire is only asked of kinds under
+  their trigger", "without a canAcquire gate the old selection stands";
+  `ConsumableStockServiceTest` "a potion whose materials the crew cannot serve
+  is never attempted" (also pins that the skip enters no hysteresis), "a
+  potion the crew can serve brews exactly as before the gate", "a material
+  the bank fully covers is servable even when nobody can produce it", "a
+  resource with no tiles in the world is not servable at any crew level", "a
+  monster-dropped material is servable without any gathering level".
+
+## 2026-12-28 — An event-only resource's closed window locked the miner into a fatal retry loop
+
+- **Symptom:** Tellenn (MINER, mining 35) failed every pass (~10 min) with
+  `Erreur : The world exposes no tiles (content_code=strange_rocks); cannot
+  move.` He held a LOCKED chunk of `strangold_bar` (goal "antidote") whose
+  recipe needs `strange_ore` — dropped only by `strange_rocks`, a resource of
+  the "Strange Apparition" event (~1-hour windows, the last ended
+  2026-12-27T12:18). With zero `strange_rocks` tiles in the world,
+  `serveChunk → serveCrafts → nearestTile` threw; the chunk's lock persists
+  across passes, so JobEngine published the ERROR objective and retried the
+  identical failure forever — no mining, leveling or hunting ever ran.
+- **Root cause:** `MovementService.nearestTile` failed with a bare
+  `IllegalStateException` on an empty tile list, and `ResourceProduction`
+  treated it like any planning bug: the exception escaped the pass, the chunk
+  stayed locked, and nothing remembered that the resource was unobtainable —
+  so every pass re-attempted the same claim→fail cycle. An event-only
+  resource between windows is a *temporary* world fact, not a bug.
+- **Fix:** `nearestTile` throws a typed `NoContentTilesException` (same
+  message, still an `IllegalStateException`). `ResourceProduction` defers
+  chunk work whose needed resource (the item's dropper, or any recipe
+  material's dropper for a crafted chunk) has no tiles: it banks what the pass
+  already gathered, releases the lock (progress kept, chunk OPEN for its
+  TTL), remembers the resource in an in-memory set cleared only by restart,
+  and returns false so the pass falls through to its other lanes. Claiming
+  skips chunks needing a remembered resource (no claim→release churn), and
+  the leveling lane skips recipes needing one, falling back to the default
+  gather and the next-best recipe.
+- **Regression tests:** `MovementServiceTest` "a content code with no tiles in
+  the world fails with the typed no-tiles failure"; `ResourceProductionTest`
+  "a locked chunk whose event resource vanished is released and deferred, not
+  fatal", "a later pass does not re-claim a deferred chunk while its resource
+  is still missing", "a crafted chunk whose materials all have tiles is
+  served as before", "a leveling craft whose material's resource has no tiles
+  is skipped, not fatal".
+
 ## 2026-12-22 — The hourly API quota drained in ~20 minutes from a no-progress cook loop
 
 - **Symptom:** around 13:43 UTC every game call began failing with

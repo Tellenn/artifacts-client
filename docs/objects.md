@@ -262,7 +262,11 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   is reported from the serving character's own snapshots, never a shared bank
   delta. A character that cannot serve a chunk **releases** it
   (lock cleared, progress kept) and remembers the item until restart instead of
-  dropping the crew's need; whoever can still serves it. The bank is the
+  dropping the crew's need; whoever can still serves it. The same deferral
+  covers a resource the world exposes no tiles for (an event-only resource
+  between windows): `ResourceProduction` releases the lock, banks what the
+  pass gathered, and remembers the resource until restart, so no pass dies on
+  the missing tile. The bank is the
   hand-off — there is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
   observable via `InterCharacterBus.queue()` (the read the report API, #6,
@@ -419,7 +423,11 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   are eaten first (batched per item code — eating is one 3s action however
   many units it consumes), unusable food is left in the bag, a use still
   refused with 496 falls back to resting, and rest heals only the remainder
-  at 1s per 1% missing HP.
+  at 1s per 1% missing HP. Recovery runs before a gear swap too: the game
+  refuses — 483 — to unequip HP-granting gear while current HP sits at or
+  below what it grants, so `TaskGearService` heals a wounded character to
+  full before the swap (one recover-and-retry if a stale snapshot still
+  catches a 483).
 - **Notes:** cooked by the alchemist (#21/009): `CraftPlanner.bankCookChoices`
   lists every cooking recipe the bank fully pays for and whose ingredients no
   other trade uses, and `AlchemistCookJob` works them in rotation
@@ -450,7 +458,11 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   pay right now; materials go through the crafter's ladder
   (`MaterialCrafter`), so a delegated material waits for the bank while the
   starter gathering serves the chunk. Recipe-less or over-level potions are
-  skipped.
+  skipped, and so is a kind whose material closure the crew cannot serve
+  (nobody's gathering or craft level covers a material, or its resource has
+  no live tile — an event resource between windows): `restockPotions`
+  resolves the closure against the crew before planning, so a restock nobody
+  can supply is never queued.
 - **Status:** pinned for stock v1 (roadmap #21) — `PotionStockPlanner` and
   `ConsumableStockService.restockPotions`, unit-tested.
 
