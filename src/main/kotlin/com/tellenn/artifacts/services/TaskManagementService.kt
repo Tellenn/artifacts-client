@@ -40,10 +40,15 @@ val TaskType.wireName: String
  *     carried food, rests for the remainder), and a bag at the unload
  *     threshold ([InventoryFill]) is banked first (the loot of the fights
  *     fills it, and the game refuses a fight on a full bag with 497);
- *  4. **collect + bank** — walk back to the monsters tasks master, complete the task,
+ *  4. **collect + bank + exchange** — walk back to the monsters tasks master, complete the task,
  *     then bank everything (loot, rewards) except the teleport potions,
  *     which are restocked to [TravelStock.PER_KIND] of each kind for the
  *     next travel (every bank visit restocks them, see [BankService]).
+ *     Cloud — and only Cloud — then spends the task coins the doctrine
+ *     allows: with enough banked (the exchange price plus a redraw margin)
+ *     he trades 6 of them for one random reward at the master
+ *     ([TaskExchangeService]), gold-shaped rewards used on the spot, rare
+ *     ones banked.
  *
  * **High-level: it never calls the game action API itself**, only the
  * low-level services ([MovementService], [TaskService], [CombatService]),
@@ -64,6 +69,7 @@ class TaskManagementService(
 	private val taskGear: TaskGearService,
 	private val stock: ConsumableStockService,
 	private val bank: BankService,
+	private val exchange: TaskExchangeService,
 ) : HuntFallback {
 
 	private val log = LoggerFactory.getLogger(TaskManagementService::class.java)
@@ -245,14 +251,17 @@ class TaskManagementService(
 	}
 
 	/**
-	 * Complete the finished task at a tasks master, then bank everything while
+	 * Complete the finished task at a tasks master, bank everything while
 	 * keeping the travel stock: the teleport potions stay in the bag and are
 	 * topped back up to [TravelStock.PER_KIND] from the bank (every bank
-	 * visit does, see [BankService]).
+	 * visit does, see [BankService]). Cloud then runs the task-coin exchange
+	 * ([TaskExchangeService] — the doctrine's only coin spend besides
+	 * redraws); everyone else is done here.
 	 */
 	private suspend fun finishTask(character: Character): Character {
 		val rewarded = tasks.complete(moveToTasksMaster(character))
-		return stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
+		val banked = stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
+		return exchange.exchangeAfterTask(banked)
 	}
 
 	/**
@@ -292,10 +301,10 @@ class TaskManagementService(
 		private const val REST_HP_RATIO = 0.55
 
 		/** The item a task cancel costs. */
-		private const val TASKS_COIN = "tasks_coin"
+		private const val TASKS_COIN = TaskService.TASKS_COIN
 
 		/** Content code of the tasks master for monster tasks (the only master this cycle uses). */
-		private const val MONSTER_MASTER = "monsters"
+		private const val MONSTER_MASTER = TaskService.MONSTER_MASTER
 
 		/** The game's "Missing required item(s)" status. */
 		private const val MISSING_ITEMS = 478

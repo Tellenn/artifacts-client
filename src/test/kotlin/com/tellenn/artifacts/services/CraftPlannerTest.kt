@@ -435,6 +435,35 @@ class CraftPlannerTest {
 	}
 
 	@Test
+	fun `grind choices never rank a task-material recipe`() = runTest {
+		// The owner's doctrine (2026-12): an item that cost a rare element is
+		// equipment for the crew, never leveling fodder.
+		val rareSword = item(
+			"rare_sword",
+			type = "weapon",
+			level = 1,
+			craft = Craft(skill = CraftSkill.WEAPONCRAFTING, level = 1, items = listOf(SimpleItem("magical_cure", 1))),
+		)
+		val api = gameApi(
+			catalog = mapOf(
+				"weaponcrafting" to listOf(copperSword, rareSword),
+				"gearcrafting" to emptyList(),
+				"jewelrycrafting" to listOf(copperRing),
+			),
+			extraItems = defaultExtraItems +
+				("magical_cure" to item("magical_cure", type = "resource", level = 1, subtype = "task")),
+		)
+
+		val choices = planner(api).grindChoices(renoir)
+
+		assertEquals(
+			listOf("copper_sword", "copper_ring").sorted(),
+			choices.map { it.code }.sorted(),
+			"the task-material recipe is equipment, never a grind candidate",
+		)
+	}
+
+	@Test
 	fun `the opportunistic cook takes the banked recipe whose ingredients nothing else uses`() = runTest {
 		val chicken = item(
 			"cooked_chicken",
@@ -535,8 +564,15 @@ class CraftPlannerTest {
 			drops = listOf(DropRate(code = "spruce_wood", rate = 1, minQuantity = 1, maxQuantity = 1)),
 		)
 
-		val choices = planner(gameApi(catalog = catalog, resources = listOf(ashTree, spruceTree)))
-			.gatherLevelChoices(kepo, CraftSkill.WOODCUTTING)
+		val choices = planner(
+			gameApi(
+				catalog = catalog,
+				resources = listOf(ashTree, spruceTree),
+				// The rare-chain check reads every material's details.
+				extraItems = defaultExtraItems +
+					listOf("ash_wood", "spruce_wood", "sap_drop").associateWith { item(it, type = "resource", level = 1) },
+			),
+		).gatherLevelChoices(kepo, CraftSkill.WOODCUTTING)
 
 		assertEquals(
 			listOf("spruce_plank"),
@@ -546,7 +582,12 @@ class CraftPlannerTest {
 		assertEquals(
 			emptyList(),
 			planner(
-				gameApi(catalog = catalog, resources = listOf(ashTree, spruceTree.copy(level = 20))),
+				gameApi(
+					catalog = catalog,
+					resources = listOf(ashTree, spruceTree.copy(level = 20)),
+					extraItems = defaultExtraItems +
+						listOf("ash_wood", "spruce_wood", "sap_drop").associateWith { item(it, type = "resource", level = 1) },
+				),
 			).gatherLevelChoices(kepo, CraftSkill.WOODCUTTING).map { it.code },
 			"a tree above the character's level is no leveling target",
 		)

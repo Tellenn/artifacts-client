@@ -34,7 +34,8 @@ fun interface MaterialCrafter {
  *  0. **Bank cleanup** ([recycleObsoleteGear]) — the equipment banked far
  *     below his craft level (the lowest of the three skills) is recycled, its
  *     materials banked: the stock and the grind then start from a clean
- *     cupboard;
+ *     cupboard. A piece whose recipe chain cost a task-only material is
+ *     never recycled (the owner's doctrine: it is equipment, not scrap);
  *  1. **Gear (part 1)** — the crew's current-tier gear needs
  *     ([CraftPlanner.gearNeeds]), weapons first then highest level first:
  *     withdraw materials from the bank, craft at the workshop, bank the
@@ -169,6 +170,12 @@ class CraftProgressionService(
 	 * recycled (lowest level first) at the workshop of their craft skill and
 	 * their materials banked. Only crafted, recyclable equipment qualifies:
 	 * the recipe is what gives the workshop and the recovered materials.
+	 *
+	 * **Never a piece whose recipe chain cost a task-only material** (the
+	 * owner's doctrine, 2026-12): it was paid for in task coins and is
+	 * equipment for the crew, so recycling it would burn the rarest currency
+	 * we hold — such pieces are kept whatever their level (see
+	 * [CraftPlanner.requiresRareMaterial]).
 	 */
 	private suspend fun recycleObsoleteGear(crafter: Character): Step {
 		val craftLevel = minOf(
@@ -186,7 +193,8 @@ class CraftProgressionService(
 				item.recyclable &&
 					item.type in GEAR_TYPES &&
 					item.level < threshold &&
-					item.craft?.skill?.let { it in CRAFTER_SKILLS } == true
+					item.craft?.skill?.let { it in CRAFTER_SKILLS } == true &&
+					!planner.requiresRareMaterial(item)
 			}
 			.sortedWith(compareBy({ it.level }, { it.code }))
 

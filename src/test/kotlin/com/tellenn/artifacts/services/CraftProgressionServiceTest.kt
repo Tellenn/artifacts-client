@@ -847,6 +847,63 @@ class CraftProgressionServiceTest {
 	}
 
 	@Test
+	fun `a task-coin trader is invisible - the rare craft waits for banked task materials`() = runTest {
+		val cure = Item(
+			name = "Magical Cure",
+			code = "magical_cure",
+			level = 1,
+			type = "resource",
+			subtype = "task",
+			description = "A task reward.",
+			tradeable = true,
+		)
+		val cureSword = catalogItem(
+			"cure_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("magical_cure", 1))),
+		)
+		// The live trap (pinned from /npcs/items?currency=tasks_coin): the
+		// tasks trader sells the task material for task coins.
+		val trader = NPCItem(code = "magical_cure", npc = "tasks_trader", currency = "tasks_coin", buyPrice = 8)
+		val (flow, _, requests) = script(
+			initialBank = mapOf("tasks_coin" to 50),
+			merchantListings = listOf(trader),
+			catalog = listOf(cureSword, cure),
+		)
+
+		val outcome = flow.work(renoir, listOf(sampleCharacter(name = "Cloud")))
+
+		assertFalse(outcome.worked, "no craft: the material is unacquirable at a merchant")
+		assertEquals(
+			0,
+			requests.count { it.first == "my/Renoir/action/npc/buy" },
+			"task coins are never spent at a merchant, however affordable the listing looks",
+		)
+		assertEquals(
+			0,
+			requests.count { it.first == "my/Renoir/action/bank/withdraw/item" },
+			"no coin (or anything else) leaves the bank for the unacquirable material",
+		)
+
+		// The doctrine's loop instead: a material banked by the exchanges
+		// feeds the rare gear craft directly from the bank.
+		val (supplied, _, suppliedRequests) = script(
+			initialBank = mapOf("tasks_coin" to 10, "magical_cure" to 1),
+			merchantListings = listOf(trader),
+			catalog = listOf(cureSword, cure),
+		)
+
+		val suppliedOutcome = supplied.work(renoir, listOf(sampleCharacter(name = "Cloud")))
+
+		assertTrue(suppliedOutcome.worked, "the banked task material feeds the craft")
+		assertTrue(
+			suppliedRequests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"cure_sword"}""" },
+			"the rare piece was crafted from the banked cure",
+		)
+		assertEquals(0, suppliedRequests.count { it.first == "my/Renoir/action/npc/buy" }, "still no merchant")
+	}
+
+	@Test
 	fun `a merchant tile the game refuses with 496 is skipped, not a failed pass`() = runTest {
 		val dustSword = catalogItem(
 			"dust_sword",
@@ -939,6 +996,92 @@ class CraftProgressionServiceTest {
 				.map { json.decodeFromString(RecyclingRequest.serializer(), it.second!!) },
 			"only the piece strictly more than ten levels below the craft level",
 		)
+	}
+
+	@Test
+	fun `obsolete gear that cost a task material is kept, plain obsolete gear is not`() = runTest {
+		// The owner's doctrine (2026-12): an item that cost a rare element is
+		// equipment for the crew - recycling it burns the task coins it cost.
+		val cure = Item(
+			name = "Magical Cure",
+			code = "magical_cure",
+			level = 1,
+			type = "resource",
+			subtype = "task",
+			description = "A task reward.",
+			tradeable = true,
+		)
+		val plainRing = catalogItem(
+			"plain_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 20, listOf(SimpleItem("copper", 2))),
+		).copy(level = 1)
+		val rareRing = catalogItem(
+			"rare_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 20, listOf(SimpleItem("magical_cure", 1))),
+		).copy(level = 1)
+		val (flow, _, requests) = script(
+			initialBank = mapOf("plain_ring" to 2, "rare_ring" to 2),
+			catalog = listOf(plainRing, rareRing, cure),
+		)
+		val seasoned = renoir.copy(weaponcraftingLevel = 14, gearcraftingLevel = 14, jewelrycraftingLevel = 14)
+
+		val outcome = flow.work(seasoned, emptyList())
+
+		assertTrue(outcome.worked, "the plain cleanup still runs")
+		assertEquals(
+			listOf("""{"code":"plain_ring","quantity":2}"""),
+			requests.filter { it.first == "my/Renoir/action/recycling" }.map { it.second },
+			"both rings are obsolete by level, but only the plain one is recycled",
+		)
+		assertTrue(
+			requests.filter { it.first == "my/Renoir/action/bank/withdraw/item" }
+				.none { it.second!!.contains("rare_ring") },
+			"the rare-cost piece never leaves the bank",
+		)
+	}
+
+	@Test
+	fun `the grind never crafts and recycles a rare recipe, even one the bank can pay for`() = runTest {
+		val cure = Item(
+			name = "Magical Cure",
+			code = "magical_cure",
+			level = 1,
+			type = "resource",
+			subtype = "task",
+			description = "A task reward.",
+			tradeable = true,
+		)
+		// The rare ring would rank best: one banked material unit (a
+		// withdrawal's cost) against the heavy sword's six.
+		val rareRing = catalogItem(
+			"rare_ring",
+			"ring",
+			Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("magical_cure", 1))),
+		)
+		val heavySword = catalogItem(
+			"heavy_sword",
+			"weapon",
+			Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 6))),
+		)
+		val (flow, _, requests) = script(
+			initialBank = mapOf("magical_cure" to 50, "copper" to 100),
+			catalog = listOf(rareRing, heavySword, cure),
+		)
+
+		val outcome = flow.work(renoir, emptyList())
+
+		assertTrue(outcome.worked)
+		val crafts = requests.filter { it.first == "my/Renoir/action/crafting" }.map { it.second }
+		assertEquals(
+			1,
+			crafts.count { it!!.contains("rare_ring") },
+			"one rare piece for the gear stock (kept), never a grind cycle: $crafts",
+		)
+		val recycles = requests.filter { it.first == "my/Renoir/action/recycling" }.map { it.second }
+		assertTrue(recycles.none { it!!.contains("rare_ring") }, "the rare piece is never recycled")
+		assertTrue(recycles.any { it!!.contains("heavy_sword") }, "the grind recycles the plain recipe only")
 	}
 
 	@Test

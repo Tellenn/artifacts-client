@@ -110,15 +110,24 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   tasks and unwinnable draws are canceled (1 tasks coin) and redrawn, at
   most 3 draws per pass (the last is kept if none is fightable); then fight
   until the task is done, **resting first whenever HP falls below 55%** of
-  max; complete the task at the master, bank everything. Low-level: `TaskService`
-  (new/cancel/complete, at a tasks master) and `CombatService` (fight/rest).
+  max; complete the task at the master, bank everything. Cloud then runs
+  the task-coin doctrine (`TaskExchangeService`, the owner's call 2026-12):
+  coins are **never spent at a merchant** — with 16+ banked (6 for the
+  exchange plus a 10-coin redraw margin) he trades 6 for one random reward
+  at the master, uses a gold-shaped reward on the spot and banks the rare
+  ones (the rare materials feed the rare gear recipes, see the crafter
+  below). Low-level: `TaskService`
+  (new/cancel/complete/exchange, at a tasks master) and `CombatService` (fight/rest).
 - **Renoir/CRAFTER** — the progression cycle (`CraftProgressionService` +
   `CraftPlanner`), the crew's gear pipeline:
   0. **bank cleanup** — obsolete banked equipment is recycled first: the
      yardstick is his **craft level** (the lowest of weapon/gear/jewelry
      crafting), and a crafted, recyclable equipment piece more than ten levels
      below it is recycled (up to ten units per pass, lowest level first) at the
-     workshop of its craft skill, its materials banked (#16);
+     workshop of its craft skill, its materials banked (#16). A piece whose
+     recipe chain cost a task-only material is **never** recycled (the
+     owner's doctrine, 2026-12: it is equipment for the crew, and recycling
+     it burns the task coins it cost);
   1. **gear stock** — every equipment item the crafter can make
      around his craft level (the five levels below his five-level bracket plus
      its first level: skill 12 → item levels 5-10, skill 18 → 10-15), up to
@@ -132,7 +141,9 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
      ordinary pieces are capped at five crafts per pass. The products are
      banked; the crew equips from the bank in equip-for-task, #8;
   2. **cheapest-in-time grind** — every craftable recipe of the three
-     skills, the **lowest crafting skill first** (the crew's bottleneck)
+     skills **except task-material ones** (such a piece is equipment, never
+     leveling fodder — see the doctrine above), the **lowest crafting skill
+     first** (the crew's bottleneck)
      and ranked by `CraftXp` (the Season 9 formula, ingredient-count
      multiplier included) over estimated seconds within a skill, where each
      material unit costs its acquisition time (`MaterialCostEstimator`: the
@@ -929,7 +940,13 @@ Decided:
   one stays a gather job.
 - Non-craft purchases stay manual through the front-end for now.
 - A temporary merchant is **sell-only**, and "unused" means unused by any
-  item recipe (task/quest items are not considered yet).
+  item recipe (task/quest items are not considered yet); gear whose recipe
+  chain cost a task-only material is never sellable either (the owner's
+  doctrine, 2026-12 — equipment, not scrap).
+- **Task coins are never a merchant currency** (the owner's doctrine,
+  2026-12): the tasks trader's listings are invisible to every buy path,
+  automatic and manual — coins are spent at the task master's exchange
+  alone (`TaskExchangeService`, see #3's fighter cycle).
 - **No one-time purchase memory**: the API exposes no stock or one-time
   signal per listing, so a registry would either block repeatable buys or
   only record failures. A refused purchase is reported and dropped like any
@@ -941,7 +958,8 @@ Decided:
 Landed:
 - `services/MerchantService` — seller lookup, affordability across carried +
   banked currency, and the purchase errand: withdraw the currency, travel to
-  the merchant, buy, bank the purchase.
+  the merchant, buy, bank the purchase. Tasks-coin listings never surface
+  (see the doctrine above).
 - `CraftProgressionService.acquireOwn` / `buyFromMerchant` use it in the
   crafter's shortfall path: a material no crew member produces is bought when
   a merchant sells it, and a gatherable currency item is ground first

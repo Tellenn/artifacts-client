@@ -15,6 +15,7 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.event.Event
 import com.tellenn.artifacts.api.model.event.EventContent
+import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
@@ -37,15 +38,18 @@ import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
+import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.MaterialCostEstimator
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MerchantTradingService
 import com.tellenn.artifacts.services.MovementService
@@ -234,6 +238,56 @@ class WorldEventPriorityTest {
 	}
 
 	@Test
+	fun `a merchant event never sells gear that cost a task material`() = runTest {
+		// The owner's doctrine (2026-12): an item whose recipe chain needed a
+		// task-only material is equipment for the crew — not sellable stock,
+		// whatever a temporary merchant pays for it.
+		val active = ActiveEventState().apply { replaceAll(listOf(activeEvent("merchant_event", eventTile))) }
+		val api = api(
+			characters = listOf(renoir),
+			events = listOf(merchantEvent),
+			npcs = listOf(merchant),
+			npcListings = listOf(NPCItem(code = "rare_ring", npc = "merchant", currency = "gold", sellPrice = 50)),
+			bank = mapOf("rare_ring" to 1),
+			maps = listOf(bankTile, eventTile),
+			itemDetails = mapOf(
+				"rare_ring" to Item(
+					name = "Rare ring",
+					code = "rare_ring",
+					level = 1,
+					type = "ring",
+					subtype = "",
+					description = "Cost a task material.",
+					tradeable = true,
+					craft = Craft(
+						skill = CraftSkill.JEWELRYCRAFTING,
+						level = 1,
+						items = listOf(SimpleItem("magical_cure", 1)),
+					),
+				),
+				"magical_cure" to Item(
+					name = "Magical cure",
+					code = "magical_cure",
+					level = 1,
+					type = "resource",
+					subtype = "task",
+					description = "A task reward.",
+					tradeable = true,
+				),
+			),
+		)
+
+		assertNull(
+			service(api, active).taskFor("Renoir"),
+			"the only sellable stock is rare-cost gear: the event is skipped, the ring kept",
+		)
+		assertTrue(
+			requests.none { it.first == "my/Renoir/action/bank/withdraw/item" },
+			"the ring never leaves the bank",
+		)
+	}
+
+	@Test
 	fun `the step unclaims the interrupted chunk and clears the interrupt`() = runTest {
 		val bus = InterCharacterBus()
 		val interrupts = InterruptFlag()
@@ -278,7 +332,13 @@ class WorldEventPriorityTest {
 			bus = bus,
 			interrupts = interrupts,
 			activeEvents = active,
-			trading = MerchantTradingService(api, movement, bank, MerchantService(api, movement, bank)),
+			trading = MerchantTradingService(
+				api,
+				movement,
+				bank,
+				MerchantService(api, movement, bank),
+				CraftPlanner(api, MaterialCostEstimator(api)),
+			),
 		)
 	}
 
@@ -293,6 +353,7 @@ class WorldEventPriorityTest {
 		craftMaterials: Set<String> = emptySet(),
 		bank: Map<String, Int> = emptyMap(),
 		maps: List<GameMap> = emptyList(),
+		itemDetails: Map<String, Item> = emptyMap(),
 	): GameApi {
 		requests.clear()
 		val bankItems = bank.toMutableMap()
@@ -352,6 +413,22 @@ class WorldEventPriorityTest {
 						emptyList()
 					}
 					respond(page(Item.serializer(), matching))
+				}
+
+				path.startsWith("items/") -> {
+					// The rare-cost check reads bank items by code; unknown codes
+					// are plain un-crafted stock (never rare).
+					val code = path.removePrefix("items/")
+					val found = itemDetails[code] ?: Item(
+						name = code,
+						code = code,
+						level = 1,
+						type = "resource",
+						subtype = "",
+						description = "Unscripted item.",
+						tradeable = true,
+					)
+					respond(envelope(Item.serializer(), found))
 				}
 
 				path == "my/bank/items" -> respond(

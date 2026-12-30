@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.task.RewardActionData
 import org.springframework.stereotype.Service
 
 /**
@@ -28,4 +29,23 @@ class TaskService(
 	/** Complete the finished task — the game grants [com.tellenn.artifacts.api.model.task.Rewards]. */
 	suspend fun complete(character: Character): Character =
 		gameApi.actions.tasks.complete(character.name).character
+
+	/**
+	 * Exchange [EXCHANGE_COST] tasks coins for one random reward (works at any
+	 * tasks master). Returns the whole result: the drawn rewards matter as
+	 * much as the post-action character ([TaskExchangeService] spends them).
+	 */
+	suspend fun exchange(character: Character): RewardActionData =
+		gameApi.actions.tasks.exchange(character.name)
+
+	companion object {
+		/** The task currency: what a task cancel costs and the exchange takes. */
+		const val TASKS_COIN = "tasks_coin"
+
+		/** The tasks master's exchange price (official tasks concept page). */
+		const val EXCHANGE_COST = 6
+
+		/** Content code of the tasks master handing out monster tasks. */
+		const val MONSTER_MASTER = "monsters"
+	}
 }

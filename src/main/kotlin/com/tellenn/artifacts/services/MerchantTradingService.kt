@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
@@ -14,9 +15,12 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * "Used in no craft" is the catalog's answer: an item is kept when some
  * item's recipe lists it as a material (`/items?craft_material=<code>`),
- * cached per code. Only one item code is sold per pass (a bank stack can be
- * large, and the event lane runs again while the merchant is there); the next
- * pass continues with the rest.
+ * cached per code. A crafted piece whose recipe chain cost a task-only
+ * material is never sold either (the owner's doctrine, 2026-12): it is
+ * equipment for the crew, whatever a temporary merchant pays for it. Only
+ * one item code is sold per pass (a bank stack can be large, and the event
+ * lane runs again while the merchant is there); the next pass continues
+ * with the rest.
  */
 @Service
 class MerchantTradingService(
@@ -24,12 +28,16 @@ class MerchantTradingService(
 	private val movement: MovementService,
 	private val bank: BankService,
 	private val merchant: MerchantService,
+	private val planner: CraftPlanner,
 ) {
 
 	private val log = LoggerFactory.getLogger(MerchantTradingService::class.java)
 
 	/** Craft-material answers, cached: the catalog is static per process. */
 	private val usedInCraft = ConcurrentHashMap<String, Boolean>()
+
+	/** Rare-chain answers, cached: the catalog is static per process. */
+	private val rareCostItems = ConcurrentHashMap<String, Boolean>()
 
 	/** True when some item's recipe consumes [code]. */
 	suspend fun isUsedInCraft(code: String): Boolean {
@@ -39,7 +47,27 @@ class MerchantTradingService(
 		return used
 	}
 
-	/** Bank items the merchant [npc] buys that no craft uses, code → banked quantity. */
+	/**
+	 * True when [code] is a crafted item whose recipe chain needed a
+	 * task-only material: equipment for the crew, never sold. A catalog read
+	 * that fails answers true — the safe side keeps the item.
+	 */
+	private suspend fun isRareCost(code: String): Boolean {
+		rareCostItems[code]?.let { return it }
+		val rare = try {
+			val item = gameApi.docs.items.get(code)
+			item.craft != null && planner.requiresRareMaterial(item)
+		} catch (cancelled: CancellationException) {
+			throw cancelled
+		} catch (failure: Exception) {
+			log.warn("Could not read the catalog entry of \"{}\" while picking sellable stock: {}", code, failure.message)
+			true
+		}
+		rareCostItems[code] = rare
+		return rare
+	}
+
+	/** Bank items the merchant [npc] buys that no craft uses and no rare material paid for. */
 	suspend fun unusedSellableAt(npc: String): Map<String, Int> {
 		val bought = merchant.itemsOf(npc)
 			.filter { it.sellPrice != null }
@@ -48,7 +76,7 @@ class MerchantTradingService(
 		if (bought.isEmpty()) return emptyMap()
 		val sellable = mutableMapOf<String, Int>()
 		for ((code, quantity) in bank.contents()) {
-			if (code !in bought || isUsedInCraft(code)) continue
+			if (code !in bought || isUsedInCraft(code) || isRareCost(code)) continue
 			sellable[code] = quantity
 		}
 		return sellable

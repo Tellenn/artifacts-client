@@ -10,6 +10,7 @@ import com.tellenn.artifacts.api.model.offering.SelectedOfferingStatus
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
+import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftProgressionService
 import com.tellenn.artifacts.services.GatheringService
 import com.tellenn.artifacts.services.MerchantService
@@ -39,6 +40,7 @@ class AchievementWorker(
 	private val gathering: GatheringService,
 	private val roaming: RoamingCombatService,
 	private val progression: CraftProgressionService,
+	private val planner: CraftPlanner,
 	private val tasks: TaskManagementService,
 	private val merchant: MerchantService,
 	private val groupUp: GroupUpService,
@@ -141,10 +143,14 @@ class AchievementWorker(
 	 * Recycle one banked piece of equipment (the catalog says which items are
 	 * recyclable), lowest level first: the crew's useful gear is the high-level
 	 * stuff, so the endgame consumes the leftovers before anything needed.
+	 * A piece whose recipe chain cost a task-only material is never picked
+	 * (the owner's doctrine, 2026-12): it is equipment for the crew, not
+	 * recycle fodder.
 	 */
 	private suspend fun recycle(character: Character): Character {
 		val candidate = bank.contents().keys
 			.mapNotNull { code -> item(code)?.takeIf { it.recyclable } }
+			.filterNot { planner.requiresRareMaterial(it) }
 			.minByOrNull { it.level } ?: run {
 			log.info("{}: no recyclable item in the bank.", character.name)
 			return character

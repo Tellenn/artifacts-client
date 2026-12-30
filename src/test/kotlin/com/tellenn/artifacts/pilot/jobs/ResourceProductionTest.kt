@@ -681,7 +681,8 @@ class ResourceProductionTest {
 			woodcuttingLevel = 12,
 			missingTiles = mutableSetOf("strange_tree"),
 			extraTrees = listOf(strangeTree, spruceTree),
-			extraItems = listOf(eventPlank, eventWood, sprucePlank, spruceWood),
+			// strangeWood: the rare-chain check of the grind filter reads it.
+			extraItems = listOf(eventPlank, eventWood, sprucePlank, spruceWood, strangeWood),
 		)
 		val said = mutableListOf<String>()
 

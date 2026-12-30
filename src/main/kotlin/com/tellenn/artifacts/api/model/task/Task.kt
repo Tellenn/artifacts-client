@@ -11,11 +11,11 @@ enum class TaskType {
 	@SerialName("items") ITEMS,
 }
 
-/** Rewards for completing a task. */
+/** Rewards for completing a task (or drawn by a task-master exchange). */
 @Serializable
 data class Rewards(
 	val items: List<SimpleItem> = emptyList(),
-	val gold: Int,
+	val gold: Int = 0,
 )
 
 /** A task objective and its rewards (TaskSchema). */

@@ -34,11 +34,13 @@ data class MerchantOffer(
  * reachable tile right now (temporary event merchants outside their event)
  * simply yield no purchase.
  *
- * Currency is whatever the listing asks for — [`gold`][GOLD] or an item code.
- * Affordability is checked against everything the character can pay with,
- * carried plus banked; earning a missing currency is the caller's business
- * ([CraftProgressionService] grinds gatherable currency items before
- * retrying the purchase).
+ * Currency is whatever the listing asks for — [`gold`][GOLD] or an item
+ * code — **except task coins**: those are the task master's alone (the
+ * owner's doctrine, 2026-12), so a tasks-coin listing is never offered and
+ * never bought. Affordability is checked against everything the character
+ * can pay with, carried plus banked; earning a missing currency is the
+ * caller's business ([CraftProgressionService] grinds gatherable currency
+ * items before retrying the purchase).
  */
 @Service
 class MerchantService(
@@ -134,6 +136,11 @@ class MerchantService(
 		return (first.data + rest)
 			.mapNotNull { listing ->
 				val price = listing.buyPrice ?: return@mapNotNull null
+				// Task coins are NEVER a merchant currency (the owner's doctrine,
+				// 2026-12): the tasks trader's listings stay invisible to every
+				// purchase path — coins are spent at the task master's exchange
+				// alone (see TaskExchangeService).
+				if (listing.currency == TaskService.TASKS_COIN) return@mapNotNull null
 				MerchantOffer(code = listing.code, npc = listing.npc, currency = listing.currency, unitPrice = price)
 			}
 			.sortedBy { it.unitPrice }
@@ -168,6 +175,10 @@ class MerchantService(
 	 * tile (a locked access, remembered for the process).
 	 */
 	suspend fun buy(character: Character, offer: MerchantOffer, quantity: Int): Character? {
+		check(offer.currency != TaskService.TASKS_COIN) {
+			"task coins are never spent at a merchant (the owner's doctrine): " +
+				"\"${offer.code}\" is sold for ${offer.unitPrice} tasks coins at \"${offer.npc}\""
+		}
 		if (offer.npc in refusedMerchants) return null
 		var current = character
 		// No tile is an expected world state (a temporary merchant outside its

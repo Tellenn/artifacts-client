@@ -13,16 +13,20 @@ import com.tellenn.artifacts.api.model.combat.CharacterFight
 import com.tellenn.artifacts.api.model.combat.CharacterMultiFightResult
 import com.tellenn.artifacts.api.model.combat.FightActionData
 import com.tellenn.artifacts.api.model.combat.FightResult
+import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapAccess
 import com.tellenn.artifacts.api.model.map.MapAccessType
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.api.model.action.ItemActionRequest
+import com.tellenn.artifacts.api.model.action.UseItemActionData
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
+import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.task.Rewards
 import com.tellenn.artifacts.api.model.task.Task
@@ -30,6 +34,7 @@ import com.tellenn.artifacts.api.model.task.TaskActionData
 import com.tellenn.artifacts.api.model.task.TaskCancelledActionData
 import com.tellenn.artifacts.api.model.task.TaskType
 import com.tellenn.artifacts.api.model.bank.BankGoldActionData
+import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.bank.Gold
 import com.tellenn.artifacts.api.model.action.RestActionData
 import com.tellenn.artifacts.api.model.action.MoveActionData
@@ -43,13 +48,16 @@ import com.tellenn.artifacts.pilot.jobs.CrewHelpGuard
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.ListSerializer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
 
 class TaskManagementServiceTest {
 
@@ -71,6 +79,10 @@ class TaskManagementServiceTest {
 	 * drop the character to the HP in [fightHp] (progressing the task), and
 	 * the monster catalog serves [monsters]. The battle sim gate runs the
 	 * REAL engine, so the scripted monster stats decide the gate's verdict.
+	 *
+	 * [bankItems] is the account bank's starting stock (the doctrine's
+	 * exchange gate reads it); [exchangeReward] what `task/exchange` draws,
+	 * described by [rewardCatalog] (the entries the gold-shape check reads).
 	 */
 	private fun script(
 		moveTargets: List<GameMap>,
@@ -79,6 +91,9 @@ class TaskManagementServiceTest {
 		monsters: Map<String, Monster>,
 		interrupts: InterruptFlag = InterruptFlag(),
 		onFight: (Int) -> Unit = {},
+		bankItems: Map<String, Int> = emptyMap(),
+		exchangeReward: SimpleItem? = null,
+		rewardCatalog: Map<String, Item> = emptyMap(),
 	): Pair<TaskManagementService, MutableList<String>> {
 		// The sim gate fetches concurrently, so the request log is written from several
 		// coroutines: a plain mutable list loses entries (flaky exact-chain assertions).
@@ -88,21 +103,40 @@ class TaskManagementServiceTest {
 		var fights = 0
 		var gold = 0
 		var active: ScriptedTask? = null
+		val bankStock = bankItems.toMutableMap()
+		val bag = mutableMapOf<String, Int>()
+		fun snapshot(at: GameMap, task: ScriptedTask? = active, progress: Int = fights) =
+			cloud(at = at, task = task, progress = progress, gold = gold, bag = bag.toMap())
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			requests += path
 			when {
 				path == "characters/Cloud" -> respond(
-					envelope(Character.serializer(), cloud(at = start)),
+					envelope(Character.serializer(), cloud(at = start, bag = bag.toMap())),
 				)
 
-				// Equip-for-task's re-checks: an empty bank, so no gear trip.
+				// Equip-for-task's re-checks: the live bank, so no gear trip unless it holds one.
 				path == "my/bank/items" -> respond(
 					json.encodeToString(
 						DataPage.serializer(SimpleItem.serializer()),
-						DataPage(data = emptyList(), total = 0, page = 1, size = 100, pages = 1),
+						DataPage(
+							data = bankStock.entries.map { SimpleItem(it.key, it.value) },
+							total = bankStock.size,
+							page = 1,
+							size = 100,
+							pages = 1,
+						),
 					),
 				)
+
+				path.startsWith("items/") -> {
+					// The gear re-check reads every banked code; the coin is
+					// the live currency shape (pinned from /items): no slot.
+					val code = path.removePrefix("items/")
+					val found = rewardCatalog[code] ?: if (code == TaskService.TASKS_COIN) tasksCoin else null
+						?: error("unexpected item: $code")
+					respond(envelope(Item.serializer(), found))
+				}
 
 				path == "maps" -> when {
 					request.url.parameters["content_type"] == "tasks_master" -> {
@@ -131,7 +165,7 @@ class TaskManagementServiceTest {
 								cooldown = cooldown(),
 								destination = target,
 								path = emptyList(),
-								character = cloud(at = target, task = active, progress = fights, gold = gold),
+								character = snapshot(at = target),
 							),
 						),
 					)
@@ -210,6 +244,7 @@ class TaskManagementServiceTest {
 				)
 
 				path == "my/Cloud/action/task/complete" -> {
+					active = null
 					gold += 50
 					respond(
 						envelope(
@@ -218,6 +253,73 @@ class TaskManagementServiceTest {
 								cooldown = cooldown(),
 								rewards = Rewards(gold = 50),
 								character = cloud(at = master, gold = gold),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/task/exchange" -> {
+					val reward = exchangeReward ?: error("unexpected exchange")
+					bag.merge(TaskService.TASKS_COIN, -TaskService.EXCHANGE_COST, Int::plus)
+					bag.merge(reward.code, reward.quantity, Int::plus)
+					respond(
+						envelope(
+							RewardActionData.serializer(),
+							RewardActionData(
+								cooldown = cooldown(),
+								rewards = Rewards(items = listOf(reward)),
+								character = cloud(at = master, gold = gold, bag = bag.toMap()),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/use" -> {
+					val used = json.decodeFromString(ItemActionRequest.serializer(), (request.body as TextContent).text)
+					bag.merge(used.code, -used.quantity, Int::plus)
+					val item = rewardCatalog.getValue(used.code)
+					gold += used.quantity * item.effects.filter { it.code == "gold" }.sumOf { it.value }
+					respond(
+						envelope(
+							UseItemActionData.serializer(),
+							UseItemActionData(cooldown = cooldown(), item = item, character = snapshot(at = master)),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/bank/withdraw/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), (request.body as TextContent).text)
+						.forEach { withdrawn ->
+							bankStock.merge(withdrawn.code, -withdrawn.quantity, Int::plus)
+							bag.merge(withdrawn.code, withdrawn.quantity, Int::plus)
+						}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(
+								cooldown = cooldown(),
+								items = emptyList(),
+								bank = emptyList(),
+								character = snapshot(at = bank),
+							),
+						),
+					)
+				}
+
+				path == "my/Cloud/action/bank/deposit/item" -> {
+					json.decodeFromString(ListSerializer(SimpleItem.serializer()), (request.body as TextContent).text)
+						.forEach { deposited ->
+							bag.merge(deposited.code, -deposited.quantity, Int::plus)
+							bankStock.merge(deposited.code, deposited.quantity, Int::plus)
+						}
+					respond(
+						envelope(
+							BankItemActionData.serializer(),
+							BankItemActionData(
+								cooldown = cooldown(),
+								items = emptyList(),
+								bank = emptyList(),
+								character = snapshot(at = bank),
 							),
 						),
 					)
@@ -258,6 +360,7 @@ class TaskManagementServiceTest {
 			taskGear,
 			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty, MaterialCostEstimator(gameApi), emptyWorld(), CraftService(gameApi)),
 			bankService,
+			TaskExchangeService(gameApi, movement, bankService, TaskService(gameApi)),
 		)
 		return service to requests
 	}
@@ -299,6 +402,8 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
+				// the exchange gate reads the bank: no coins, no exchange
+				"my/bank/items",
 			),
 			requests.simFetchOrderCanonical(),
 			"the pass must be: task, sim gate, fights, complete, bank",
@@ -341,6 +446,8 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
+				// the exchange gate reads the bank: no coins, no exchange
+				"my/bank/items",
 			),
 			requests.simFetchOrderCanonical(),
 			"the 40 HP fights must each be preceded by a rest (the last fight ends the task, no rest after)",
@@ -404,6 +511,8 @@ class TaskManagementServiceTest {
 				"maps",
 				"my/Cloud/action/move",
 				"my/Cloud/action/bank/deposit/gold",
+				// the exchange gate reads the bank: no coins, no exchange
+				"my/bank/items",
 			),
 			requests.simFetchOrderCanonical(),
 			"the items task must be canceled without any sim gate or fight — only the monsters task is fought",
@@ -450,7 +559,7 @@ class TaskManagementServiceTest {
 		val tasks = mock(TaskService::class.java)
 		val bankService = mock(BankService::class.java)
 		val movement = mock(MovementService::class.java)
-		val service = TaskManagementService(mock(), movement, tasks, mock(), mock(), mock(), bankService)
+		val service = TaskManagementService(mock(), movement, tasks, mock(), mock(), mock(), bankService, mock())
 
 		val empty = sampleCharacter(name = "Renoir")
 		val atBank = empty.copy(mapId = bank.mapId)
@@ -465,14 +574,13 @@ class TaskManagementServiceTest {
 		doThrow(GameApiException(478, GameError(478, "Missing required item(s)."))).`when`(tasks).cancel(empty)
 		doReturn(cancelled).`when`(tasks).cancel(atMaster)
 
-		assertEquals(cancelled, service.cancelTask(empty))
-	}
+		assertEquals(cancelled, service.cancelTask(empty))	}
 
 	@Test
 	fun `a despawned task monster is re-walked and fought instead of failing the pass`() = runTest {
 		val movement = mock(MovementService::class.java)
 		val combat = mock(CombatService::class.java)
-		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), mock())
+		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), mock(), mock())
 
 		val atStart = sampleCharacter(name = "Cloud").copy(
 			task = "chicken",
@@ -501,7 +609,7 @@ class TaskManagementServiceTest {
 		val movement = mock(MovementService::class.java)
 		val combat = mock(CombatService::class.java)
 		val bankService = mock(BankService::class.java)
-		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), bankService)
+		val service = TaskManagementService(mock(), movement, mock(), combat, mock(), mock(), bankService, mock())
 
 		// A full bag at the unload threshold: 20 units of a 20-unit bag.
 		val fullBag = listOf(InventorySlot(slot = 0, code = "chicken_wing", quantity = 20))
@@ -577,7 +685,138 @@ class TaskManagementServiceTest {
 		guard.clear()
 	}
 
+	@Test
+	fun `Cloud trades six banked coins for a random reward after a completed task`() = runTest {
+		// The live reward table's gold shape (pinned from /items): a use pays
+		// its effect's value into the purse.
+		val bagOfGold = Item(
+			name = "Small Bag of Gold",
+			code = "small_bag_of_gold",
+			level = 1,
+			type = "consumable",
+			subtype = "bag",
+			description = "A small pouch containing gold coins.",
+			tradeable = true,
+			effects = listOf(SimpleEffect(code = "gold", value = 1000, description = "Adds 1000 gold.")),
+		)
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 1)),
+			fightHp = listOf(70),
+			monsters = mapOf("chicken" to chicken),
+			bankItems = mapOf(TaskService.TASKS_COIN to 16),
+			exchangeReward = SimpleItem("small_bag_of_gold", 1),
+			rewardCatalog = mapOf("small_bag_of_gold" to bagOfGold),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(
+			listOf(
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/new",
+				"monsters/chicken",
+				// the gear re-check reads the banked coin's entry: a currency, no slot
+				"my/bank/items",
+				"items/tasks_coin",
+				"my/bank/items",
+				"items/tasks_coin",
+				"characters/Cloud",
+				"monsters/chicken",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/fight",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/complete",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/gold",
+				// 16 coins banked: the doctrine fires — withdraw the 6 the
+				// exchange costs, back to the master, draw, use on the spot.
+				"my/bank/items",
+				"my/Cloud/action/bank/withdraw/item",
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/task/exchange",
+				"items/small_bag_of_gold",
+				"my/Cloud/action/use",
+				// then the purse (task gold + the bag's 1000) is banked.
+				"maps",
+				"my/Cloud/action/move",
+				"my/Cloud/action/bank/deposit/gold",
+			),
+			requests.simFetchOrderCanonical(),
+			"the completed task is banked, then six of the sixteen coins buy one random reward",
+		)
+		assertEquals(bank.mapId, after.mapId, "the pass still ends parked at the bank")
+	}
+
+	@Test
+	fun `the exchange waits for the redraw margin before spending coins`() = runTest {
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 1)),
+			fightHp = listOf(70),
+			monsters = mapOf("chicken" to chicken),
+			bankItems = mapOf(TaskService.TASKS_COIN to 15),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(0, requests.count { it == "my/Cloud/action/task/exchange" }, "15 coins < 16: the margin is kept")
+		assertEquals(0, requests.count { it == "my/Cloud/action/bank/withdraw/item" }, "no coin leaves the bank")
+		assertEquals(bank.mapId, after.mapId)
+	}
+
+	@Test
+	fun `a rare exchange reward is banked, never used`() = runTest {
+		// The live reward table's rare shape (pinned from /items): a task
+		// material, subtype `task` — stock for the rare gear recipes.
+		val magicalCure = Item(
+			name = "Magical Cure",
+			code = "magical_cure",
+			level = 1,
+			type = "resource",
+			subtype = "task",
+			description = "A rare task reward.",
+			tradeable = true,
+		)
+		val (service, requests) = script(
+			moveTargets = listOf(master, monsterTile, master, bank, master, bank),
+			drawTasks = listOf(ScriptedTask("chicken", TaskType.MONSTERS, 1)),
+			fightHp = listOf(70),
+			monsters = mapOf("chicken" to chicken),
+			bankItems = mapOf(TaskService.TASKS_COIN to 16),
+			exchangeReward = SimpleItem("magical_cure", 1),
+			rewardCatalog = mapOf("magical_cure" to magicalCure),
+		)
+
+		val after = service.work(cloud(at = start))
+
+		assertEquals(1, requests.count { it == "my/Cloud/action/task/exchange" }, "the exchange ran")
+		assertEquals(0, requests.count { it == "my/Cloud/action/use" }, "a task material is not consumable gold")
+		assertTrue(
+			requests.any { it == "my/Cloud/action/bank/deposit/item" },
+			"the rare reward is banked for the crew",
+		)
+		assertEquals(bank.mapId, after.mapId)
+	}
+
 	// --- fixtures ---
+
+	/** The live task currency (pinned from /items): a plain coin, never gear. */
+	private val tasksCoin = Item(
+		name = "Tasks Coin",
+		code = "tasks_coin",
+		level = 1,
+		type = "currency",
+		subtype = "",
+		description = "A special coin earned by completing tasks.",
+		tradeable = false,
+		recyclable = false,
+	)
 
 	/** The scripted fighter: strong enough to beat the chicken in simulation. */
 	private fun cloud(
@@ -586,12 +825,16 @@ class TaskManagementServiceTest {
 		progress: Int = 0,
 		hp: Int = 100,
 		gold: Int = 0,
+		bag: Map<String, Int> = emptyMap(),
 	): Character = sampleCharacter(
 		name = "Cloud",
 		x = at.x,
 		y = at.y,
 		mapId = at.mapId,
 		gold = gold,
+		inventory = bag.entries
+			.filter { it.value > 0 }
+			.mapIndexed { index, entry -> InventorySlot(slot = index, code = entry.key, quantity = entry.value) },
 	).copy(
 		attackFire = 12,
 		initiative = 10,

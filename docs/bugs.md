@@ -6,6 +6,69 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-28 — Task coins were spent at the tasks trader, buying the very materials the coins exist for
+
+- **Symptom:** the bank's `tasks_coin` stock kept draining while no task-master
+  exchange ever ran. The live catalog shows why it hurt twice over: the
+  `tasks_trader` merchant sells each task material (`magical_cure` ×8,
+  `jasper_crystal` ×8, `astralyte_crystal` ×12, `prime_fabric` ×14 — pinned
+  from `/npcs/items?currency=tasks_coin`), and those materials gate the
+  crew's level-25+ gear recipes.
+- **Root cause:** `MerchantService.offers` treated any listing currency as
+  payable, and `stock` counted the bank's task coins, so
+  `CraftProgressionService.buyFromMerchant` (the rare-gear material nobody
+  gathers) resolved the tasks trader as the cheapest seller and withdrew the
+  coins to pay — an automatic path spending the account's rarest currency on
+  exactly the items the task-master exchange should hand out for 6 coins.
+- **Fix (the owner's doctrine, 2026-12):** task coins are never a merchant
+  currency. `MerchantService.offers` drops tasks-coin listings (they stay
+  invisible to `offerFor`, `offer`, and every automatic or manual buy path)
+  and `buy` hard-refuses one. The coins' only spend is
+  `TaskExchangeService.exchangeAfterTask`: Cloud — and only Cloud — right
+  after a task he completed, when the bank holds 16+ coins (6 for the
+  exchange plus a 10-coin redraw margin), withdraws 6, walks to the monsters
+  tasks master, exchanges, uses a gold-shaped reward on the spot (an item
+  whose effect is `gold`, e.g. `small_bag_of_gold`/`bag_of_gold`) and banks
+  the rare ones — so the rare materials now enter through the exchange, not
+  the trader.
+- **Regression tests:** `CraftProgressionServiceTest` "a task-coin trader is
+  invisible - the rare craft waits for banked task materials" (no `npc/buy`,
+  no coin withdrawal; the banked material still feeds the craft),
+  `TaskManagementServiceTest` "Cloud trades six banked coins for a random
+  reward after a completed task", "the exchange waits for the redraw margin
+  before spending coins", "a rare exchange reward is banked, never used", and
+  `TaskExchangeServiceTest` (Cloud-only gate, margin gate, withdrawal race).
+
+## 2026-12-28 — Renoir recycled gear that had cost a task material, burning the coins it was paid for
+
+- **Symptom:** banked equipment whose recipe needs `magical_cure` (the
+  level-25+ weapons, armor and jewelry — 29 recipes upstream, all
+  `recyclable: true`) disappeared from the bank into recycling materials,
+  throwing away the task coins the piece cost.
+- **Root cause:** every recycling path decided on level alone.
+  `CraftProgressionService.recycleObsoleteGear` recycled any crafted
+  equipment more than ten levels below the craft level, the craft-and-recycle
+  grind (`CraftPlanner.grindChoices`) ranked task-material recipes like any
+  other (they even look cheap once the bank holds the material), and
+  `AchievementWorker.recycle` picked the lowest-level recyclable bank item —
+  none of them asked what the piece had cost.
+- **Fix (the owner's doctrine, 2026-12):** an item whose recipe chain needs a
+  task-only material (subtype `task`) is equipment for the crew, never
+  scrap. `CraftPlanner.requiresRareMaterial` is the single (now public,
+  process-memoized) answer: the bank cleanup skips such pieces, the grind
+  never ranks them (so they are never crafted for XP and recycled), the
+  achievement recycler never picks them, and — same doctrine — the
+  temporary-merchant sell lane (`MerchantTradingService.unusedSellableAt`)
+  never sells them. They are still crafted for the gear stock (one per pass)
+  when the bank already holds the material.
+- **Regression tests:** `CraftProgressionServiceTest` "obsolete gear that
+  cost a task material is kept, plain obsolete gear is not" and "the grind
+  never crafts and recycles a rare recipe, even one the bank can pay for",
+  `CraftPlannerTest` "grind choices never rank a task-material recipe",
+  `AchievementWorkerTest` "recycling picks a plain leftover, never a piece
+  that cost a task material", `WorldEventPriorityTest` "a merchant event
+  never sells gear that cost a task material".
+
 ## 2026-12-28 — A group-up left a participant marked ready at the bank, so the leader waited forever
 
 - **Symptom:** a group-up call never fought: the leader kept waiting for a

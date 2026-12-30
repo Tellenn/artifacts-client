@@ -156,7 +156,6 @@ class CraftPlanner(
 		bankStock: Map<String, Int> = emptyMap(),
 	): List<GearDemand> {
 		val catalog = catalog(skills)
-		val items = mutableMapOf<String, Item>()
 		val owned = bankStock.toMutableMap()
 		for (member in crew) for (slot in slots) {
 			val code = slot.equipped(member)
@@ -170,7 +169,7 @@ class CraftPlanner(
 			val skill = recipe.skill ?: continue
 			if (!craftableBy(crafter, item)) continue
 			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.skillLevel(skill))) continue
-			val rare = requiresRareMaterial(item, items)
+			val rare = requiresRareMaterial(item)
 			val missing = stockTarget(item, rare) - (owned[item.code] ?: 0)
 			if (missing > 0) demands += item to GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
 		}
@@ -209,8 +208,24 @@ class CraftPlanner(
 
 	/**
 	 * Whether [item]'s recipe chain needs a material only tasks hand out
-	 * (subtype `task`, e.g. `magical_cure`): those are never ground for, so
-	 * the stock keeps at most one of the items that need them.
+	 * (subtype `task`, e.g. `magical_cure`) — **the owner's doctrine
+	 * (2026-12)**: such an item cost task coins to make, so it is equipment
+	 * for the crew and is never recycled, sold or ground for XP; it is
+	 * crafted for the stock only, from materials the bank already holds.
+	 * Answers memoized per item code (the catalog is static per process).
+	 */
+	suspend fun requiresRareMaterial(item: Item): Boolean {
+		rareChains[item.code]?.let { return it }
+		val rare = requiresRareMaterial(item, mutableMapOf(), emptySet())
+		rareChains[item.code] = rare
+		return rare
+	}
+
+	/** Rare-chain answers, cached: the catalog is static per process. */
+	private val rareChains = ConcurrentHashMap<String, Boolean>()
+
+	/**
+	 * The uncached chain walk behind [requiresRareMaterial].
 	 */
 	private suspend fun requiresRareMaterial(
 		item: Item,
@@ -227,12 +242,15 @@ class CraftPlanner(
 
 	/**
 	 * The grind ranking (part 2): every recipe of the three skills the
-	 * crafter can make with positive XP. The **lowest five-level bracket
-	 * comes first** (`skillLevel / 5`: keep the three crafts within one
-	 * bracket before pushing any of them further), then the [craftPriority]
-	 * order inside a bracket (weapons, armor, jewelry), then XP per estimated
-	 * second: the craft cooldown plus each material unit's acquisition time,
-	 * so a chicken wing is pricier than a copper bar, and the ranking knows it.
+	 * crafter can make with positive XP — **except task-material recipes**
+	 * ([requiresRareMaterial]): a rare item is equipment for the crew, so it
+	 * is never crafted for XP and recycled (the owner's doctrine, 2026-12).
+	 * The **lowest five-level bracket comes first** (`skillLevel / 5`: keep
+	 * the three crafts within one bracket before pushing any of them
+	 * further), then the [craftPriority] order inside a bracket (weapons,
+	 * armor, jewelry), then XP per estimated second: the craft cooldown plus
+	 * each material unit's acquisition time, so a chicken wing is pricier
+	 * than a copper bar, and the ranking knows it.
 	 */
 	suspend fun grindChoices(crafter: Character): List<GrindCandidate> =
 		grindChoices(crafter, skills, priority = craftPriority)
@@ -260,6 +278,9 @@ class CraftPlanner(
 	): List<GrindCandidate> =
 		catalog(skills)
 			.filter { craftableBy(character, it) }
+			// Task-material recipes are never leveled on: the crafted piece is
+			// equipment, and recycling it back would burn the task coins it cost.
+			.filterNot { requiresRareMaterial(it) }
 			.mapNotNull { ranked(character, it, stock) }
 			.sortedWith(
 				if (priority.isEmpty()) {

@@ -113,7 +113,9 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   (`code`, `npc`, `currency`, `unitPrice`) and runs one purchase errand:
   withdraw the currency (gold or an item) from the bank, travel, buy, bank the
   purchase. Crafting uses it for materials no crew member produces (roadmap
-  #11).
+  #11). **Task coins are never a merchant currency** (the owner's doctrine,
+  2026-12): a tasks-coin listing (the tasks trader) is never offered and
+  never bought — see [Task](#task) for where the coins go instead.
 - **Selling (#11):** `MerchantTradingService` keeps only bank items a
   merchant buys whose code appears in no recipe (`/items?craft_material=`,
   cached), sells one stack per pass at a temporary merchant, and banks the
@@ -145,7 +147,21 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 - **Represents:** a random objective (gold/task-coin rewards) with its lifecycle
   (accept → complete → exchange).
 - **Upstream:** https://docs.artifactsmmo.com/concepts/tasks/
-- **Status:** pinned — pinned (models `Task`, `TaskFull`, action lifecycle wired)
+- **Notes:** the task-coin doctrine (the owner's call, 2026-12): coins are
+  **never spent at a merchant** (the tasks trader's listings are invisible
+  to every purchase path) — their only spend beyond a task redraw's cancel
+  is the tasks master's random reward exchange (6 coins), run by **Cloud
+  alone** right after a task he completed, and only when the bank holds
+  16+ coins (the 6-coin price plus a 10-coin redraw margin).
+  `services/TaskExchangeService` owns the errand: withdraw 6, walk to the
+  monsters tasks master, `task/exchange`, use a gold-shaped reward on the
+  spot (an item whose effect is `gold` — the live table's
+  `small_bag_of_gold`/`bag_of_gold`), bank the rare ones (task materials,
+  gems — exactly what the rare gear recipes wait on). The exchange's reward
+  table is pinned from `GET /tasks/rewards` (12 entries, `magical_cure` at
+  1-in-3 to `alexandrite` at 1-in-200).
+- **Status:** pinned — pinned (models `Task`, `TaskFull`, action lifecycle
+  and exchange wired)
 
 ## Achievement
 
