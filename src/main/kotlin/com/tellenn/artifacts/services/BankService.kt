@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.ITEM_NOT_FOUND_STATUS
 import com.tellenn.artifacts.api.MISSING_ITEMS_STATUS
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.SimpleItem
@@ -193,9 +194,14 @@ class BankService(
 			guarded { gameApi.actions.bank.withdrawItem(ready.name, items) }
 		} catch (failure: GameApiException) {
 			// The game says the bank lacks the stock: another character withdrew
-			// it since the caller's read. guarded already resynced the local
-			// state, so the caller can decide with fresh numbers.
-			if (failure.statusCode == MISSING_ITEMS_STATUS) throw BankStockShortfall(items, failure)
+			// it since the caller's read — 478 answers "some, but not enough"
+			// (missing required item(s)), 404 "item not found" when the last
+			// copy is gone and the bank holds none of the code. guarded already
+			// resynced the local state, so the caller can decide with fresh
+			// numbers.
+			if (failure.statusCode == MISSING_ITEMS_STATUS || failure.statusCode == ITEM_NOT_FOUND_STATUS) {
+				throw BankStockShortfall(items, failure)
+			}
 			throw failure
 		}
 		state.withdrawn(withdraw.items)

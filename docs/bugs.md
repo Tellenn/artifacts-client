@@ -6,6 +6,38 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-30 — A 404 "Item not found." withdrawal failed the whole pass instead of re-deciding
+
+- **Symptom:** in the 08:18 UTC run, Cloud (FIGHTER) and Renoir (CRAFTER)
+  both dressed for the same "king_slime" group-up and both chose the bank's
+  single `mushstaff` (08:18:10 and 08:18:16). Renoir's bank trip completed
+  first (08:19:16, "ready for the group-up") and took the last copy; Cloud's
+  withdrawal a hundred seconds later answered `HTTP 404 (404): Item not
+  found.` on `POST my/Cloud/action/bank/withdraw/item`
+  (`[{"code":"mushstaff","quantity":1}]`), the exception failed the pass and
+  `JobEngine` idled Cloud for the 10-minute retry — the boss rendezvous
+  waited (the fight still won, 10 minutes late). The same signature recurs in
+  earlier runs (Dec 27: `mushmush_wizard_hat` ×9 and `cooked_wolf_meat` ×6 on
+  Cloud; Dec 28: Aerith's `nettle_leaf`/`egg`/`sap`), each one a lost stock
+  race costing a pass plus the retry delay.
+- **Root cause:** `BankService.withdrawItems` mapped only 478 ("Missing
+  required item(s)." — the bank still holds *some* of the code) to
+  `BankStockShortfall`, the signal callers like
+  `TaskGearService.equipChoice` use to re-decide once on the resynced stock.
+  But when another character takes the **last** copy, the bank holds none of
+  the code and the game answers **404 "Item not found."** instead — unmapped,
+  it escaped as a raw `GameApiException`, failed the pass and idled the
+  character. The 2026-12-14 fix below covered only the 478 half of the race.
+- **Fix:** `withdrawItems` maps 404 to `BankStockShortfall` too
+  (`ITEM_NOT_FOUND_STATUS` in GameError.kt). Every bank withdrawal derives
+  its codes from the bank state, so a 404 there is a vanished stock, never a
+  phantom code; the already-resynced state lets each caller recover — the
+  gear pass re-ranks on the fresh stock (or keeps what is worn), and the
+  best-effort travel-stock top-up swallows it as it already does 478.
+- **Regression test:** `BankServiceTest` "a 404 item-not-found withdrawal is
+  a bank stock shortfall, not a failed pass" (fixture mirrors the live
+  payload).
+
 ## 2026-12-28 — Task coins were spent at the tasks trader, buying the very materials the coins exist for
 
 - **Symptom:** the bank's `tasks_coin` stock kept draining while no task-master

@@ -357,6 +357,26 @@ class BankServiceTest {
 		return GameApi(GameApiConfig(), GameApiHttp(GameApiConfig(), json, HttpClient(engine)))
 	}
 
+	/**
+	 * A [GameApi] whose item withdrawal answers the live zero-stock payload —
+	 * 404 "Item not found.", as the game does once another character took the
+	 * last copy of the code and the bank holds none of it.
+	 */
+	private fun itemNotFoundBankApi(): GameApi {
+		val engine = MockEngine { request ->
+			val path = request.url.encodedPath.trimStart('/')
+			when (path) {
+				"my/Kepo/action/bank/withdraw/item" -> respond(
+					"""{"error":{"code":404,"message":"Item not found."}}""",
+					HttpStatusCode.NotFound,
+				)
+
+				else -> error("unexpected path: $path")
+			}
+		}
+		return GameApi(GameApiConfig(), GameApiHttp(GameApiConfig(), json, HttpClient(engine)))
+	}
+
 	@Test
 	fun `buying an expansion withdraws its price first, then buys at the bank`() = runTest {
 		val (gameApi, requests) = gameApi()
@@ -403,5 +423,22 @@ class BankServiceTest {
 
 		assertEquals(422, failure.statusCode, "the bank call's error must win over the resync's")
 		assertEquals(1, state.resyncs)
+	}
+
+	@Test
+	fun `a 404 item-not-found withdrawal is a bank stock shortfall, not a failed pass`() = runTest {
+		val state = RecordingBankState()
+		val service = BankService(itemNotFoundBankApi(), state)
+
+		// The live shape (2026-12-30): Cloud asked for the bank's last
+		// "mushstaff" after Renoir's trip took it — HTTP 404 (404): Item not found.
+		val shortfall = assertFailsWith<BankStockShortfall> {
+			service.withdraw(sampleCharacter(name = "Kepo"), listOf(SimpleItem("mushstaff", 1)))
+		}
+
+		assertEquals(404, (shortfall.cause as GameApiException).statusCode)
+		assertEquals(listOf(SimpleItem("mushstaff", 1)), shortfall.requested)
+		assertEquals(1, state.resyncs, "the failed call resyncs the local bank state before the shortfall surfaces")
+		assertTrue(state.withdrawals.isEmpty(), "nothing is applied from a failed call")
 	}
 }
