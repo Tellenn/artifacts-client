@@ -6,7 +6,7 @@ import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.InventorySlot
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.realtime.CharacterSnapshotStore
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient

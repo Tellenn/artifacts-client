@@ -23,6 +23,7 @@ import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.crew.GroupFightRole
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld

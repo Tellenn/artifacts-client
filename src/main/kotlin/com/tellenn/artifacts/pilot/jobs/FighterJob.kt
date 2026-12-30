@@ -2,7 +2,10 @@ package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.api.InterruptReason
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.engine.CharacterJob
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.services.TaskManagementService
 import org.springframework.stereotype.Service
 
@@ -103,6 +106,6 @@ class CrewHelpGuard(
 
 	companion object {
 		/** The standing interrupt's reason, as logged by the timegate. */
-		const val REASON: String = "crew help"
+		val REASON = InterruptReason.CREW_HELP
 	}
 }

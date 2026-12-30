@@ -2,15 +2,11 @@ package com.tellenn.artifacts.engine
 
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameError
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.ObjectiveKind
-import com.tellenn.artifacts.pilot.ObjectiveTracker
-import com.tellenn.artifacts.pilot.achievements.EndgameService
-import com.tellenn.artifacts.pilot.jobs.CharacterJob
-import com.tellenn.artifacts.pilot.jobs.PassObjective
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.awaitCancellation
@@ -20,11 +16,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
-import org.mockito.Mockito.doReturn
-import org.mockito.Mockito.doThrow
-import org.mockito.Mockito.mock
-import org.mockito.Mockito.times
-import org.mockito.Mockito.verify
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
 import kotlin.time.Duration.Companion.seconds
@@ -47,12 +38,24 @@ class JobEngineTest {
 		}
 	}
 
+	/** A shared lane that counts steps and controls how each one ends. */
+	private class FakeLane(
+		override val kind: PassKind,
+		override val label: String? = null,
+		private val behavior: suspend (attempt: Int) -> Boolean = { false },
+	) : PassLane {
+		val steps = AtomicInteger()
+
+		override suspend fun step(name: String, objective: PassObjective): Boolean =
+			behavior(steps.incrementAndGet())
+	}
+
 	@Test
 	fun `startAll runs a loop for every roster character whose role has a job — and only those`() {
 		val manager = CharacterManager()
 		val miner = FakeJob(CharacterRole.MINER)
 		val woodworker = FakeJob(CharacterRole.WOODWORKER)
-		val engine = JobEngine(manager, listOf(miner, woodworker))
+		val engine = JobEngine(manager, jobs = listOf(miner, woodworker))
 
 		try {
 			engine.startAll()
@@ -76,7 +79,7 @@ class JobEngineTest {
 				else -> throw CancellationException("stop") // and leaves the loop
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job))
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job))
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
@@ -94,7 +97,7 @@ class JobEngineTest {
 				else -> throw CancellationException("stop")
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job))
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job))
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
@@ -104,17 +107,33 @@ class JobEngineTest {
 	}
 
 	@Test
-	fun `the endgame step pre-empts the job pass when it owns the pass`() = runTest {
+	fun `a shared lane pre-empts the job pass when it owns the pass`() = runTest {
 		val job = FakeJob(CharacterRole.MINER) { awaitCancellation() }
-		val endgame = mock(EndgameService::class.java)
-		doReturn(true).doThrow(CancellationException("stop")).`when`(endgame).step("Tellenn")
-		val engine = JobEngine(CharacterManager(), listOf(job), endgame = endgame)
+		val endgame = FakeLane(PassKind.ENDGAME) { attempt ->
+			if (attempt == 1) true else throw CancellationException("stop")
+		}
+		val engine = JobEngine(CharacterManager(), sharedLanes = listOf(endgame), jobs = listOf(job))
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
 
-		assertEquals(0, job.passes.get(), "the job never ran while the endgame owned the pass")
-		verify(endgame, times(2)).step("Tellenn")
+		assertEquals(0, job.passes.get(), "the job never ran while the endgame lane owned the pass")
+		assertEquals(2, endgame.steps.get(), "each pass re-evaluates the ladder from the top")
+	}
+
+	@Test
+	fun `a lane that does not consume the pass falls through to the job`() = runTest {
+		val job = FakeJob(CharacterRole.MINER) { attempt ->
+			if (attempt == 1) Unit else throw CancellationException("stop")
+		}
+		val manual = FakeLane(PassKind.MANUAL) { false } // nothing queued, every step declines
+		val engine = JobEngine(CharacterManager(), sharedLanes = listOf(manual), jobs = listOf(job))
+
+		launch { engine.loop(CharacterRoster.TELLENN, job) }
+		advanceUntilIdle()
+
+		assertEquals(1, job.passes.get(), "the declining lane is skipped and the job runs")
+		assertEquals(1, manual.steps.get(), "the lane was asked once per pass")
 	}
 
 	@Test
@@ -124,7 +143,7 @@ class JobEngineTest {
 			if (attempt == 1) Unit else throw CancellationException("stop")
 		}
 		val manager = CharacterManager()
-		val engine = JobEngine(manager, listOf(job), metrics = ArtifactsClientMetrics(registry))
+		val engine = JobEngine(manager, jobs = listOf(job), metrics = ArtifactsClientMetrics(registry))
 		try {
 			launch { engine.loop(CharacterRoster.TELLENN, job) }
 			advanceUntilIdle()
@@ -143,12 +162,12 @@ class JobEngineTest {
 		val job = FakeJob(CharacterRole.MINER) { attempt ->
 			when (attempt) {
 				1 -> throw IllegalStateException("game hiccup")
-				2 -> throw PassInterrupted("Tellenn", "group-up")
+				2 -> throw PassInterrupted("Tellenn", InterruptReason.GROUP_UP)
 				else -> throw CancellationException("stop")
 			}
 		}
 		val manager = CharacterManager()
-		val engine = JobEngine(manager, listOf(job), metrics = ArtifactsClientMetrics(registry))
+		val engine = JobEngine(manager, jobs = listOf(job), metrics = ArtifactsClientMetrics(registry))
 		try {
 			launch { engine.loop(CharacterRoster.TELLENN, job) }
 			advanceUntilIdle()
@@ -164,12 +183,12 @@ class JobEngineTest {
 	fun `an interrupted pass costs no retry delay`() = runTest {
 		val job = FakeJob(CharacterRole.MINER) { attempt ->
 			when (attempt) {
-				1 -> throw PassInterrupted("Tellenn", "group-up")
+				1 -> throw PassInterrupted("Tellenn", InterruptReason.GROUP_UP)
 				2 -> Unit
 				else -> throw CancellationException("stop")
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job))
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job))
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
@@ -180,8 +199,8 @@ class JobEngineTest {
 
 	@Test
 	fun `an interrupt repeating without progress backs off instead of spinning`() = runTest {
-		val job = FakeJob(CharacterRole.MINER) { throw PassInterrupted("Tellenn", "material request") }
-		val engine = JobEngine(CharacterManager(), listOf(job))
+		val job = FakeJob(CharacterRole.MINER) { throw PassInterrupted("Tellenn", InterruptReason.MATERIAL_REQUEST) }
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job))
 		engine.interruptGrace = 2
 		engine.interruptBackoff = 2.seconds
 		engine.interruptBackoffMax = 8.seconds
@@ -200,13 +219,13 @@ class JobEngineTest {
 	fun `a pass that makes progress resets the interrupt backoff`() = runTest {
 		val job = FakeJob(CharacterRole.MINER) { attempt ->
 			when (attempt) {
-				1, 2, 3 -> throw PassInterrupted("Tellenn", "material request") // the third waits 2s
+				1, 2, 3 -> throw PassInterrupted("Tellenn", InterruptReason.MATERIAL_REQUEST) // the third waits 2s
 				4 -> Unit // progress: the streak resets
-				5 -> throw PassInterrupted("Tellenn", "material request") // free again
+				5 -> throw PassInterrupted("Tellenn", InterruptReason.MATERIAL_REQUEST) // free again
 				else -> throw CancellationException("stop")
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job))
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job))
 		engine.interruptGrace = 2
 		engine.interruptBackoff = 2.seconds
 		engine.interruptBackoffMax = 8.seconds
@@ -226,7 +245,7 @@ class JobEngineTest {
 			seen += tracker.resolve("Tellenn")?.label
 			if (attempt == 1) Unit else throw CancellationException("stop")
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job), objectives = tracker)
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
@@ -244,7 +263,7 @@ class JobEngineTest {
 				else -> throw CancellationException("stop")
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job), objectives = tracker)
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		runCurrent()
@@ -272,7 +291,7 @@ class JobEngineTest {
 				throw CancellationException("stop")
 			}
 		}
-		val engine = JobEngine(CharacterManager(), listOf(job), objectives = tracker)
+		val engine = JobEngine(CharacterManager(), jobs = listOf(job), objectives = tracker)
 
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()

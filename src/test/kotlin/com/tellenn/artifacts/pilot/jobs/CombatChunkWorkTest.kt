@@ -17,10 +17,11 @@ import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
@@ -261,7 +262,7 @@ class CombatChunkWorkTest {
 		assertEquals(listOf("Cloud", "Renoir", "Kepo"), call.participants)
 		assertEquals("Cloud", call.requestedBy, "the pass that spotted the stuck need asks")
 		listOf("Cloud", "Renoir", "Kepo").forEach { name ->
-			assertEquals("group-up", lane.interrupts.reasonOf(name), "$name must be interrupted")
+			assertEquals(InterruptReason.GROUP_UP, lane.interrupts.reasonOf(name), "$name must be interrupted")
 		}
 		verify(lane.roaming, never()).grind(anyValue(), anyString(), anyInt(), anyValue())
 		val chunk = lane.bus.queue().single()

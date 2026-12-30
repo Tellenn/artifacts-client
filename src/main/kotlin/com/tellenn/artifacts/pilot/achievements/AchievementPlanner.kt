@@ -9,7 +9,7 @@ import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.CraftSkill
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
 

@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.engine.WorkChunk
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService

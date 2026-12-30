@@ -41,6 +41,8 @@ import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
 import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder

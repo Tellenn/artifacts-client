@@ -3,7 +3,9 @@ package com.tellenn.artifacts.pilot
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.api.causeOf
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.monster.Monster
@@ -16,8 +18,14 @@ import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskReport
 import com.tellenn.artifacts.command.ManualTaskState
-import com.tellenn.artifacts.command.causeOf
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
+import com.tellenn.artifacts.engine.PassKind
+import com.tellenn.artifacts.engine.PassLane
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
@@ -82,7 +90,13 @@ class ManualTaskService(
 	private val interrupts: InterruptFlag,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 	private val objectives: ObjectiveTracker? = null,
-) {
+) : PassLane {
+
+	/** The pass lane a queued manual order runs under. */
+	override val kind: PassKind = PassKind.MANUAL
+
+	/** Null: the manual lane publishes its own MANUAL objective and failure reports while its step runs. */
+	override val label: String? = null
 
 	/** A submitted order waiting for its runner's next pass. */
 	private data class Queued(val id: Long, val order: ManualOrder, val command: ManualCommand, val runner: String)
@@ -209,7 +223,7 @@ class ManualTaskService(
 	 * One manual step for [name]: runs the oldest queued order routed to it.
 	 * False when there is nothing to do (the job pass runs).
 	 */
-	suspend fun step(name: String): Boolean {
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		val queued = synchronized(lock) {
 			pending.firstOrNull { it.runner == name }?.also { pending.remove(it) }
 		} ?: return false
@@ -242,7 +256,7 @@ class ManualTaskService(
 			update(queued.id) {
 				it.copy(
 					state = ManualTaskState.FAILED,
-					detail = "interrupted: ${interrupted.reason}",
+					detail = "interrupted: ${interrupted.reason.wire}",
 					finishedAt = Instant.now(),
 				)
 			}
@@ -543,7 +557,7 @@ class ManualTaskService(
 
 	companion object {
 		/** The interrupt reason a queued order carries (consumed by the timegate). */
-		const val INTERRUPT_REASON = "manual order"
+		val INTERRUPT_REASON = InterruptReason.MANUAL_ORDER
 
 		/** Queued/finished orders the report keeps. */
 		const val HISTORY = 50

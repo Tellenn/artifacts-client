@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.monster.Monster
+import com.tellenn.artifacts.crew.GroupFightRole
 import kotlin.math.roundToInt
 
 /**

@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.shared.SimpleEffect
+import com.tellenn.artifacts.crew.GroupFightRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

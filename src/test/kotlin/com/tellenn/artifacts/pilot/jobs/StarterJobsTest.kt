@@ -20,7 +20,8 @@ import com.tellenn.artifacts.api.model.shared.Drop
 import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
 import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.services.BankService

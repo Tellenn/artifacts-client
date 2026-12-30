@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.engine
 
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.InterruptReason
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.time.Clock
@@ -494,6 +495,6 @@ class InterCharacterBus(
 		private val GROUP_UP_TTL: Duration = Duration.ofMinutes(30)
 
 		/** The interrupt reason a queued material request carries. */
-		private const val WORK_INTERRUPT = "material request"
+		private val WORK_INTERRUPT = InterruptReason.MATERIAL_REQUEST
 	}
 }

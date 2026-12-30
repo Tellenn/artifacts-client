@@ -2,6 +2,8 @@ package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.AddCharacter
+import com.tellenn.artifacts.crew.CharacterDefinition
+import com.tellenn.artifacts.crew.CharacterRoster
 import org.springframework.stereotype.Service
 
 /**

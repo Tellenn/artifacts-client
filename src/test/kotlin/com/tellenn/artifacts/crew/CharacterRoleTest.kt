@@ -1,7 +1,6 @@
-package com.tellenn.artifacts.pilot
+package com.tellenn.artifacts.crew
 
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
-import com.tellenn.artifacts.services.GroupFightRole
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

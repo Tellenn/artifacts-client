@@ -1,7 +1,6 @@
-package com.tellenn.artifacts.pilot
+package com.tellenn.artifacts.crew
 
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
-import com.tellenn.artifacts.services.GroupFightRole
 
 /**
  * A pilot role — our own concept, not an in-game one. It is what guides what a
@@ -50,9 +49,8 @@ fun CharacterRole.affinity(skill: GatheringSkill?): Int = when (this) {
  * doctrine, not the game's: the fighter leads and **tanks** (resistances,
  * HP, threat, the protection rune — the monster strikes the highest-threat
  * character 90% of the time, so it is the one the boss must look at), every
- * other role **strikes** (attack gear, offensive rune). See
- * [com.tellenn.artifacts.services.GroupFightRole] and
- * `TaskGearService.equipGroupFightGear`.
+ * other role **strikes** (attack gear, offensive rune). See [GroupFightRole]
+ * and `TaskGearService.equipGroupFightGear`.
  */
 fun CharacterRole.groupFightRole(): GroupFightRole = when (this) {
 	CharacterRole.FIGHTER -> GroupFightRole.TANK

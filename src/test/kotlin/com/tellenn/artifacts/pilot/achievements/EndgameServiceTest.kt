@@ -8,7 +8,7 @@ import com.tellenn.artifacts.api.model.achievement.AchievementType
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine

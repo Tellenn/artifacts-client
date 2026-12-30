@@ -8,6 +8,7 @@ import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.ItemSlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.crew.GroupFightRole
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.BattleSimulator
 import com.tellenn.artifacts.simulation.GearEffects

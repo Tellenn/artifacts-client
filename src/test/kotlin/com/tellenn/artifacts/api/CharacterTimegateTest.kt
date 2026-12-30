@@ -2,6 +2,7 @@ package com.tellenn.artifacts.api
 
 import com.tellenn.artifacts.api.model.shared.CooledAction
 import com.tellenn.artifacts.api.model.shared.Cooldown
+import com.tellenn.artifacts.api.InterruptReason
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
@@ -41,7 +42,7 @@ class CharacterTimegateTest {
 		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Kepo")
 		var ran = false
 
-		interrupts.request("Kepo", "group-up")
+		interrupts.request("Kepo", InterruptReason.GROUP_UP)
 		assertFailsWith<PassInterrupted> { gate.execute { ran = true; cooled(Instant.now()) } }
 		assertFalse(ran, "the interrupted action must never fire")
 		assertNull(interrupts.reasonOf("Kepo"), "the interrupt is one-shot: consumed by the refused action")
@@ -142,12 +143,12 @@ class CharacterTimegateTest {
 		val interrupts = InterruptFlag()
 		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
 		var applies = true
-		interrupts.requestStanding("Cloud", "crew help") { applies }
+		interrupts.requestStanding("Cloud", InterruptReason.CREW_HELP) { applies }
 		var ran = false
 
 		assertFailsWith<PassInterrupted> { gate.execute { ran = true; cooled(Instant.now()) } }
 		assertFalse(ran, "the refused action must never fire")
-		assertEquals("crew help", interrupts.standingReasonOf("Cloud"), "standing is not consumed")
+		assertEquals(InterruptReason.CREW_HELP, interrupts.standingReasonOf("Cloud"), "standing is not consumed")
 
 		applies = false
 		gate.execute { ran = true; cooled(Instant.now()) }
@@ -158,8 +159,8 @@ class CharacterTimegateTest {
 	fun `clearing a standing check lifts the refusal`() = runTest {
 		val interrupts = InterruptFlag()
 		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
-		interrupts.requestStanding("Cloud", "crew help") { true }
-		interrupts.clearStanding("Cloud", "crew help")
+		interrupts.requestStanding("Cloud", InterruptReason.CREW_HELP) { true }
+		interrupts.clearStanding("Cloud", InterruptReason.CREW_HELP)
 		var ran = false
 
 		gate.execute { ran = true; cooled(Instant.now()) }
@@ -171,7 +172,7 @@ class CharacterTimegateTest {
 	fun `a failing standing check never blocks the action`() = runTest {
 		val interrupts = InterruptFlag()
 		val gate = CharacterTimegate(Clock.systemUTC(), Duration.ofMillis(250), interrupts, "Cloud")
-		interrupts.requestStanding("Cloud", "crew help") { error("catalog down") }
+		interrupts.requestStanding("Cloud", InterruptReason.CREW_HELP) { error("catalog down") }
 		var ran = false
 
 		gate.execute { ran = true; cooled(Instant.now()) }

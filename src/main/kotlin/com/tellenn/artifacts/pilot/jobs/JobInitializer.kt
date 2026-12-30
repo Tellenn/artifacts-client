@@ -5,8 +5,8 @@ import com.tellenn.artifacts.api.model.action.UnequipRequest
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.ItemSlot
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.services.MovementService

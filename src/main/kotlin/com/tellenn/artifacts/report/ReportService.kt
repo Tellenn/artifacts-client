@@ -8,7 +8,7 @@ import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.log.GameLog
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.realtime.ActiveEventState

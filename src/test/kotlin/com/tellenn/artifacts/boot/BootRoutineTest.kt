@@ -20,7 +20,7 @@ import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.status.ServerStatus
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.pilot.CharacterInitializer
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.pilot.jobs.JobInitializer
 import com.tellenn.artifacts.realtime.WorldListener
@@ -221,7 +221,7 @@ class BootRoutineTest {
 		JobInitializer(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 		// No jobs: every roster character logs idle, so the boot script stays
 		// deterministic (loop behavior has its own JobEngineTest).
-		JobEngine(CharacterManager(), emptyList()),
+		JobEngine(CharacterManager(), jobs = emptyList()),
 		raids,
 		listener,
 	)

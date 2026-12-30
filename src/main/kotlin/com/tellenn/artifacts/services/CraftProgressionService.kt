@@ -10,8 +10,8 @@ import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRole
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service

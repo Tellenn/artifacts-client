@@ -3,7 +3,7 @@ package com.tellenn.artifacts.observability
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.realtime.WorldListener

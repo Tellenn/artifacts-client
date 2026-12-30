@@ -1,8 +1,8 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.ObjectiveKind
-import com.tellenn.artifacts.pilot.ObjectiveTracker
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
 import java.time.Clock
 import java.time.Instant
 import java.time.ZoneOffset

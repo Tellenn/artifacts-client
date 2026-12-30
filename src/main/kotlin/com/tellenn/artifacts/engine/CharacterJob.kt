@@ -1,10 +1,11 @@
-package com.tellenn.artifacts.pilot.jobs
+package com.tellenn.artifacts.engine
 
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
 
 /**
- * A job: what a character's control loop does, keyed by its
- * [CharacterRole] — the loop body the character engine runs.
+ * A job: what a character's control loop does when no other lane owns the
+ * pass, keyed by its [CharacterRole] — the loop body the character engine
+ * runs, and the ladder's floor.
  *
  * Contract v1: [pass] runs ONE complete activity cycle for the character —
  * fresh data in, ending in a clean state (emptied at the bank). The engine
@@ -14,7 +15,7 @@ import com.tellenn.artifacts.pilot.CharacterRole
  * a restarted pass loses nothing but time). The engine owns pacing and
  * retries; a job never sleeps or loops, it just works.
  */
-interface CharacterJob {
+interface CharacterJob : PassLane {
 
 	/** The role this job plays — the engine matches it to the roster. */
 	val role: CharacterRole
@@ -32,4 +33,15 @@ interface CharacterJob {
 	 * picks a branch, and the last label wins until the pass ends.
 	 */
 	suspend fun pass(name: String, objective: PassObjective = PassObjective.NONE)
+
+	/** A job is the ladder's floor: it always consumes the pass it runs. */
+	override val kind: PassKind get() = PassKind.JOB
+
+	override val label: String get() = passLabel
+
+	/** Runs one [pass] and owns it — the job lane always consumes. */
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
+		pass(name, objective)
+		return true
+	}
 }

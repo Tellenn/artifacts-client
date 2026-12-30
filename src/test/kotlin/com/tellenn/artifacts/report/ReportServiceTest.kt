@@ -29,8 +29,8 @@ import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.observability.ApiErrorRecord
 import com.tellenn.artifacts.observability.ApiErrorStore
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.ObjectiveTracker
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.engine.ObjectiveTracker
 import com.tellenn.artifacts.pilot.RaidEncounter
 import com.tellenn.artifacts.pilot.RaidPhase
 import com.tellenn.artifacts.pilot.RaidService

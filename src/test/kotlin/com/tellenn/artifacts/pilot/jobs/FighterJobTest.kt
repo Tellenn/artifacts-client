@@ -14,6 +14,7 @@ import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.InventorySlot
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.pilot.GroupUpService
@@ -247,7 +248,7 @@ class FighterJobTest {
 		val guard = CrewHelpGuard("Cloud", interrupts) { bus.queue().any { it.state == ChunkState.OPEN } }
 
 		// The one-shot wake hint may have been consumed elsewhere: the guard does not depend on it.
-		interrupts.request("Cloud", "material request")
+		interrupts.request("Cloud", InterruptReason.MATERIAL_REQUEST)
 		interrupts.clear("Cloud")
 
 		guard.activate()

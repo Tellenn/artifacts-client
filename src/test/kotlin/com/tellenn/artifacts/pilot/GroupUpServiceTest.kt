@@ -21,13 +21,15 @@ import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.DropRate
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.InterruptReason
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
-import com.tellenn.artifacts.services.GroupFightRole
+import com.tellenn.artifacts.crew.GroupFightRole
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.support.PassthroughBankState
@@ -324,7 +326,7 @@ class GroupUpServiceTest {
 		assertEquals(listOf("Cloud", "Renoir", "Kepo"), call.participants)
 		assertEquals("Renoir", call.requestedBy)
 		listOf("Cloud", "Renoir", "Kepo").forEach { name ->
-			assertEquals("group-up", interrupts.reasonOf(name), "$name must be interrupted")
+			assertEquals(InterruptReason.GROUP_UP, interrupts.reasonOf(name), "$name must be interrupted")
 		}
 	}
 
@@ -348,7 +350,7 @@ class GroupUpServiceTest {
 		assertEquals("Cloud", call.leader)
 		assertEquals("Cloud", call.requestedBy, "the ordering character requests it")
 		listOf("Cloud", "Renoir", "Kepo").forEach { name ->
-			assertEquals("group-up", interrupts.reasonOf(name), "$name must be interrupted")
+			assertEquals(InterruptReason.GROUP_UP, interrupts.reasonOf(name), "$name must be interrupted")
 		}
 	}
 

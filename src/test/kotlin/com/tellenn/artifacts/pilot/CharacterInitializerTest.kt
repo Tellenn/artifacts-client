@@ -5,6 +5,8 @@ import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine

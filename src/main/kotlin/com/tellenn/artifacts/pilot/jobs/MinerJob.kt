@@ -1,7 +1,9 @@
 package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.engine.CharacterJob
+import com.tellenn.artifacts.engine.PassObjective
 import org.springframework.stereotype.Service
 
 /**

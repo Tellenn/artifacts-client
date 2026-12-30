@@ -9,9 +9,10 @@ import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.WorkChunk
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.affinity
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.engine.PassObjective
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.crew.affinity
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.BankStockShortfall
 import com.tellenn.artifacts.services.CraftPlanner

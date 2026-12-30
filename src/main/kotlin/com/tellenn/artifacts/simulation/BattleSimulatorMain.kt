@@ -4,7 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.monster.Monster
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import kotlinx.coroutines.runBlocking
 
 /**

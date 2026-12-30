@@ -3,7 +3,7 @@ package com.tellenn.artifacts.report
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.realtime.CharacterSnapshotStore
 import jakarta.annotation.PreDestroy
 import kotlinx.coroutines.CancellationException

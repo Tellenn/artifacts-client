@@ -13,7 +13,14 @@ import com.tellenn.artifacts.api.model.npc.NPC
 import com.tellenn.artifacts.api.model.npc.NPCType
 import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
+import com.tellenn.artifacts.engine.PassKind
+import com.tellenn.artifacts.engine.PassLane
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.MerchantTradingService
@@ -68,9 +75,14 @@ class WorldEventPriority(
 	private val activeEvents: ActiveEventState,
 	private val trading: MerchantTradingService,
 	private val objectives: ObjectiveTracker? = null,
-) {
+) : PassLane {
 
 	private val log = LoggerFactory.getLogger(WorldEventPriority::class.java)
+
+	override val kind: PassKind = PassKind.EVENT
+
+	/** Null: the event lane publishes its own EVENT objective while its step runs. */
+	override val label: String? = null
 
 	/** The clock, overridable in tests. */
 	internal var clock: Clock = Clock.systemUTC()
@@ -93,7 +105,7 @@ class WorldEventPriority(
 	}
 
 	/** One event-priority step for [name]; true when this pass was spent on an event. */
-	suspend fun step(name: String): Boolean {
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		val task = taskFor(name) ?: return false
 		interrupts.clear(name) // this pass is the interrupt's destination
 		bus.lockedBy(name)?.let { bus.release(it.id) } // an interrupted chunk is unclaimed, not orphaned

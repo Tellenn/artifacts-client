@@ -1,7 +1,7 @@
 package com.tellenn.artifacts.advisor
 
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.simulation.GearLoadout
 
 /**

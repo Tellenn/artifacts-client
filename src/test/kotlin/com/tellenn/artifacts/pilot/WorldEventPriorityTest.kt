@@ -40,6 +40,7 @@ import com.tellenn.artifacts.api.model.shared.InventorySlot
 import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.realtime.ActiveEventState
@@ -296,7 +297,7 @@ class WorldEventPriorityTest {
 
 		bus.queueWork(requester = "Renoir", itemCode = "ash_tree", quantity = 10)
 		val chunk = bus.claim("Kepo")!!
-		interrupts.request("Kepo", "event:ash_event")
+		interrupts.request("Kepo", InterruptReason.MATERIAL_REQUEST)
 
 		assertTrue(service.step("Kepo"), "the pass is spent on the event")
 

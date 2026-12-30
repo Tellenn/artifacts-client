@@ -27,6 +27,7 @@ import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.bank.BankItemActionData
 import com.tellenn.artifacts.api.model.action.EquipActionData
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
@@ -311,7 +312,7 @@ class RaidServiceTest {
 		assertEquals(listOf("Cloud", "Renoir", "Kepo"), plan.participants)
 		assertEquals(RaidPhase.PREPARING, plan.phase)
 		plan.participants.forEach { name ->
-			assertEquals("raid", interrupts.reasonOf(name), "$name must be interrupted")
+			assertEquals(InterruptReason.RAID, interrupts.reasonOf(name), "$name must be interrupted")
 		}
 		assertTrue(requests.any { it.first == "maps" }, "the raid map is looked up once")
 	}

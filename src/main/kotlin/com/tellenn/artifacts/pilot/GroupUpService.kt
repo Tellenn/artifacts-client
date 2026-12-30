@@ -2,14 +2,21 @@ package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.crew.groupFightRoleOf
 import com.tellenn.artifacts.engine.GroupUpCall
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
 import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.PassKind
+import com.tellenn.artifacts.engine.PassLane
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
@@ -44,12 +51,17 @@ class GroupUpService(
 	private val bus: InterCharacterBus,
 	private val interrupts: InterruptFlag,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
-) {
+) : PassLane {
 
 	private val log = LoggerFactory.getLogger(GroupUpService::class.java)
 
+	override val kind: PassKind = PassKind.GROUP_UP
+
+	/** Published by the engine while a group-up step runs; the group-up lane reports nothing itself. */
+	override val label: String? = "Je rassemble l'équipe"
+
 	/** One group-up step for [name]; false when no live call concerns it (the job pass runs then). */
-	suspend fun step(name: String): Boolean {
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		val call = bus.groupUpCall() ?: return false
 		if (name !in call.participants) return false
 		interrupts.clear(name) // this pass is the interrupt's destination
@@ -182,7 +194,7 @@ class GroupUpService(
 			participants = team.map { it.name },
 			requester = requester.name,
 		)
-		team.forEach { interrupts.request(it.name, "group-up") }
+		team.forEach { interrupts.request(it.name, InterruptReason.GROUP_UP) }
 		return true
 	}
 

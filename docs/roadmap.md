@@ -83,7 +83,7 @@ global rate-limit pacing landed in #13 (the parallel-boot 429 is fixed, see
   logged via a `CoroutineExceptionHandler`, not propagated.
 - Registered loops + running jobs are held in `ConcurrentHashMap`s keyed by name.
 
-Job contract v1: a job (`pilot/jobs/CharacterJob`) is keyed by its
+Job contract v1: a job (`engine/CharacterJob`) is keyed by its
 [CharacterRole] and exposes `pass(name)` — ONE complete, self-contained
 activity cycle (fresh data in, ends emptied at the bank). `engine/JobEngine`
 runs passes back-to-back per character; a failed pass logs and retries after
@@ -728,9 +728,10 @@ slot is dressed by this pass and **only** this pass: a rune is a combat
 ability whose keywords matter in group fights, with no out-of-combat
 downside, so a worn rune stays on between fights instead of churning the
 bank (solo passes never touch the slot). Runes are bank stock like any
-gear: when a withdrawal shortfalls (478 — another character took the last
-copy between the decision and the trip, e.g. two strikers racing for one
-attack rune), the pass re-decides **once** on the resynced bank state
+gear: when a withdrawal shortfalls — 478, or the 404 "item not found" the
+game answers once another character took the last copy between the
+decision and the trip, e.g. two strikers racing for one attack rune — the
+pass re-decides **once** on the resynced bank state
 before failing — the leftover rune gets worn instead of idling the
 rendezvous on a stock race.
 

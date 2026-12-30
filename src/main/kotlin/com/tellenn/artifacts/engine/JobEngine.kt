@@ -1,25 +1,17 @@
 package com.tellenn.artifacts.engine
 
-import com.tellenn.artifacts.pilot.CharacterDefinition
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.GroupUpService
-import com.tellenn.artifacts.pilot.ManualTaskService
-import com.tellenn.artifacts.pilot.RaidService
-import com.tellenn.artifacts.pilot.WorldEventPriority
 import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.api.causeOf
 import com.tellenn.artifacts.api.remainingCooldown
-import com.tellenn.artifacts.command.causeOf
+import com.tellenn.artifacts.crew.CharacterDefinition
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
-import com.tellenn.artifacts.pilot.ObjectiveKind
-import com.tellenn.artifacts.pilot.ObjectiveTracker
-import com.tellenn.artifacts.pilot.jobs.CharacterJob
-import com.tellenn.artifacts.pilot.jobs.PassObjective
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
-import org.springframework.stereotype.Service
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.minutes
@@ -27,25 +19,28 @@ import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
 /**
- * Bridges jobs to loops: for every roster character whose role has a
- * [CharacterJob], registers and starts a loop on the [CharacterManager];
- * characters without a job (fighter, crafter — delayed) stay idle, logged.
+ * The character loop engine: for every roster character whose role has a
+ * [CharacterJob], it registers and starts a loop on the [CharacterManager];
+ * characters without a job stay idle, logged.
  *
- * The loop body runs the job's passes back-to-back. A failed pass logs and
- * is retried after [retryDelay] — the same forever-policy as the boot
- * routine: a game hiccup never kills a character's loop for good, and a
- * fresh pass loses nothing (the game server is the persistence layer).
- * Cancellation (engine stop, app shutdown) is the only way out.
+ * A loop runs passes back-to-back. Each pass walks the character's lane
+ * ladder — the shared [PassLane]s in wiring order, then the character's own
+ * job as the floor — and the first lane whose step returns true consumes the
+ * pass; a job always does, so the ladder always ends. The ladder's order is
+ * **wiring, not code**: it lives in [EngineConfiguration]'s `jobEngine`
+ * bean, so inserting or re-ranking a lane never touches this class.
+ *
+ * A failed pass logs and is retried after [retryDelay] — the same
+ * forever-policy as the boot routine: a game hiccup never kills a
+ * character's loop for good, and a fresh pass loses nothing (the game
+ * server is the persistence layer). Cancellation (engine stop, app
+ * shutdown) is the only way out.
  */
-@Service
 class JobEngine(
 	private val manager: CharacterManager,
+	/** The shared pass lanes, highest priority first: the list's order IS the priority. */
+	private val sharedLanes: List<PassLane> = emptyList(),
 	jobs: List<CharacterJob>,
-	private val manualTasks: ManualTaskService? = null,
-	private val raid: RaidService? = null,
-	private val groupUp: GroupUpService? = null,
-	private val worldEvents: WorldEventPriority? = null,
-	private val endgame: com.tellenn.artifacts.pilot.achievements.EndgameService? = null,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 	private val objectives: ObjectiveTracker? = null,
 ) {
@@ -86,14 +81,19 @@ class JobEngine(
 		}
 	}
 
-	/** The loop body: one character's passes, back-to-back, with the retry policy. */
+	/**
+	 * The loop body: one character's passes, back-to-back, with the retry
+	 * policy. Each pass re-walks the whole ladder from the top — a consumed
+	 * lane ends the pass, and the next one re-evaluates every priority.
+	 */
 	internal suspend fun loop(definition: CharacterDefinition, job: CharacterJob) {
+		val lanes = sharedLanes + job
 		var attempt = 1
 		// Consecutive interrupts for the same reason, and which reason: the same
 		// one repeating means no pass makes progress (a material request nobody
 		// can serve), so the loop backs off instead of spinning on the API.
 		var interruptStreak = 0
-		var lastInterrupt: String? = null
+		var lastInterrupt: InterruptReason? = null
 		// A pass that did something ends the interrupt streak: the next one is new work.
 		fun progressed() {
 			attempt = 1
@@ -102,45 +102,12 @@ class JobEngine(
 		}
 		while (true) {
 			try {
-				// Priority: Manual (queued GE / merchant / gather-fight-grind orders, #10-#12) → raid → world event → group-up → the job.
-				// A raid is a committed weekly plan, so it outranks ad-hoc events.
-				if (timedStep(definition, "manual") { manualTasks?.step(definition.name) == true }) {
-					progressed()
-					continue
-				}
-				if (timedStep(definition, "raid") { raid?.step(definition.name) == true }) {
-					progressed()
-					continue
-				}
-				if (timedStep(definition, "event") { worldEvents?.step(definition.name) == true }) {
-					progressed()
-					continue
-				}
-				// A live group-up makes this pass a group-up step, not the job's.
-				if (timedStep(definition, "group_up") {
-						tracked(definition, "Je rassemble l'équipe") { groupUp?.step(definition.name) == true }
-					}
-				) {
-					progressed()
-					continue
-				}
-				// At max level the endgame owns the pass: achievements for everyone
-				// but the crafter (whose own job keeps crafting). Material work for
-				// the crafter was checked there and falls through to the job.
-				if (timedStep(definition, "endgame") {
-						tracked(definition, "Je vise la fin de partie") { endgame?.step(definition.name) == true }
-					}
-				) {
-					progressed()
-					continue
-				}
-				timedStep(definition, "job") {
-					tracked(definition, job.passLabel) { objective ->
-						job.pass(definition.name, objective)
-						true
+				for (lane in lanes) {
+					if (runLane(definition, lane)) {
+						progressed()
+						break
 					}
 				}
-				progressed()
 			} catch (interrupted: PassInterrupted) {
 				// Not a failure: the next pass runs the interrupting activity. But
 				// when the same interrupt repeats, the next pass is stuck on it too:
@@ -151,13 +118,12 @@ class JobEngine(
 				if (wait > Duration.ZERO) {
 					log.info(
 						"{} ({}): pass interrupted ({}) {} times in a row with no progress, waiting {} before the next pass.",
-						definition.name, definition.role, interrupted.reason, interruptStreak, wait,
+						definition.name, definition.role, interrupted.reason.wire, interruptStreak, wait,
 					)
-					delay(wait)
 				} else {
 					log.info(
 						"{} ({}): pass interrupted ({}) — starting the next pass.",
-						definition.name, definition.role, interrupted.reason,
+						definition.name, definition.role, interrupted.reason.wire,
 					)
 				}
 				attempt = 1
@@ -201,11 +167,31 @@ class JobEngine(
 			?: retryDelay
 
 	/**
+	 * One ladder rung: publishes the lane's [PassLane.label] (if any) as the
+	 * pass's objective, runs the lane's step under the pass metrics, and
+	 * clears the label afterwards so a stale objective never lingers past
+	 * the pass. The step's own ending is the rung's outcome, so a failure
+	 * never inherits the label of a rung that was never reached.
+	 */
+	private suspend fun runLane(definition: CharacterDefinition, lane: PassLane): Boolean {
+		val objective = PassObjective { said ->
+			objectives?.publish(definition.name, ObjectiveKind.JOB, said)
+		}
+		val label = lane.label
+		if (label != null) objective.say(label)
+		try {
+			return timedStep(definition, lane.kind) { lane.step(definition.name, objective) }
+		} finally {
+			if (label != null) objectives?.clear(definition.name, ObjectiveKind.JOB)
+		}
+	}
+
+	/**
 	 * Runs one pass step and records its duration under [kind] (roadmap #20):
 	 * the outcome is the step's own ending, so a failure never inherits the
 	 * label of the step that was never reached.
 	 */
-	private suspend fun timedStep(definition: CharacterDefinition, kind: String, block: suspend () -> Boolean): Boolean {
+	private suspend fun timedStep(definition: CharacterDefinition, kind: PassKind, block: suspend () -> Boolean): Boolean {
 		val startedAt = System.nanoTime()
 		var outcome = "done"
 		try {
@@ -220,29 +206,7 @@ class JobEngine(
 			outcome = "failed"
 			throw failure
 		} finally {
-			metrics.pass(definition.name, kind, outcome, (System.nanoTime() - startedAt).nanoseconds)
-		}
-	}
-
-	/**
-	 * Runs one pass step under the character's objective label (roadmap #23):
-	 * the step starts on [label] and may replace it through the [PassObjective]
-	 * it receives; the label is cleared afterwards, so a stale objective never
-	 * lingers past its pass.
-	 */
-	private suspend fun tracked(
-		definition: CharacterDefinition,
-		label: String,
-		block: suspend (PassObjective) -> Boolean,
-	): Boolean {
-		val objective = PassObjective { said ->
-			objectives?.publish(definition.name, ObjectiveKind.JOB, said)
-		}
-		objective.say(label)
-		try {
-			return block(objective)
-		} finally {
-			objectives?.clear(definition.name, ObjectiveKind.JOB)
+			metrics.pass(definition.name, kind.wire, outcome, (System.nanoTime() - startedAt).nanoseconds)
 		}
 	}
 

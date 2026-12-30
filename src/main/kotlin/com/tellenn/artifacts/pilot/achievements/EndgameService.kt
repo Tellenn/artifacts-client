@@ -1,10 +1,13 @@
 package com.tellenn.artifacts.pilot.achievements
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRole
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.engine.PassKind
+import com.tellenn.artifacts.engine.PassLane
+import com.tellenn.artifacts.engine.PassObjective
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import org.slf4j.LoggerFactory
@@ -41,9 +44,14 @@ class EndgameService(
 	private val worker: AchievementWorker,
 	private val bus: InterCharacterBus,
 	private val manager: CharacterManager,
-) {
+) : PassLane {
 
 	private val log = LoggerFactory.getLogger(EndgameService::class.java)
+
+	override val kind: PassKind = PassKind.ENDGAME
+
+	/** Published by the engine while an endgame step runs; the endgame lane reports nothing itself. */
+	override val label: String? = "Je vise la fin de partie"
 
 	/** The server's cap, fetched once; tests override it instead of calling the API. */
 	internal var maxLevelOverride: Int? = null
@@ -57,7 +65,7 @@ class EndgameService(
 	private val stopped = AtomicBoolean(false)
 
 	/** One endgame step for [name]; true when the step owned the pass (work done, idling or completion). */
-	suspend fun step(name: String): Boolean {
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		if (stopped.get()) throw CancellationException("every achievement is complete")
 		val definition = CharacterRoster.byName(name) ?: return false
 		val character = gameApi.docs.characters.get(name)

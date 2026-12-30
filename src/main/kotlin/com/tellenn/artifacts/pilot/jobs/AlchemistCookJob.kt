@@ -4,7 +4,9 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.engine.CharacterJob
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
 import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
 import com.tellenn.artifacts.services.BankService

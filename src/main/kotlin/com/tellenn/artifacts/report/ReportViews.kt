@@ -3,7 +3,7 @@ package com.tellenn.artifacts.report
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.event.ActiveEvent
 import com.tellenn.artifacts.api.model.map.GameMap
-import com.tellenn.artifacts.pilot.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRole
 import java.time.Instant
 
 /**

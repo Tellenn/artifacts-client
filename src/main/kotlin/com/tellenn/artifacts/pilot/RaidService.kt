@@ -2,6 +2,7 @@ package com.tellenn.artifacts.pilot
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
+import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.model.action.EquipRequest
 import com.tellenn.artifacts.api.model.character.Character
@@ -12,6 +13,14 @@ import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.raid.Raid
 import com.tellenn.artifacts.api.model.shared.ItemSlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
+import com.tellenn.artifacts.crew.CharacterRole
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.crew.groupFightRoleOf
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
+import com.tellenn.artifacts.engine.PassKind
+import com.tellenn.artifacts.engine.PassLane
+import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.EquipmentService
@@ -65,9 +74,14 @@ class RaidService(
 	private val equipment: EquipmentService,
 	private val interrupts: InterruptFlag,
 	private val objectives: ObjectiveTracker? = null,
-) : AutoCloseable {
+) : AutoCloseable, PassLane {
 
 	private val log = LoggerFactory.getLogger(RaidService::class.java)
+
+	override val kind: PassKind = PassKind.RAID
+
+	/** Null: the raid lane publishes its own RAID objective while its step runs. */
+	override val label: String? = null
 
 	/** The clock, overridable in tests. */
 	internal var clock: Clock = Clock.systemUTC()
@@ -306,7 +320,7 @@ class RaidService(
 	 * pass must not run). The participants drive the [RaidEncounter] state
 	 * machine: prepare → fight (leader) → rest (everyone) → fight …
 	 */
-	suspend fun step(name: String): Boolean {
+	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		val plan = encounter ?: return false
 		if (name !in plan.participants || plan.phase == RaidPhase.DONE) return false
 		interrupts.clear(name) // this pass is the interrupt's destination
@@ -477,7 +491,7 @@ class RaidService(
 		private const val FULL_SURVIVAL = 100.0
 
 		/** The interrupt reason a raid run carries. */
-		private const val INTERRUPT_REASON = "raid"
+		private val INTERRUPT_REASON = InterruptReason.RAID
 
 		/** Catalog retry after a failed read. */
 		private val RETRY: Duration = Duration.ofMinutes(10)

@@ -4,7 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameError
 import com.tellenn.artifacts.api.model.shared.SimpleItem
-import com.tellenn.artifacts.pilot.CharacterRoster
+import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.support.sampleCharacter
 import kotlinx.coroutines.test.runTest
 import org.mockito.Mockito.doReturn

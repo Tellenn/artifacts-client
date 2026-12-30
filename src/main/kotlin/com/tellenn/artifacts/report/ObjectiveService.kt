@@ -1,10 +1,10 @@
 package com.tellenn.artifacts.report
 
 import com.tellenn.artifacts.engine.InterCharacterBus
-import com.tellenn.artifacts.pilot.CharacterRoster
-import com.tellenn.artifacts.pilot.ObjectiveKind
-import com.tellenn.artifacts.pilot.ObjectiveTracker
-import com.tellenn.artifacts.pilot.TrackedObjective
+import com.tellenn.artifacts.crew.CharacterRoster
+import com.tellenn.artifacts.engine.ObjectiveKind
+import com.tellenn.artifacts.engine.ObjectiveTracker
+import com.tellenn.artifacts.engine.TrackedObjective
 import org.springframework.stereotype.Service
 
 /**

@@ -1,4 +1,4 @@
-package com.tellenn.artifacts.pilot
+package com.tellenn.artifacts.crew
 
 /**
  * One entry of our five-character roster: the in-game identity (name, skin)
