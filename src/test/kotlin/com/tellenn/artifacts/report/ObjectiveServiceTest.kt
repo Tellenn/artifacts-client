@@ -1,6 +1,6 @@
 package com.tellenn.artifacts.report
 
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.ObjectiveKind
 import com.tellenn.artifacts.engine.ObjectiveTracker
 import java.time.Clock
@@ -14,9 +14,9 @@ import kotlin.test.assertNull
 class ObjectiveServiceTest {
 
 	private val tracker = ObjectiveTracker()
-	private val bus = InterCharacterBus()
+	private val pool = WorkPool()
 
-	private fun service() = ObjectiveService(tracker, bus)
+	private fun service() = ObjectiveService(tracker, pool)
 
 	@Test
 	fun `a character with nothing running is idle`() {
@@ -42,8 +42,8 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `a locked work chunk outranks the job label and carries its progress`() {
-		bus.queueWork("Renoir", "copper", 100)
-		val chunk = assertNotNull(bus.claim("Tellenn"))
+		pool.queueWork("Renoir", "copper", 100)
+		val chunk = assertNotNull(pool.claim("Tellenn"))
 		tracker.publish("Tellenn", ObjectiveKind.JOB, "Je mine")
 
 		val view = service().objective("Tellenn")
@@ -55,9 +55,9 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `a locked chunk shows carried progress capped at its quantity`() {
-		bus.queueWork("Renoir", "iron_ore", 17)
-		val chunk = assertNotNull(bus.claim("Renoir"))
-		bus.carried(chunk.id, 41)
+		pool.queueWork("Renoir", "iron_ore", 17)
+		val chunk = assertNotNull(pool.claim("Renoir"))
+		pool.carried(chunk.id, 41)
 
 		val view = service().objective("Renoir")
 
@@ -66,18 +66,18 @@ class ObjectiveServiceTest {
 
 	@Test
 	fun `the label counts banked and carried together`() {
-		bus.queueWork("Renoir", "iron_ore", 17)
-		val chunk = assertNotNull(bus.claim("Renoir"))
-		bus.banked(chunk.id, 10)
-		bus.carried(chunk.id, 5)
+		pool.queueWork("Renoir", "iron_ore", 17)
+		val chunk = assertNotNull(pool.claim("Renoir"))
+		pool.banked(chunk.id, 10)
+		pool.carried(chunk.id, 5)
 
 		assertEquals("Je récolte iron_ore pour Renoir (15/17)", service().objective("Renoir").label)
 	}
 
 	@Test
 	fun `a manual order outranks a work chunk`() {
-		bus.queueWork("Renoir", "copper", 80)
-		bus.claim("Tellenn")
+		pool.queueWork("Renoir", "copper", 80)
+		pool.claim("Tellenn")
 		tracker.publish("Tellenn", ObjectiveKind.MANUAL, "Ordre manuel : gather copper_ore ×100")
 
 		assertEquals("MANUAL", service().objective("Tellenn").kind)

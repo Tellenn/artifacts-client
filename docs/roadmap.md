@@ -243,9 +243,10 @@ Open questions: none blocking. World-event reactions landed v1
 
 **Status:** done (v1) — work queue, group-up (call, pass, crafter trigger) landed; raids moved to #9
 
-`engine/InterCharacterBus` — the only cross-character coordination point,
-now a **shared work pool** instead of one-shot messages: a material need
-becomes free `WorkChunk`s, claimed (locked) by whoever can serve them,
+`engine/WorkPool` + `engine/GroupUpBoard` (split out of the original
+`InterCharacterBus` on 2026-12-30) — the cross-character coordination
+points, now a **shared work pool** instead of one-shot messages: a material
+need becomes free `WorkChunk`s, claimed (locked) by whoever can serve them,
 completed by banking. Over-gathering stops by construction:
 
 - **Free pool** — a need is queued for the crew, not for a character: a
@@ -1713,7 +1714,7 @@ Decisions:
 - **Bank-first, no dual supply**: the order runs the existing
   `MaterialCrafter.craft` ladder (refine, delegate to the shared pool, only
   then merchant-buy or self-gather what nobody supplies).
-- **Cancel releases the goal's open chunks** (`InterCharacterBus.releaseGoal`)
+- **Cancel releases the goal's open chunks** (`WorkPool.releaseGoal`)
   and never touches a locked one: the in-flight action finishes and banks.
 - **In memory**: the craft order queue drops on restart, like every manual
   order; the pool's chunks expire on their own.
@@ -1722,7 +1723,7 @@ Landed: `simulation/GearLoadout`, the loadout block of `SimulationView`,
 `simulation/GearPlanService` + `POST /simulation/gear-plan`,
 `AdvisorQuery.gear`, `AdvisorItemView.craftSkill/recipe`,
 `ManualOrder.CRAFT` + `ManualTaskState.WAITING`, the craft path in
-`pilot/ManualTaskService` and `engine/InterCharacterBus.releaseGoal`, and the
+`pilot/ManualTaskService` and `engine/WorkPool.releaseGoal`, and the
 front's `GearEditor` / `AdvisorPanel` / `RecipeTooltip` wired into
 `SimulationForm`.
 
@@ -1810,7 +1811,7 @@ Decisions:
 - **Standing, not one-shot** - `InterruptFlag.requestStanding` is a predicate
   the gate re-asks before every action and never consumes; the owning pass
   clears it in a finally. The one-shot wake hint from
-  `InterCharacterBus.queueWork` stays as a fast path: the guard is the
+  `WorkPool.queueWork` stays as a fast path: the guard is the
   guarantee, not a replacement (a hint can be consumed by another activity,
   or never be set).
 - **Cheap capability predicate** - `CombatChunkWork.canServe` reads the

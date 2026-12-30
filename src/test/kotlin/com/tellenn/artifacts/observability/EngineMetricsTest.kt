@@ -1,7 +1,7 @@
 package com.tellenn.artifacts.observability
 
 import com.tellenn.artifacts.engine.CharacterManager
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.realtime.WorldListener
@@ -20,11 +20,11 @@ class EngineMetricsTest {
 		val manual = mock(ManualTaskService::class.java)
 		val activeEvents = ActiveEventState()
 		val listener = mock(WorldListener::class.java)
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		doReturn(3).`when`(manual).pendingCount()
 		doReturn(true).`when`(listener).isRunning
 		try {
-			EngineMetrics(registry, manager, manual, activeEvents, listener, bus)
+			EngineMetrics(registry, manager, manual, activeEvents, listener, pool)
 
 			assertEquals(0.0, registry.get("artifacts.client.loops.running").gauge().value(), "no loop is running yet")
 			assertEquals(0.0, registry.get("artifacts.client.loop.running").tag("character", "Tellenn").gauge().value())

@@ -43,7 +43,7 @@ import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.pilot.jobs.CrewHelpGuard
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -643,7 +643,7 @@ class TaskManagementServiceTest {
 
 	@Test
 	fun `an open crew chunk queued mid-task unwinds the pass at the next action`() = runTest {
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val interrupts = InterruptFlag()
 		val (service, requests) = script(
 			moveTargets = listOf(master, monsterTile),
@@ -651,9 +651,9 @@ class TaskManagementServiceTest {
 			fightHp = listOf(70, 70, 70),
 			monsters = mapOf("chicken" to chicken),
 			interrupts = interrupts,
-			onFight = { fought -> if (fought == 1) bus.queueWork("Renoir", "chicken_wing", 10) },
+			onFight = { fought -> if (fought == 1) pool.queueWork("Renoir", "chicken_wing", 10) },
 		)
-		interrupts.requestStanding("Cloud", CrewHelpGuard.REASON) { bus.queue().any { it.state == ChunkState.OPEN } }
+		interrupts.requestStanding("Cloud", CrewHelpGuard.REASON) { pool.queue().any { it.state == ChunkState.OPEN } }
 
 		assertFailsWith<PassInterrupted> { service.work(cloud(at = start)) }
 
@@ -664,7 +664,7 @@ class TaskManagementServiceTest {
 
 	@Test
 	fun `a completed task is collected before the guard helps`() = runTest {
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val interrupts = InterruptFlag()
 		val (service, requests) = script(
 			moveTargets = listOf(master, monsterTile, master, bank),
@@ -672,9 +672,9 @@ class TaskManagementServiceTest {
 			fightHp = listOf(70),
 			monsters = mapOf("chicken" to chicken),
 			interrupts = interrupts,
-			onFight = { bus.queueWork("Renoir", "chicken_wing", 10) },
+			onFight = { pool.queueWork("Renoir", "chicken_wing", 10) },
 		)
-		val guard = CrewHelpGuard("Cloud", interrupts) { bus.queue().any { it.state == ChunkState.OPEN } }
+		val guard = CrewHelpGuard("Cloud", interrupts) { pool.queue().any { it.state == ChunkState.OPEN } }
 		guard.activate()
 
 		val after = service.work(cloud(at = start)) { guard.pause() }

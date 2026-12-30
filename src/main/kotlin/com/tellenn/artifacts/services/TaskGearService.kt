@@ -77,10 +77,11 @@ class TaskGearService(
 	 * constructions stay as they are; Spring injects the real bean.
 	 */
 	private val combat: CombatService = CombatService(gameApi),
+	/** The local fight oracle. Defaulted over the shared [gameApi] so manual constructions stay as they are; Spring injects the real bean. */
+	private val simulator: BattleSimulator = BattleSimulator(gameApi),
 ) {
 
 	private val log = LoggerFactory.getLogger(TaskGearService::class.java)
-	private val simulator = BattleSimulator(gameApi)
 	private val monsters = gameApi.docs.monsters
 
 	/** One equipment slot: its equip name, the item type that fills it, and the worn item's code. */

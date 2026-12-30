@@ -132,8 +132,8 @@ class JobEngineTest {
 		launch { engine.loop(CharacterRoster.TELLENN, job) }
 		advanceUntilIdle()
 
-		assertEquals(1, job.passes.get(), "the declining lane is skipped and the job runs")
-		assertEquals(1, manual.steps.get(), "the lane was asked once per pass")
+		assertEquals(2, job.passes.get(), "the declining lane never owns the pass: every pass runs the job (the second one stops the loop)")
+		assertEquals(2, manual.steps.get(), "the lane was asked once per pass, and its decline fell through")
 	}
 
 	@Test

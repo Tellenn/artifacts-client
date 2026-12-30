@@ -261,7 +261,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
 ## InterCharacterMessage
 
 - **Represents:** the work units on the internal queue between the 5
-  character loops (`engine/InterCharacterBus`). Local-only object, no
+  character loops (`engine/WorkPool`). Local-only object, no
   upstream.
 - **Shape (v2):** `WorkChunk` — `requester`, `itemCode`,
   `quantity` (chunks hold 80 units), `state` (`OPEN` / `LOCKED`),
@@ -293,7 +293,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   count toward the need. The bank is the
   hand-off — there is no ack message.
 - **Status:** pinned for material work — landed, locks and progress
-  observable via `InterCharacterBus.queue()` (the read the report API, #6,
+  observable via `WorkPool.queue()` (the read the report API, #6,
   will expose).
 
 ## GroupUpCall (crew rendezvous)
@@ -313,7 +313,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   lowest HP 10%; group XP uses the floored average level with per-character
   wisdom; boss rewards are granted per character.
 - **Status:** pinned for the call and the pass — `GroupUpCall`'s state machine
-  lives on `InterCharacterBus` and `pilot/GroupUpService` runs it; the
+  lives on `engine/GroupUpBoard` and `pilot/GroupUpService` runs it; the
   crafter's trigger, the combat lane's boss-only-chunk trigger
   (`CombatChunkWork.requestGroupFights`, 2026-12-28) and the manual boss
   order (`GroupUpService.requestBoss`,
@@ -647,7 +647,7 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   `RUNNING → WAITING` when materials were delegated (the order returns to the
   lane's back and retries on later passes), `→ FAILED` for an uncraftable item
   or an API refusal, `QUEUED|WAITING → CANCELLED` by the front, which also
-  releases the goal's open chunks (`InterCharacterBus.releaseGoal`) while a
+  releases the goal's open chunks (`WorkPool.releaseGoal`) while a
   locked chunk finishes and banks. `detail` carries the summary or the queued
   materials.
 - **Status:** pinned for roadmap #25.

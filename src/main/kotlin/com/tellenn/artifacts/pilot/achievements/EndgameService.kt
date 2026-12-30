@@ -4,7 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.CharacterManager
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.PassKind
 import com.tellenn.artifacts.engine.PassLane
 import com.tellenn.artifacts.engine.PassObjective
@@ -26,7 +26,7 @@ import kotlin.time.Duration.Companion.seconds
  *    bosses stays his priority);
  *  - **material work for the crafter pre-empts achievements** for the
  *    character it was queued to: the normal job pass runs and serves the chunk
- *    (the bus interrupt already points there);
+ *    (the pool interrupt already points there);
  *  - everyone else works one claimed achievement objective;
  *  - **when every achievement is complete**, the crew is notified (log) and
  *    stopped ([CharacterManager.stopAll]).
@@ -42,7 +42,7 @@ class EndgameService(
 	private val tracker: AchievementTracker,
 	private val planner: AchievementPlanner,
 	private val worker: AchievementWorker,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	private val manager: CharacterManager,
 ) : PassLane {
 
@@ -76,7 +76,7 @@ class EndgameService(
 		}
 		if (crafter.level < maxLevel()) return false
 		if (definition.role == CharacterRole.CRAFTER) return false
-		if (bus.hasWork(name)) return false
+		if (pool.hasWork(name)) return false
 
 		if (tracker.allComplete(character)) {
 			stopped.set(true)

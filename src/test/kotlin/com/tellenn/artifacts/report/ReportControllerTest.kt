@@ -1,6 +1,6 @@
 package com.tellenn.artifacts.report
 
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.api.ApiErrorReport
 import com.tellenn.artifacts.api.RateLimitTracker
 import com.tellenn.artifacts.api.model.item.Item
@@ -29,13 +29,13 @@ import java.time.Instant
 /**
  * The report routes over the REAL application context — no game API
  * involved: the status reads only in-process state, and the queue test
- * queues its chunk on the real bus bean first.
+ * queues its chunk on the real pool bean first.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
 class ReportControllerTest @Autowired constructor(
 	private val mockMvc: MockMvc,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 ) {
 
 	@MockitoBean
@@ -58,9 +58,9 @@ class ReportControllerTest @Autowired constructor(
 
 	@Test
 	fun `the queue endpoint serves the work chunks with their locks`() {
-		bus.queueWork("Renoir", "copper", 80)
-		val chunk = bus.claim("Tellenn")!!
-		bus.carried(chunk.id, 12)
+		pool.queueWork("Renoir", "copper", 80)
+		val chunk = pool.claim("Tellenn")!!
+		pool.carried(chunk.id, 12)
 
 		mockMvc.get("/report/queue") {
 			accept = MediaType.APPLICATION_JSON
@@ -79,9 +79,9 @@ class ReportControllerTest @Autowired constructor(
 
 	@Test
 	fun `the queue progress endpoint serves cumulative delivery per need`() {
-		bus.queueWork("Renoir", "ash_wood", 160, goal = "oak_log")
-		val chunk = bus.claim("Tellenn")!!
-		bus.banked(chunk.id, 80)
+		pool.queueWork("Renoir", "ash_wood", 160, goal = "oak_log")
+		val chunk = pool.claim("Tellenn")!!
+		pool.banked(chunk.id, 80)
 
 		mockMvc.get("/report/queue/progress") {
 			accept = MediaType.APPLICATION_JSON
@@ -94,9 +94,9 @@ class ReportControllerTest @Autowired constructor(
 			jsonPath("$[?(@.goal == 'oak_log')].total") { value(contains(160)) }
 		}
 
-		// The bus is shared with the other tests: finish the chunk so the queue
+		// The pool is shared with the other tests: finish the chunk so the queue
 		// test still sees only its own entry.
-		bus.banked(chunk.id, 80)
+		pool.banked(chunk.id, 80)
 	}
 
 	@Test

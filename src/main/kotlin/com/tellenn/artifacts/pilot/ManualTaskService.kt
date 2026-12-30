@@ -20,7 +20,7 @@ import com.tellenn.artifacts.command.ManualTaskReport
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.ObjectiveKind
 import com.tellenn.artifacts.engine.ObjectiveTracker
 import com.tellenn.artifacts.engine.PassKind
@@ -86,7 +86,7 @@ class ManualTaskService(
 	private val merchant: MerchantService,
 	private val groupUp: GroupUpService,
 	private val costs: MaterialCostEstimator,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	private val interrupts: InterruptFlag,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 	private val objectives: ObjectiveTracker? = null,
@@ -194,7 +194,7 @@ class ManualTaskService(
 		if (queuedOrder.order == ManualOrder.CRAFT) {
 			// The crew must stop working a goal nobody wants: open chunks go,
 			// a locked one finishes and banks.
-			queuedOrder.command.code?.let { bus.releaseGoal(runner, it) }
+			queuedOrder.command.code?.let { pool.releaseGoal(runner, it) }
 		}
 		// Nothing else waits for that runner: drop our interrupt (never another activity's).
 		val stillWaiting = synchronized(lock) { pending.any { it.runner == runner } }
@@ -287,7 +287,7 @@ class ManualTaskService(
 	/** Execute one order for [runner]; returns the report's summary or its wait. */
 	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): RunOutcome {
 		val character = gameApi.docs.characters.get(runner)
-		bus.lockedBy(runner)?.let { bus.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
+		pool.lockedBy(runner)?.let { pool.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
 		return when (order) {
 			ManualOrder.GATHER -> RunOutcome(gather(character, command))
 			ManualOrder.FIGHT -> RunOutcome(fight(character, command))
@@ -318,7 +318,7 @@ class ManualTaskService(
 			val gained = (bank.contents()[code] ?: 0) - before
 			return RunOutcome("crafted $gained ×\"$code\"")
 		}
-		val queued = bus.queue()
+		val queued = pool.queue()
 			.filter { it.requester == character.name && it.goal == code }
 			.map { it.itemCode }
 			.distinct()

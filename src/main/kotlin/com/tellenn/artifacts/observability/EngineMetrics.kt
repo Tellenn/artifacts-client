@@ -2,7 +2,7 @@ package com.tellenn.artifacts.observability
 
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.ManualTaskService
 import com.tellenn.artifacts.realtime.ActiveEventState
@@ -25,7 +25,7 @@ class EngineMetrics(
 	manualTasks: ManualTaskService,
 	activeEvents: ActiveEventState,
 	listener: WorldListener,
-	bus: InterCharacterBus,
+	pool: WorkPool,
 ) {
 
 	init {
@@ -48,7 +48,7 @@ class EngineMetrics(
 			.description("1 while the world websocket listener runs")
 			.register(registry)
 		ChunkState.entries.forEach { state ->
-			Gauge.builder("artifacts.client.workqueue.chunks", bus) { it.queue().count { chunk -> chunk.state == state }.toDouble() }
+			Gauge.builder("artifacts.client.workqueue.chunks", pool) { it.queue().count { chunk -> chunk.state == state }.toDouble() }
 				.description("Work-queue chunks by state")
 				.tag("state", state.name.lowercase())
 				.register(registry)

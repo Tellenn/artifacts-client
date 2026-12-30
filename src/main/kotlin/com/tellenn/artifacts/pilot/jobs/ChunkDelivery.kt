@@ -1,7 +1,7 @@
 package com.tellenn.artifacts.pilot.jobs
 
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.WorkChunk
 import com.tellenn.artifacts.services.InventoryFill
 
@@ -21,7 +21,7 @@ import com.tellenn.artifacts.services.InventoryFill
  * `banked` never exceeds its quantity.
  */
 class ChunkDelivery(
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	chunk: WorkChunk,
 ) {
 
@@ -37,11 +37,11 @@ class ChunkDelivery(
 		if (now < lastCarried) {
 			val units = minOf(lastCarried - now, need - reported)
 			if (units > 0) {
-				bus.banked(chunkId, units)
+				pool.banked(chunkId, units)
 				reported += units
 			}
 		}
 		lastCarried = now
-		bus.carried(chunkId, now)
+		pool.carried(chunkId, now)
 	}
 }

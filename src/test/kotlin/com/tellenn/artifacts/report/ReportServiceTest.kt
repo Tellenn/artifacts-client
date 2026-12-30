@@ -26,7 +26,7 @@ import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.engine.CharacterManager
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.observability.ApiErrorRecord
 import com.tellenn.artifacts.observability.ApiErrorStore
 import com.tellenn.artifacts.crew.CharacterRoster
@@ -107,7 +107,7 @@ class ReportServiceTest {
 
 	private fun service(
 		gameApi: GameApi,
-		bus: InterCharacterBus,
+		pool: WorkPool,
 		manager: CharacterManager,
 		store: FakeWorldEventStore = FakeWorldEventStore(),
 		activeEvents: ActiveEventState = ActiveEventState(),
@@ -124,11 +124,11 @@ class ReportServiceTest {
 			ServerClock(),
 		),
 	) = ReportService(
-		gameApi, bus, manager, BankService(gameApi, bankState), store, activeEvents, apiErrors, raids,
+		gameApi, pool, manager, BankService(gameApi, bankState), store, activeEvents, apiErrors, raids,
 		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, bankState)),
 		catalog,
 		snapshots,
-		ObjectiveService(ObjectiveTracker(), bus),
+		ObjectiveService(ObjectiveTracker(), pool),
 		allowances,
 	)
 
@@ -182,13 +182,13 @@ class ReportServiceTest {
 
 	@Test
 	fun `the status lists every crew member and its live loop`() {
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val manager = CharacterManager()
 		try {
 			// Tellenn's loop is alive; the rest were never started.
 			manager.start("Tellenn") { awaitCancellation() }
 
-			val status = service(gameApi(emptyMap(), emptyMap()), bus, manager).status()
+			val status = service(gameApi(emptyMap(), emptyMap()), pool, manager).status()
 
 			assertEquals(5, status.characters.size)
 			val tellenn = status.characters.single { it.name == "Tellenn" }
@@ -205,11 +205,11 @@ class ReportServiceTest {
 
 	@Test
 	fun `the queue view carries the locks and the live progress`() {
-		val bus = InterCharacterBus()
-		bus.queueWork("Renoir", "copper", 300, goal = "copper_sword")
-		val claimed = bus.claim("Tellenn")!!
+		val pool = WorkPool()
+		pool.queueWork("Renoir", "copper", 300, goal = "copper_sword")
+		val claimed = pool.claim("Tellenn")!!
 
-		val views = service(gameApi(emptyMap(), emptyMap()), bus, CharacterManager()).queue()
+		val views = service(gameApi(emptyMap(), emptyMap()), pool, CharacterManager()).queue()
 
 		assertEquals(4, views.size, "300 units split into 80/80/80/60")
 		assertEquals(ChunkState.LOCKED.name, views.first { it.id == claimed.id }.state)
@@ -232,7 +232,7 @@ class ReportServiceTest {
 			)
 		}.toMap()
 
-		val statuses = service(gameApi(crew, emptyMap()), InterCharacterBus(), CharacterManager()).characters()
+		val statuses = service(gameApi(crew, emptyMap()), WorkPool(), CharacterManager()).characters()
 
 		assertEquals(5, statuses.size)
 		val tellenn = statuses.single { it.name == "Tellenn" }
@@ -253,7 +253,7 @@ class ReportServiceTest {
 		}
 		val view = service(
 			gameApi(emptyMap(), mapOf("copper_bar" to 4, "copper" to 30)),
-			InterCharacterBus(),
+			WorkPool(),
 			CharacterManager(),
 			bankState = state,
 		).bank()
@@ -275,7 +275,7 @@ class ReportServiceTest {
 
 		val report = service(
 			gameApi(emptyMap(), emptyMap()),
-			InterCharacterBus(),
+			WorkPool(),
 			CharacterManager(),
 			store,
 			activeEvents,
@@ -303,7 +303,7 @@ class ReportServiceTest {
 			"account_log",
 			"""{"character":"Cloud","account":"Tellenn","type":"fight","description":"Fought a chicken","content":{},"cooldown":5,"created_at":"2026-12-01T00:01:00Z"}""",
 		)
-		val reports = service(gameApi(emptyMap(), emptyMap()), InterCharacterBus(), CharacterManager(), store)
+		val reports = service(gameApi(emptyMap(), emptyMap()), WorkPool(), CharacterManager(), store)
 
 		val history = reports.history()
 
@@ -338,7 +338,7 @@ class ReportServiceTest {
 
 		val views = service(
 			gameApi(emptyMap(), emptyMap()),
-			InterCharacterBus(),
+			WorkPool(),
 			CharacterManager(),
 			apiErrors = apiErrors,
 		).apiErrors()
@@ -373,7 +373,7 @@ class ReportServiceTest {
 
 		val view = service(
 			gameApi(emptyMap(), emptyMap()),
-			InterCharacterBus(),
+			WorkPool(),
 			CharacterManager(),
 			raids = raids,
 		).raids()
@@ -397,7 +397,7 @@ class ReportServiceTest {
 
 	@Test
 	fun `the raids view is idle without an armed run`() {
-		val view = service(gameApi(emptyMap(), emptyMap()), InterCharacterBus(), CharacterManager()).raids()
+		val view = service(gameApi(emptyMap(), emptyMap()), WorkPool(), CharacterManager()).raids()
 
 		assertNull(view.run)
 	}

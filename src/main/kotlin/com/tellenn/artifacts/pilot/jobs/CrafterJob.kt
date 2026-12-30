@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service
  * When the pass crafted nothing, the fallbacks run in order: a boss group-up
  * for a need no craft can supply, then a combat chunk of the pool
  * ([CombatChunkWork] — the crafter's pool specialty), then any gathering
- * chunk it can serve ([ResourceProduction.servePool]). When the pool still
+ * chunk it can serve ([PoolServe.servePool]). When the pool still
  * holds the crafter's material needs, the crew is already on them: the pass
  * trains on a task **one kill at a time** ([HuntFallback.train]) so the next
  * pass re-checks crafting first (crafting is the priority, the hunt only fills
@@ -44,7 +44,7 @@ class CrafterJob(
 	private val progression: CraftProgressionService,
 	private val groupUp: GroupUpService,
 	private val combatChunks: CombatChunkWork,
-	private val gatherChunks: ResourceProduction,
+	private val gatherChunks: PoolServe,
 	private val hunt: HuntFallback,
 ) : CharacterJob {
 

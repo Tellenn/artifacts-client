@@ -6,6 +6,31 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-30 — The audit refactor dropped the interrupt backoff delay: a repeating interrupt spun the loop at full speed
+
+- **Symptom:** `./mvnw test` crashed mid-suite — the surefire fork was killed
+  (exit 137) inside `JobEngineTest` after `JobEngine` logged "pass interrupted
+  (material_request) … times in a row with no progress, waiting 8s before the
+  next pass." tens of millions of times: 37.6 M passes in ~17 minutes, a
+  9 GB log file, and every test class ordered after `engine` (BankServiceTest
+  included) never ran. The same spin is visible in the production logs of the
+  08:18 UTC run — the same line repeated dozens of times within the same
+  millisecond ("Renoir is ready for the group-up" ×60 in 85 ms, "Event gate"
+  ×30 in 40 ms) — and the hammering likely explains that run's 429 on
+  `GET my/characters`: every unthrottled pass re-walks the whole ladder,
+  quota included.
+- **Root cause:** commit 39b5b84 ("Make the implicit lane architecture
+  explicit", audit Phase 1) rewrote the interrupt branch's log arguments
+  (`interrupted.reason` → `interrupted.reason.wire`) and, in the same hunk,
+  accidentally deleted the `delay(wait)` after the "waiting …" log. The
+  backoff was still computed and logged, but never awaited.
+- **Fix:** restore `delay(wait)` in the interrupt branch of
+  `JobEngine.loop`.
+- **Regression test:** already pinned — `JobEngineTest` "an interrupt
+  repeating without progress backs off instead of spinning" (6 passes by
+  t=14s; its own comment warns "an unthrottled loop would have run thousands
+  of passes (and of API calls)"). It is the test that hung.
+
 ## 2026-12-30 — A 404 "Item not found." withdrawal failed the whole pass instead of re-deciding
 
 - **Symptom:** in the 08:18 UTC run, Cloud (FIGHTER) and Renoir (CRAFTER)

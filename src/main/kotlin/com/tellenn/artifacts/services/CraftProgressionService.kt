@@ -9,7 +9,7 @@ import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.crew.CharacterRole
 import kotlinx.coroutines.CancellationException
@@ -48,7 +48,7 @@ fun interface MaterialCrafter {
  *     tried (next-cheapest) when materials cannot be acquired at all.
  *
  * Material shortfalls are **delegated to the crew in chunks** (#4, the
- * bus): a delegatable shortfall is queued — the open chunks always mirror
+ * pool): a delegatable shortfall is queued — the open chunks always mirror
  * the current need, a gatherer locks one chunk at a time — and the craft
  * waits for the bank. Materials nobody gathers (fishing, for now) keep the
  * self-gathering fallback, and materials nobody produces at all are bought
@@ -70,7 +70,7 @@ class CraftProgressionService(
 	private val recycling: RecyclingService,
 	private val planner: CraftPlanner,
 	private val costs: MaterialCostEstimator,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	private val merchant: MerchantService,
 ) : MaterialCrafter {
 
@@ -113,7 +113,7 @@ class CraftProgressionService(
 
 	/** The item codes still pending in the shared pool on behalf of [requester]. */
 	private fun pendingMaterials(requester: String): Set<String> =
-		bus.queue().filter { it.requester == requester }.map { it.itemCode }.toSet()
+		pool.queue().filter { it.requester == requester }.map { it.itemCode }.toSet()
 
 	/** A pass step's result: the character, whether that step did any work, and uncraftable needs. */
 	private data class Step(
@@ -416,7 +416,7 @@ class CraftProgressionService(
 			// also gather it ourselves: over-gathering stops here. The craft
 			// waits for the chunks to bank.
 			theirs.forEach { (code, quantity) ->
-				bus.queueWork(
+				pool.queueWork(
 					requester = current.name,
 					itemCode = code,
 					quantity = quantity,
@@ -496,7 +496,7 @@ class CraftProgressionService(
 		var current = character
 		val toGather = mutableListOf<Pair<String, Int>>()
 		for ((code, quantity) in missing) {
-			val resource = gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
+			val resource = costs.resourceDropping(code)
 			if (resource != null && current.gatheringLevel(resource.skill) >= resource.level) {
 				toGather += code to quantity
 				continue
@@ -530,7 +530,7 @@ class CraftProgressionService(
 			}
 			val producer = producerOf(currency)
 			if (producer != null) {
-				bus.queueWork(
+				pool.queueWork(
 					requester = current.name,
 					itemCode = currency,
 					quantity = amount,
@@ -543,7 +543,7 @@ class CraftProgressionService(
 				)
 				return null
 			}
-			val resource = gameApi.docs.resources.getAll(drop = currency, page = 1, size = 1).data.firstOrNull()
+			val resource = costs.resourceDropping(currency)
 			if (resource == null || current.gatheringLevel(resource.skill) < resource.level) return null
 			current = gatherMaterials(current, listOf(currency to amount)) ?: return null
 		}
@@ -562,7 +562,7 @@ class CraftProgressionService(
 	private suspend fun producerOf(code: String): String? {
 		val skill = costs.resourceDropping(code)?.skill
 		if (skill == null) {
-			val droppedByMonster = gameApi.docs.monsters.getAll(drop = code, page = 1, size = 1).data.isNotEmpty()
+			val droppedByMonster = costs.droppedByMonster(code)
 			return if (droppedByMonster) CharacterRoster.byRole(CharacterRole.FIGHTER)?.name else null
 		}
 		val role = when (skill) {
@@ -590,7 +590,7 @@ class CraftProgressionService(
 	private suspend fun gatherMaterials(character: Character, missing: List<Pair<String, Int>>): Character? {
 		var current = character
 		for ((code, quantity) in missing) {
-			val resource = gameApi.docs.resources.getAll(drop = code, page = 1, size = 1).data.firstOrNull()
+			val resource = costs.resourceDropping(code)
 				?: return null
 			val level = current.gatheringLevel(resource.skill)
 			if (level < resource.level) return null

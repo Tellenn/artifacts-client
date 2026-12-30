@@ -10,13 +10,14 @@ import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.crew.groupFightRoleOf
+import com.tellenn.artifacts.engine.GroupUpBoard
 import com.tellenn.artifacts.engine.GroupUpCall
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
-import com.tellenn.artifacts.engine.InterCharacterBus
 import com.tellenn.artifacts.engine.PassKind
 import com.tellenn.artifacts.engine.PassLane
 import com.tellenn.artifacts.engine.PassObjective
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
@@ -48,7 +49,8 @@ class GroupUpService(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val gear: TaskGearService,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
+	private val groupUps: GroupUpBoard,
 	private val interrupts: InterruptFlag,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) : PassLane {
@@ -62,14 +64,14 @@ class GroupUpService(
 
 	/** One group-up step for [name]; false when no live call concerns it (the job pass runs then). */
 	override suspend fun step(name: String, objective: PassObjective): Boolean {
-		val call = bus.groupUpCall() ?: return false
+		val call = groupUps.groupUpCall() ?: return false
 		if (name !in call.participants) return false
 		interrupts.clear(name) // this pass is the interrupt's destination
 		when (call.state) {
 			GroupUpState.REQUESTED -> {
 				val character = gameApi.docs.characters.get(name)
-				bus.lockedBy(name)?.let { bus.release(it.id) }
-				if (prepare(character, call)) bus.markGroupUpReady(name)
+				pool.lockedBy(name)?.let { pool.release(it.id) }
+				if (prepare(character, call)) groupUps.markGroupUpReady(name)
 			}
 
 			GroupUpState.READY -> if (name == call.leader) {
@@ -124,11 +126,11 @@ class GroupUpService(
 			return
 		}
 
-		bus.startGroupUpFight()
+		groupUps.startGroupUpFight()
 		val participants = call.participants - character.name
 		val result = gameApi.actions.characters.fight(character.name, participants)
 		metrics.combatFight(result.fight.result.name.lowercase(), "group")
-		bus.finishGroupUp()
+		groupUps.finishGroupUp()
 		val after = result.characters.firstOrNull { it.name == character.name }
 		log.info(
 			"{} fought \"{}\" with {}: {} in {} turns → {} HP. Loot banks on the next pass.",
@@ -147,7 +149,7 @@ class GroupUpService(
 	 * interrupt. Returns true when a call was posted.
 	 */
 	suspend fun requestBossFor(itemCode: String, requester: Character): Boolean {
-		if (bus.groupUpCall() != null) return false
+		if (groupUps.groupUpCall() != null) return false
 		val bosses = gameApi.docs.monsters.getAll(drop = itemCode, size = 100).data
 			.filter { it.type == MonsterType.BOSS }
 		if (bosses.isEmpty()) return false
@@ -170,7 +172,7 @@ class GroupUpService(
 	 * safe enough. The order's report says so; the logs say which.
 	 */
 	suspend fun requestBoss(bossCode: String, requester: Character): Boolean {
-		if (bus.groupUpCall() != null) return false
+		if (groupUps.groupUpCall() != null) return false
 		val boss = gameApi.docs.monsters.get(bossCode)
 		check(boss.type == MonsterType.BOSS) { "\"$bossCode\" is not a boss (type ${boss.type.name.lowercase()})." }
 		val tile = tileOf(requester, boss.code) ?: return false
@@ -187,7 +189,7 @@ class GroupUpService(
 			team.map { it.name }, boss.code, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
 		)
 		if (report.winRate < MIN_WIN_RATE) return false
-		bus.requestGroupUp(
+		groupUps.requestGroupUp(
 			bossCode = boss.code,
 			target = GroupUpTarget(tile.mapId, tile.x, tile.y),
 			leader = leader.name,

@@ -42,7 +42,7 @@ import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
@@ -290,18 +290,18 @@ class WorldEventPriorityTest {
 
 	@Test
 	fun `the step unclaims the interrupted chunk and clears the interrupt`() = runTest {
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val interrupts = InterruptFlag()
 		val active = ActiveEventState().apply { replaceAll(listOf(activeEvent("ash_event", eventTile))) }
-		val service = service(api(listOf(kepo), listOf(ashEvent), resources = listOf(ashResource)), active, bus, interrupts)
+		val service = service(api(listOf(kepo), listOf(ashEvent), resources = listOf(ashResource)), active, pool, interrupts)
 
-		bus.queueWork(requester = "Renoir", itemCode = "ash_tree", quantity = 10)
-		val chunk = bus.claim("Kepo")!!
+		pool.queueWork(requester = "Renoir", itemCode = "ash_tree", quantity = 10)
+		val chunk = pool.claim("Kepo")!!
 		interrupts.request("Kepo", InterruptReason.MATERIAL_REQUEST)
 
 		assertTrue(service.step("Kepo"), "the pass is spent on the event")
 
-		val after = bus.queue().first { it.id == chunk.id }
+		val after = pool.queue().first { it.id == chunk.id }
 		assertEquals(ChunkState.OPEN, after.state, "the chunk is unclaimed, its progress kept")
 		assertNull(after.claimedBy)
 		assertNull(interrupts.reasonOf("Kepo"), "the event pass is the interrupt's destination")
@@ -316,7 +316,7 @@ class WorldEventPriorityTest {
 	private fun service(
 		api: GameApi,
 		active: ActiveEventState,
-		bus: InterCharacterBus = InterCharacterBus(),
+		pool: WorkPool = WorkPool(),
 		interrupts: InterruptFlag = InterruptFlag(),
 		world: WorldGraphProvider = emptyWorld(),
 	): WorldEventPriority {
@@ -330,7 +330,7 @@ class WorldEventPriorityTest {
 			),
 			combat = CombatService(api),
 			gear = TaskGearService(api, movement, bank, EquipmentService(api)),
-			bus = bus,
+			pool = pool,
 			interrupts = interrupts,
 			activeEvents = active,
 			trading = MerchantTradingService(

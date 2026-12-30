@@ -1,6 +1,6 @@
 package com.tellenn.artifacts.report
 
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.ObjectiveKind
 import com.tellenn.artifacts.engine.ObjectiveTracker
@@ -12,7 +12,7 @@ import org.springframework.stereotype.Service
  * label per character, at read time from live state only:
  *
  *  1. a running manual order (the manual lane publishes it);
- *  2. a locked work chunk (the bus's lock: item, requester, banked and
+ *  2. a locked work chunk (the pool's lock: item, requester, banked and
  *     carried progress);
  *  3. an armed raid participant (the raid run publishes it);
  *  4. a world event being served (the event lane publishes it);
@@ -25,7 +25,7 @@ import org.springframework.stereotype.Service
 @Service
 class ObjectiveService(
 	private val tracker: ObjectiveTracker,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 ) {
 
 	/** The whole crew's objectives, in roster order (the front renders them together). */
@@ -33,7 +33,7 @@ class ObjectiveService(
 
 	/** One crew member's objective: the highest-priority live activity, or idle. */
 	fun objective(name: String): CharacterObjectiveView {
-		val work = bus.lockedBy(name)?.let { chunk ->
+		val work = pool.lockedBy(name)?.let { chunk ->
 			TrackedObjective(
 				kind = ObjectiveKind.WORK,
 				label = "Je récolte ${chunk.itemCode} pour ${chunk.requester} (${chunk.secured}/${chunk.quantity})",

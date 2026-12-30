@@ -7,7 +7,7 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.log.GameLog
 import com.tellenn.artifacts.catalog.CatalogCache
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.observability.ApiErrorStore
@@ -28,7 +28,7 @@ import org.springframework.stereotype.Service
 @Service
 class ReportService(
 	private val gameApi: GameApi,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	private val manager: CharacterManager,
 	private val bank: BankService,
 	private val eventStore: WorldEventStore,
@@ -65,7 +65,7 @@ class ReportService(
 	 * still stands (completed chunks included), so the front's advancement bar
 	 * does not collapse to the remaining total when a chunk completes.
 	 */
-	fun queueProgress(): List<WorkProgressView> = bus.progress().map { need ->
+	fun queueProgress(): List<WorkProgressView> = pool.progress().map { need ->
 		WorkProgressView(
 			requester = need.requester,
 			itemCode = need.itemCode,
@@ -78,7 +78,7 @@ class ReportService(
 	}
 
 	/** The shared work queue — chunks, locks and live progress. */
-	fun queue(): List<WorkChunkView> = bus.queue().map { chunk ->
+	fun queue(): List<WorkChunkView> = pool.queue().map { chunk ->
 		WorkChunkView(
 			id = chunk.id,
 			requester = chunk.requester,

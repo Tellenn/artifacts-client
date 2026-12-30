@@ -28,7 +28,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
@@ -189,7 +189,7 @@ class ResourceProductionTest {
 
 	private data class Scripted(
 		val production: ResourceProduction,
-		val bus: InterCharacterBus,
+		val pool: WorkPool,
 		val requests: MutableList<String>,
 		val bank: MutableMap<String, Int>,
 		val crafts: MutableList<String>,
@@ -224,7 +224,7 @@ class ResourceProductionTest {
 		val itemsByCode = (catalog + ashWood).associateBy { it.code }
 		var at: GameMap = ashTree
 		var carrying: List<InventorySlot> = initialCarrying
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			val body = (request.body as? TextContent)?.text
@@ -412,20 +412,23 @@ class ResourceProductionTest {
 			RecyclingService(gameApi),
 		)
 		val costs = MaterialCostEstimator(gameApi)
+		val craftService = CraftService(gameApi)
+		val deferred = DeferredResources()
 		val resourceProduction = ResourceProduction(
 			gameApi,
 			movement,
 			production,
-			CraftService(gameApi),
+			craftService,
 			TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi)),
 			costs,
-			bus,
 			bankService,
 			CraftingBenchmark { craftingLevel },
 			HuntFallback { character -> hunts += character.name; character },
 			CraftPlanner(gameApi, costs),
+			PoolServe(movement, production, craftService, costs, bankService, pool, deferred),
+			deferred,
 		)
-		return Scripted(resourceProduction, bus, requests, bankStock, crafts, visited)
+		return Scripted(resourceProduction, pool, requests, bankStock, crafts, visited)
 	}
 
 	private val defaultSpec = ResourceProduction.Spec(
@@ -436,8 +439,8 @@ class ResourceProductionTest {
 
 	@Test
 	fun `a claimed chunk is locked and worked one bag at a time`() = runTest {
-		val (production, bus, requests) = script()
-		bus.queueWork("Renoir", "ash_plank", 5)
+		val (production, pool, requests) = script()
+		pool.queueWork("Renoir", "ash_plank", 5)
 
 		production.pass("Kepo", defaultSpec)
 
@@ -464,15 +467,15 @@ class ResourceProductionTest {
 			),
 			requests,
 		)
-		val locked = bus.lockedBy("Kepo")
+		val locked = pool.lockedBy("Kepo")
 		assertEquals(ChunkState.LOCKED, locked?.state, "the lock persists after the pass")
 		assertEquals(4, locked?.banked, "one bag (4 slots, 80% of 5) banked toward the 5-unit chunk")
 	}
 
 	@Test
 	fun `a pass reports the high-level objective it runs`() = runTest {
-		val (production, bus, _) = script()
-		bus.queueWork("Renoir", "ash_plank", 5)
+		val (production, pool, _) = script()
+		pool.queueWork("Renoir", "ash_plank", 5)
 		val said = mutableListOf<String>()
 
 		production.pass("Kepo", defaultSpec, PassObjective { said += it })
@@ -502,23 +505,23 @@ class ResourceProductionTest {
 
 	@Test
 	fun `a chunk spans passes and completes when its quantity is banked`() = runTest {
-		val (production, bus, requests) = script()
-		bus.queueWork("Renoir", "ash_plank", 8)
+		val (production, pool, requests) = script()
+		pool.queueWork("Renoir", "ash_plank", 8)
 
 		production.pass("Kepo", defaultSpec)
-		assertEquals(4, bus.lockedBy("Kepo")?.banked)
+		assertEquals(4, pool.lockedBy("Kepo")?.banked)
 
 		production.pass("Kepo", defaultSpec)
 
-		assertNull(bus.lockedBy("Kepo"), "8 units banked over two bags — the chunk completed and released")
-		assertEquals(emptyList(), bus.queue())
+		assertNull(pool.lockedBy("Kepo"), "8 units banked over two bags — the chunk completed and released")
+		assertEquals(emptyList(), pool.queue())
 		assertEquals(2, requests.count { it == "my/Kepo/action/crafting" }, "one craft per bag-pass")
 	}
 
 	@Test
 	fun `a small chunk gathers only its need, not a bag`() = runTest {
 		val scripted = script()
-		scripted.bus.queueWork("Renoir", "ash_wood", 3)
+		scripted.pool.queueWork("Renoir", "ash_wood", 3)
 
 		scripted.production.pass("Kepo", defaultSpec)
 
@@ -527,14 +530,14 @@ class ResourceProductionTest {
 			scripted.requests.count { it == "my/Kepo/action/gathering" },
 			"3 units needed, 3 gathered — not the bag's 80%",
 		)
-		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertNull(scripted.pool.lockedBy("Kepo"))
 		assertEquals(3, scripted.bank["ash_wood"])
 	}
 
 	@Test
 	fun `carried units count toward the chunk`() = runTest {
 		val scripted = script(initialCarrying = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 2)))
-		scripted.bus.queueWork("Renoir", "ash_wood", 5)
+		scripted.pool.queueWork("Renoir", "ash_wood", 5)
 
 		scripted.production.pass("Kepo", defaultSpec)
 
@@ -543,14 +546,14 @@ class ResourceProductionTest {
 			scripted.requests.count { it == "my/Kepo/action/gathering" },
 			"2 units already in the bag: only 3 more are gathered",
 		)
-		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertNull(scripted.pool.lockedBy("Kepo"))
 		assertEquals(5, scripted.bank["ash_wood"])
 	}
 
 	@Test
 	fun `a chunk already covered by carried units banks without gathering`() = runTest {
 		val scripted = script(initialCarrying = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 4)))
-		scripted.bus.queueWork("Renoir", "ash_wood", 3)
+		scripted.pool.queueWork("Renoir", "ash_wood", 3)
 
 		scripted.production.pass("Kepo", defaultSpec)
 
@@ -559,18 +562,18 @@ class ResourceProductionTest {
 			scripted.requests.count { it == "my/Kepo/action/gathering" },
 			"the bag already covers the need: no gather action at all",
 		)
-		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertNull(scripted.pool.lockedBy("Kepo"))
 		assertEquals(4, scripted.bank["ash_wood"], "everything is banked, the surplus included")
 	}
 
 	@Test
 	fun `a crafted chunk caps its crafts at the remaining product units`() = runTest {
 		val scripted = script()
-		scripted.bus.queueWork("Renoir", "ash_plank", 2)
+		scripted.pool.queueWork("Renoir", "ash_plank", 2)
 
 		scripted.production.pass("Kepo", defaultSpec)
 
-		assertNull(scripted.bus.lockedBy("Kepo"), "2 planks complete the 2-unit chunk in one pass")
+		assertNull(scripted.pool.lockedBy("Kepo"), "2 planks complete the 2-unit chunk in one pass")
 		assertEquals(2, scripted.bank["ash_plank"])
 		assertEquals(
 			2,
@@ -591,11 +594,11 @@ class ResourceProductionTest {
 			extraItems = listOf(strangePlank, strangeWood),
 			initialBank = mapOf("strange_wood" to 6, "ash_wood" to 6),
 		)
-		scripted.bus.queueWork("Renoir", "strange_plank", 5)
+		scripted.pool.queueWork("Renoir", "strange_plank", 5)
 		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
 
 		scripted.production.pass("Kepo", spec)
-		val locked = scripted.bus.lockedBy("Kepo")
+		val locked = scripted.pool.lockedBy("Kepo")
 		assertEquals(ChunkState.LOCKED, locked?.state, "the window is open: the chunk is locked with progress")
 		assertEquals(2, locked?.banked, "one bag-sized batch of 2 planks was banked")
 
@@ -604,10 +607,10 @@ class ResourceProductionTest {
 		val said = mutableListOf<String>()
 		scripted.production.pass("Kepo", spec, PassObjective { said += it })
 
-		val chunk = scripted.bus.queue().single()
+		val chunk = scripted.pool.queue().single()
 		assertEquals(ChunkState.OPEN, chunk.state, "the lock is released: the chunk is unclaimed, not orphaned")
 		assertNull(chunk.claimedBy)
-		assertNull(scripted.bus.lockedBy("Kepo"))
+		assertNull(scripted.pool.lockedBy("Kepo"))
 		assertEquals(2, chunk.banked, "the progress banked before the window closed is kept")
 		assertEquals(
 			"Je fabrique strange_plank depuis la banque",
@@ -624,7 +627,7 @@ class ResourceProductionTest {
 			extraItems = listOf(strangePlank, strangeWood),
 			initialBank = mapOf("strange_wood" to 6, "ash_wood" to 6),
 		)
-		scripted.bus.queueWork("Renoir", "strange_plank", 5)
+		scripted.pool.queueWork("Renoir", "strange_plank", 5)
 		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
 
 		scripted.production.pass("Kepo", spec) // defers: the lock is released, "strange_tree" remembered
@@ -632,12 +635,12 @@ class ResourceProductionTest {
 		// A servable chunk of the same trade appears: the next pass must claim
 		// and work it, never re-claiming the deferred chunk only to release it
 		// again every pass.
-		scripted.bus.queueWork("Renoir", "yew_wood", 2)
+		scripted.pool.queueWork("Renoir", "yew_wood", 2)
 		val said = mutableListOf<String>()
 		scripted.production.pass("Kepo", spec, PassObjective { said += it })
 
 		assertEquals("Je récolte yew_wood pour Renoir", said.single(), "the servable chunk is claimed and worked")
-		val left = scripted.bus.queue().single()
+		val left = scripted.pool.queue().single()
 		assertEquals("strange_plank", left.itemCode, "the deferred chunk is still waiting, untouched")
 		assertEquals(ChunkState.OPEN, left.state)
 		assertNull(left.claimedBy, "no claim-release churn while the resource is gone")
@@ -650,12 +653,12 @@ class ResourceProductionTest {
 			extraTrees = listOf(strangeTree),
 			extraItems = listOf(strangePlank, strangeWood),
 		)
-		scripted.bus.queueWork("Renoir", "strange_plank", 2)
+		scripted.pool.queueWork("Renoir", "strange_plank", 2)
 		val spec = ResourceProduction.Spec(resource = "ash_tree", skill = GatheringSkill.WOODCUTTING, product = "strange_plank")
 
 		scripted.production.pass("Kepo", spec)
 
-		assertEquals(emptyList(), scripted.bus.queue(), "2 planks complete the 2-unit chunk in one pass")
+		assertEquals(emptyList(), scripted.pool.queue(), "2 planks complete the 2-unit chunk in one pass")
 		assertEquals(2, scripted.bank["strange_plank"])
 		assertTrue(
 			scripted.visited.containsAll(listOf("ash_tree", "strange_tree")),
@@ -709,22 +712,22 @@ class ResourceProductionTest {
 
 	@Test
 	fun `a gatherer tries its own trade before another skill's chunk`() = runTest {
-		val (production, bus, _) = script()
-		bus.queueWork("Renoir", "adamantite_ore", 2) // mining, first in pool order
-		bus.queueWork("Renoir", "ash_wood", 2) // woodcutting, Kepo's own trade
+		val (production, pool, _) = script()
+		pool.queueWork("Renoir", "adamantite_ore", 2) // mining, first in pool order
+		pool.queueWork("Renoir", "ash_wood", 2) // woodcutting, Kepo's own trade
 
 		production.pass("Kepo", defaultSpec)
 
-		val left = bus.queue().single()
+		val left = pool.queue().single()
 		assertEquals("adamantite_ore", left.itemCode, "the other trade's chunk is still waiting")
 		assertEquals(ChunkState.OPEN, left.state)
-		assertNull(bus.lockedBy("Kepo"), "the wood worker served and completed the wood chunk first")
+		assertNull(pool.lockedBy("Kepo"), "the wood worker served and completed the wood chunk first")
 	}
 
 	@Test
 	fun `a monster-drop chunk is left to the fighter and answered with the default pass`() = runTest {
-		val (production, bus, requests) = script()
-		bus.queueWork("Renoir", "chicken_wing", 2)
+		val (production, pool, requests) = script()
+		pool.queueWork("Renoir", "chicken_wing", 2)
 
 		production.pass("Kepo", defaultSpec)
 
@@ -752,8 +755,8 @@ class ResourceProductionTest {
 			),
 			requests,
 		)
-		assertEquals(1, bus.queue().size, "the chunk stays OPEN for whoever can serve it")
-		assertEquals(ChunkState.OPEN, bus.queue().single().state)
+		assertEquals(1, pool.queue().size, "the chunk stays OPEN for whoever can serve it")
+		assertEquals(ChunkState.OPEN, pool.queue().single().state)
 	}
 
 	@Test
@@ -802,13 +805,13 @@ class ResourceProductionTest {
 
 	@Test
 	fun `a chunk the character cannot gather yet stays open`() = runTest {
-		val (production, bus, requests) = script(resourceLevel = 5)
-		bus.queueWork("Renoir", "ash_wood", 2)
+		val (production, pool, requests) = script(resourceLevel = 5)
+		pool.queueWork("Renoir", "ash_wood", 2)
 
 		production.pass("Kepo", defaultSpec)
 
-		assertNull(bus.lockedBy("Kepo"), "the skill gate must not claim what it cannot gather")
-		assertEquals(1, bus.queue().size, "the chunk stays OPEN for its expiry instead of being dropped")
+		assertNull(pool.lockedBy("Kepo"), "the skill gate must not claim what it cannot gather")
+		assertEquals(1, pool.queue().size, "the chunk stays OPEN for its expiry instead of being dropped")
 		assertTrue(requests.contains("my/Kepo/action/gathering"), "the pass falls back to the default gathering")
 	}
 

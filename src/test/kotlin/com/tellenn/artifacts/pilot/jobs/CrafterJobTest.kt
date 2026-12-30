@@ -83,7 +83,7 @@ class CrafterJobTest {
 		val bank = mock(BankService::class.java)
 		val pending = mock(PendingItemsService::class.java)
 		val combat = mock(CombatChunkWork::class.java)
-		val gather = mock(ResourceProduction::class.java)
+		val gather = mock(PoolServe::class.java)
 		val after = crafter.copy(gold = 42)
 		doReturn(crafter).`when`(movement).moveToNearest(crafter, MapContentType.BANK)
 		doReturn(crafter).`when`(bank).depositAll(crafter)
@@ -241,7 +241,7 @@ class CrafterJobTest {
 			progression,
 			mock(GroupUpService::class.java),
 			mock(CombatChunkWork::class.java),
-			mock(ResourceProduction::class.java),
+			mock(PoolServe::class.java),
 			HuntFallback { it },
 		).pass("Renoir")
 

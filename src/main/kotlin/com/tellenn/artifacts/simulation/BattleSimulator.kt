@@ -5,6 +5,7 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.monster.Monster
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import org.springframework.stereotype.Service
 
 /**
  * The battle simulator orchestrator (roadmap feature #7): fetches the combatant
@@ -15,6 +16,7 @@ import kotlinx.coroutines.coroutineScope
  * fetches go out concurrently, and the simulation batch runs one coroutine per
  * battle.
  */
+@Service
 class BattleSimulator(private val gameApi: GameApi) {
 
 	/** The fetched inputs for one simulation: both combatants plus the character's equipped potions. */

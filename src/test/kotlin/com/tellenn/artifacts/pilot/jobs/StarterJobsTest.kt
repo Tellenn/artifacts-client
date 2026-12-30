@@ -45,7 +45,7 @@ import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.RecyclingService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.services.TeleportPotion
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
@@ -297,19 +297,28 @@ class StarterJobsTest {
 	)
 
 	/** A wired gatherer stack over the scripted [gameApi], including the equip-for-task re-check. */
-	private fun resourceProduction(gameApi: GameApi, hunt: HuntFallback = HuntFallback { it }) = ResourceProduction(
-		gameApi,
-		MovementService(gameApi, emptyWorld()),
-		production(gameApi),
-		CraftService(gameApi),
-		TaskGearService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
-		MaterialCostEstimator(gameApi),
-		InterCharacterBus(),
-		BankService(gameApi, PassthroughBankState(gameApi)),
-		CraftingBenchmark { 1 },
-		hunt,
-		CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
-	)
+	private fun resourceProduction(gameApi: GameApi, hunt: HuntFallback = HuntFallback { it }): ResourceProduction {
+		val movement = MovementService(gameApi, emptyWorld())
+		val production = production(gameApi)
+		val craft = CraftService(gameApi)
+		val costs = MaterialCostEstimator(gameApi)
+		val bank = BankService(gameApi, PassthroughBankState(gameApi))
+		val deferred = DeferredResources()
+		return ResourceProduction(
+			gameApi,
+			movement,
+			production,
+			craft,
+			TaskGearService(gameApi, movement, bank, EquipmentService(gameApi)),
+			costs,
+			bank,
+			CraftingBenchmark { 1 },
+			hunt,
+			CraftPlanner(gameApi, costs),
+			PoolServe(movement, production, craft, costs, bank, WorkPool(), deferred),
+			deferred,
+		)
+	}
 
 	@Test
 	fun `the miner starter works the nearest copper rocks into auto-sized copper bars`() = runTest {

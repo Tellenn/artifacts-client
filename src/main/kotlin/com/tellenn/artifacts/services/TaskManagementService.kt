@@ -70,10 +70,11 @@ class TaskManagementService(
 	private val stock: ConsumableStockService,
 	private val bank: BankService,
 	private val exchange: TaskExchangeService,
+	/** The shared simulator bean in production; manually built when constructed by hand. */
+	private val simulator: BattleSimulator = BattleSimulator(gameApi),
 ) : HuntFallback {
 
 	private val log = LoggerFactory.getLogger(TaskManagementService::class.java)
-	private val simulator = BattleSimulator(gameApi)
 
 	/** One complete fighter pass for [character]; returns its post-bank data. */
 	override suspend fun work(character: Character): Character = cycle(character, maxFights = Int.MAX_VALUE)

@@ -4,9 +4,10 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.GroupUpBoard
 import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.engine.WorkChunk
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.InventoryFill
@@ -42,13 +43,14 @@ import java.util.concurrent.ConcurrentHashMap
  * banks independently, and the requester's next reconcile completes the need
  * from the bank. The chunk itself stays open, unclaimed, until then.
  *
- * Shared by the roles whose pool specialty is combat ([com.tellenn.artifacts.pilot.CharacterRole.affinity]):
+ * Shared by the roles whose pool specialty is combat ([com.tellenn.artifacts.crew.CharacterRole.affinity]):
  * the fighter (its first lane, before the task cycle) and the crafter (when
  * nothing is craftable and before it hunts a task).
  */
 @Service
 class CombatChunkWork(
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
+	private val groupUps: GroupUpBoard,
 	private val costs: MaterialCostEstimator,
 	private val roaming: RoamingCombatService,
 	private val groupUp: GroupUpService,
@@ -102,7 +104,7 @@ class CombatChunkWork(
 	 * which is where a chunk is actually claimed.
 	 */
 	suspend fun canServe(character: String): Boolean {
-		val chunks = bus.queue()
+		val chunks = pool.queue()
 		if (chunks.any { it.state == ChunkState.LOCKED && it.claimedBy == character }) return false
 		return chunks.any { chunk ->
 			chunk.state == ChunkState.OPEN &&
@@ -127,26 +129,26 @@ class CombatChunkWork(
 	/** Serve one combat chunk for [character]; the objective says what is chased. */
 	suspend fun serve(character: Character, objective: PassObjective = PassObjective.NONE): Outcome {
 		requestGroupFights(character, objective)
-		val chunk = bus.lockedBy(character.name) ?: claimMonsterDrop(character.name) ?: return Outcome.NONE
+		val chunk = pool.lockedBy(character.name) ?: claimMonsterDrop(character.name) ?: return Outcome.NONE
 		// The chunk's material is a monster drop by construction (only combat
 		// supplies what no resource drops): grind it, reporting the loot from
 		// the character's own snapshots so the progress stays observable.
 		objective.say("Je chasse ${chunk.itemCode} pour ${chunk.requester}")
-		val delivery = ChunkDelivery(bus, chunk)
+		val delivery = ChunkDelivery(pool, chunk)
 		delivery.observe(character)
 		return try {
 			val need = chunk.quantity - chunk.banked
 			// grind counts the carried loot too: an already-covered need is a
 			// bank trip, no wasted travel to the monster.
 			if (need > 0) roaming.grind(character, chunk.itemCode, need, delivery::observe)
-			else bus.banked(chunk.id, 0)
+			else pool.banked(chunk.id, 0)
 			Outcome.WORKED
 		} catch (cancelled: CancellationException) {
 			throw cancelled
 		} catch (failure: Exception) {
 			// The need is the crew's, not this character's: release it (banked
 			// progress kept) so someone able can serve it, never drop it.
-			bus.release(chunk.id)
+			pool.release(chunk.id)
 			// A gate/dry-bag failure is permanent for this character: remember it
 			// so the next pass does not claim it again. A transient fight error is
 			// retried on the next pass.
@@ -166,12 +168,12 @@ class CombatChunkWork(
 	 * left to the group-up lane — a solo grind of them can only fail.
 	 */
 	private suspend fun claimMonsterDrop(name: String): WorkChunk? {
-		for (chunk in bus.queue()) {
+		for (chunk in pool.queue()) {
 			if (chunk.state != ChunkState.OPEN) continue
 			if (!isMonsterDrop(chunk.itemCode)) continue
 			if (isGroupContentDrop(chunk.itemCode)) continue
 			if (isUnservable(name, chunk.itemCode)) continue
-			return bus.claim(name, chunk.id)
+			return pool.claim(name, chunk.id)
 		}
 		return null
 	}
@@ -196,8 +198,8 @@ class CombatChunkWork(
 	 * pass.
 	 */
 	private suspend fun requestGroupFights(character: Character, objective: PassObjective) {
-		if (bus.groupUpCall() != null) return
-		val chunk = bus.queue().firstOrNull {
+		if (groupUps.groupUpCall() != null) return
+		val chunk = pool.queue().firstOrNull {
 			it.state == ChunkState.OPEN &&
 				!isGroupUpRefused(it.itemCode) &&
 				isMonsterDrop(it.itemCode) &&

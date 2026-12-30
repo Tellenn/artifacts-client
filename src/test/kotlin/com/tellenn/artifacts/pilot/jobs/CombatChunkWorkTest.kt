@@ -20,7 +20,8 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.GroupUpTarget
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.GroupUpBoard
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
@@ -151,7 +152,8 @@ class CombatChunkWorkTest {
 	/** One scripted combat-chunk lane plus its collaborators, ready to assert on. */
 	private class Lane(
 		val lane: CombatChunkWork,
-		val bus: InterCharacterBus,
+		val pool: WorkPool,
+		val groupUps: GroupUpBoard,
 		val interrupts: InterruptFlag,
 		val groupUp: GroupUpService,
 		val roaming: RoamingCombatService,
@@ -229,19 +231,30 @@ class CombatChunkWorkTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
+		val groupUps = GroupUpBoard()
 		val interrupts = InterruptFlag()
 		val groupUp = mockedGroupUp ?: GroupUpService(
 			gameApi,
 			movement,
 			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
-			bus,
+			pool,
+			groupUps,
 			interrupts,
 		)
 		val roaming = mock(RoamingCombatService::class.java)
 		return Lane(
-			CombatChunkWork(bus, MaterialCostEstimator(gameApi), roaming, groupUp, gameApi, BankService(gameApi, PassthroughBankState(gameApi))),
-			bus,
+			CombatChunkWork(
+				pool,
+				groupUps,
+				MaterialCostEstimator(gameApi),
+				roaming,
+				groupUp,
+				gameApi,
+				BankService(gameApi, PassthroughBankState(gameApi)),
+			),
+			pool,
+			groupUps,
 			interrupts,
 			groupUp,
 			roaming,
@@ -251,12 +264,12 @@ class CombatChunkWorkTest {
 	@Test
 	fun `a boss-only chunk is never ground solo - the crew is called for the boss instead`() = runTest {
 		val lane = script()
-		lane.bus.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
+		lane.pool.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
 
 		val outcome = lane.lane.serve(member("Cloud"))
 
 		assertEquals(CombatChunkWork.Outcome.NONE, outcome, "no solo chunk was claimed")
-		val call = lane.bus.groupUpCall()!!
+		val call = lane.groupUps.groupUpCall()!!
 		assertEquals("king_slime", call.bossCode)
 		assertEquals("Cloud", call.leader, "the fighter leads")
 		assertEquals(listOf("Cloud", "Renoir", "Kepo"), call.participants)
@@ -265,7 +278,7 @@ class CombatChunkWorkTest {
 			assertEquals(InterruptReason.GROUP_UP, lane.interrupts.reasonOf(name), "$name must be interrupted")
 		}
 		verify(lane.roaming, never()).grind(anyValue(), anyString(), anyInt(), anyValue())
-		val chunk = lane.bus.queue().single()
+		val chunk = lane.pool.queue().single()
 		assertEquals(ChunkState.OPEN, chunk.state, "the chunk waits for the trio's banked loot")
 		assertNull(chunk.claimedBy)
 	}
@@ -275,13 +288,13 @@ class CombatChunkWorkTest {
 		bankStock = mapOf(item to 2)
 		carried = mapOf("Cloud" to 1, "Renoir" to 1, "Kepo" to 2) // the previous fight's loot, still in the three bags
 		val lane = script()
-		lane.bus.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
+		lane.pool.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
 
 		lane.lane.serve(member("Cloud"))
 
-		assertNull(lane.bus.groupUpCall(), "2 banked + 4 carried already cover the 6-unit need")
+		assertNull(lane.groupUps.groupUpCall(), "2 banked + 4 carried already cover the 6-unit need")
 		verify(lane.roaming, never()).grind(anyValue(), anyString(), anyInt(), anyValue())
-		assertEquals(ChunkState.OPEN, lane.bus.queue().single().state)
+		assertEquals(ChunkState.OPEN, lane.pool.queue().single().state)
 	}
 
 	@Test
@@ -289,7 +302,7 @@ class CombatChunkWorkTest {
 		val groupUp = mock(GroupUpService::class.java)
 		doReturn(false).`when`(groupUp).requestBossFor(anyValue(), anyValue())
 		val lane = script(mockedGroupUp = groupUp)
-		lane.bus.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
+		lane.pool.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
 		var now = Instant.parse("2026-12-28T12:00:00Z")
 		lane.lane.clock = Clock.fixed(now, ZoneOffset.UTC)
 
@@ -309,10 +322,10 @@ class CombatChunkWorkTest {
 	@Test
 	fun `canServe counts a normal monster drop but never group content`() = runTest {
 		val lane = script()
-		lane.bus.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
+		lane.pool.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
 		assertFalse(lane.lane.canServe("Cloud"), "a boss-only chunk is the trio's work, not a solo grind")
 
-		lane.bus.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 4)
+		lane.pool.queueWork(requester = "Renoir", itemCode = "chicken_wing", quantity = 4)
 		assertTrue(lane.lane.canServe("Cloud"), "a normal monster drop stays solo combat work")
 	}
 
@@ -321,10 +334,10 @@ class CombatChunkWorkTest {
 		val groupUp = mock(GroupUpService::class.java)
 		doReturn(true).`when`(groupUp).requestBossFor(anyValue(), anyValue())
 		val lane = script(mockedGroupUp = groupUp)
-		lane.bus.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
+		lane.pool.queueWork(requester = "Renoir", itemCode = item, quantity = 6)
 
 		lane.lane.serve(member("Cloud")) // the ask succeeded: no backoff
-		lane.bus.requestGroupUp(
+		lane.groupUps.requestGroupUp(
 			bossCode = "king_slime",
 			target = GroupUpTarget(mapId = 7, x = 1, y = 2),
 			leader = "Cloud",
@@ -335,7 +348,7 @@ class CombatChunkWorkTest {
 
 		verify(lane.groupUp, times(1)).requestBossFor(eqValue(item), anyValue())
 
-		lane.bus.finishGroupUp()
+		lane.groupUps.finishGroupUp()
 		lane.lane.serve(member("Cloud")) // the fight is over, the need still stands: ask again
 
 		verify(lane.groupUp, times(2)).requestBossFor(eqValue(item), anyValue())

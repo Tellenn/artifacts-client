@@ -26,7 +26,8 @@ import com.tellenn.artifacts.crew.CharacterRoster
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.GroupUpState
 import com.tellenn.artifacts.engine.GroupUpTarget
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.GroupUpBoard
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.EquipmentService
 import com.tellenn.artifacts.crew.GroupFightRole
@@ -73,6 +74,7 @@ class GroupUpServiceTest {
 		json.encodeToString(GameEnvelope.serializer(serializer), GameEnvelope(value))
 
 	private lateinit var interrupts: InterruptFlag
+	private lateinit var groupUps: GroupUpBoard
 
 	/** The group-fight role each participant was dressed for (strandAtBank mock). */
 	private val dressedAs = mutableMapOf<String, GroupFightRole>()
@@ -90,7 +92,7 @@ class GroupUpServiceTest {
 	 * verification sees the truth (bugs.md). The mock also records the
 	 * group-fight role each participant was dressed for.
 	 */
-	private suspend fun script(strandAtBank: Boolean = false): Triple<GroupUpService, InterCharacterBus, MutableList<Pair<String, String?>>> {
+	private suspend fun script(strandAtBank: Boolean = false): Triple<GroupUpService, WorkPool, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val parkedAtBank = mutableSetOf<String>()
 		dressedAs.clear()
@@ -192,16 +194,19 @@ class GroupUpServiceTest {
 		val http = GameApiHttp(GameApiConfig(), json, HttpClient(engine))
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
+		val groupUps = GroupUpBoard()
 		interrupts = InterruptFlag()
+		this.groupUps = groupUps
 		val service = GroupUpService(
 			gameApi,
 			movement,
 			gear ?: TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
-			bus,
+			pool,
+			groupUps,
 			interrupts,
 		)
-		return Triple(service, bus, requests)
+		return Triple(service, pool, requests)
 	}
 
 	/** A boss the level-1 crew can actually beat, dropping the wanted sword. */
@@ -227,7 +232,7 @@ class GroupUpServiceTest {
 		drops = listOf(DropRate(code = "copper_sword", rate = 1, minQuantity = 1, maxQuantity = 1)),
 	)
 
-	private fun InterCharacterBus.call() = requestGroupUp(
+	private fun GroupUpBoard.call() = requestGroupUp(
 		bossCode = "boss_x",
 		target = GroupUpTarget(mapId = 7, x = 1, y = 2),
 		leader = "Cloud",
@@ -237,30 +242,30 @@ class GroupUpServiceTest {
 
 	@Test
 	fun `participants travel, equip and mark ready, then the leader fights with them`() = runTest {
-		val (groupUp, bus, requests) = script()
-		bus.call()
+		val (groupUp, pool, requests) = script()
+		groupUps.call()
 
 		assertTrue(groupUp.step("Renoir"))
 		assertTrue(groupUp.step("Kepo"))
-		assertEquals(GroupUpState.REQUESTED, bus.groupUpCall()?.state, "the leader is not ready yet")
+		assertEquals(GroupUpState.REQUESTED, groupUps.groupUpCall()?.state, "the leader is not ready yet")
 
 		assertTrue(groupUp.step("Cloud"))
-		assertEquals(GroupUpState.READY, bus.groupUpCall()?.state)
+		assertEquals(GroupUpState.READY, groupUps.groupUpCall()?.state)
 
 		assertTrue(groupUp.step("Cloud"))
 
 		val fight = requests.single { it.first == "my/Cloud/action/fight" }
 		assertEquals("""{"participants":["Renoir","Kepo"]}""", fight.second)
-		assertNull(bus.groupUpCall(), "the call clears after the fight")
+		assertNull(groupUps.groupUpCall(), "the call clears after the fight")
 	}
 
 	@Test
 	fun `a participant left at the bank by gearing travels back before ready`() = runTest {
-		val (groupUp, bus, requests) = script(strandAtBank = true)
-		bus.call()
+		val (groupUp, pool, requests) = script(strandAtBank = true)
+		groupUps.call()
 
 		assertTrue(groupUp.step("Renoir"))
-		val call = bus.groupUpCall()!!
+		val call = groupUps.groupUpCall()!!
 		assertTrue("Renoir" in call.ready, "ready is marked once actually back on the tile")
 		assertTrue(
 			requests.any { it.first == "my/Renoir/action/move" },
@@ -271,17 +276,17 @@ class GroupUpServiceTest {
 		// participant the bank stranded (the call used to expire instead).
 		groupUp.step("Kepo")
 		groupUp.step("Cloud")
-		assertEquals(GroupUpState.READY, bus.groupUpCall()?.state)
+		assertEquals(GroupUpState.READY, groupUps.groupUpCall()?.state)
 		groupUp.step("Cloud")
 
 		requests.single { it.first == "my/Cloud/action/fight" }
-		assertNull(bus.groupUpCall(), "the call clears after the fight")
+		assertNull(groupUps.groupUpCall(), "the call clears after the fight")
 	}
 
 	@Test
 	fun `the rendezvous dresses the leader as tank and the helpers as strikers`() = runTest {
-		val (groupUp, bus, _) = script(strandAtBank = true)
-		bus.call()
+		val (groupUp, pool, _) = script(strandAtBank = true)
+		groupUps.call()
 
 		groupUp.step("Renoir")
 		groupUp.step("Kepo")
@@ -301,25 +306,25 @@ class GroupUpServiceTest {
 
 	@Test
 	fun `the first group-up step releases the work-chunk lock the pass held`() = runTest {
-		val (groupUp, bus, _) = script()
-		bus.queueWork("Cloud", "copper", 40)
-		bus.claim("Renoir")
-		bus.call()
+		val (groupUp, pool, _) = script()
+		pool.queueWork("Cloud", "copper", 40)
+		pool.claim("Renoir")
+		groupUps.call()
 
 		groupUp.step("Renoir")
 
-		val open = bus.queue().single()
+		val open = pool.queue().single()
 		assertEquals(ChunkState.OPEN, open.state, "no ghost lock while the crew is on the boss")
 		assertNull(open.claimedBy)
 	}
 
 	@Test
 	fun `the crafter's trigger posts the nearest winnable boss and flags the crew`() = runTest {
-		val (groupUp, bus, _) = script()
+		val (groupUp, pool, _) = script()
 
 		assertTrue(groupUp.requestBossFor("copper_sword", onTile("Renoir")))
 
-		val call = bus.groupUpCall()!!
+		val call = groupUps.groupUpCall()!!
 		assertEquals("boss_x", call.bossCode)
 		assertEquals(GroupUpTarget(mapId = 7, x = 1, y = 2), call.target)
 		assertEquals("Cloud", call.leader, "the fighter leads")
@@ -332,20 +337,20 @@ class GroupUpServiceTest {
 
 	@Test
 	fun `no boss drops the item, no call`() = runTest {
-		val (groupUp, bus, _) = script()
+		val (groupUp, pool, _) = script()
 
 		assertFalse(groupUp.requestBossFor("unknown_item", onTile("Renoir")))
 
-		assertNull(bus.groupUpCall())
+		assertNull(groupUps.groupUpCall())
 	}
 
 	@Test
 	fun `a manual boss order posts the call for that boss and flags the crew`() = runTest {
-		val (groupUp, bus, _) = script()
+		val (groupUp, pool, _) = script()
 
 		assertTrue(groupUp.requestBoss("boss_x", onTile("Cloud")))
 
-		val call = bus.groupUpCall()!!
+		val call = groupUps.groupUpCall()!!
 		assertEquals("boss_x", call.bossCode)
 		assertEquals("Cloud", call.leader)
 		assertEquals("Cloud", call.requestedBy, "the ordering character requests it")
@@ -356,11 +361,11 @@ class GroupUpServiceTest {
 
 	@Test
 	fun `a manual boss order for a non-boss is refused`() = runTest {
-		val (groupUp, bus, _) = script()
+		val (groupUp, pool, _) = script()
 
 		assertFailsWith<IllegalStateException> { groupUp.requestBoss("chicken", onTile("Cloud")) }
 
-		assertNull(bus.groupUpCall())
+		assertNull(groupUps.groupUpCall())
 	}
 
 	private fun cooldown() = Cooldown(

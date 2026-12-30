@@ -27,7 +27,8 @@ import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.GroupUpBoard
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
@@ -205,7 +206,7 @@ class GrandExchangeOrderTest {
 		val movement = MovementService(gameApi, world)
 		val bank = BankService(gameApi, PassthroughBankState(gameApi))
 		interrupts = InterruptFlag()
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
 		val service = ManualTaskService(
 			gameApi = gameApi,
@@ -219,9 +220,9 @@ class GrandExchangeOrderTest {
 			taskGear = taskGear,
 			roaming = RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
 			merchant = MerchantService(gameApi, movement, bank),
-			groupUp = GroupUpService(gameApi, movement, taskGear, bus, interrupts),
+			groupUp = GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
 			costs = MaterialCostEstimator(gameApi),
-			bus = bus,
+			pool = pool,
 			interrupts = interrupts,
 		)
 		return Triple(service, requests, interrupts)

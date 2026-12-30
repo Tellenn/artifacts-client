@@ -47,7 +47,8 @@ import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.GroupUpBoard
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
@@ -146,7 +147,7 @@ class ManualTaskServiceTest {
 		val service: ManualTaskService,
 		val requests: MutableList<Pair<String, String?>>,
 		val interrupts: InterruptFlag,
-		val bus: InterCharacterBus,
+		val pool: WorkPool,
 		val bankStock: MutableMap<String, Int>,
 		val objectives: ObjectiveTracker,
 	)
@@ -160,7 +161,7 @@ class ManualTaskServiceTest {
 	private fun script(
 		materialCrafter: MaterialCrafter = MaterialCrafter { character, _, _ -> character },
 		bankStock: MutableMap<String, Int> = mutableMapOf(),
-		bus: InterCharacterBus = InterCharacterBus(),
+		pool: WorkPool = WorkPool(),
 	): Script {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val states = mutableMapOf<String, Character>()
@@ -339,13 +340,13 @@ class ManualTaskServiceTest {
 				gameApi, movement, CombatService(gameApi), bank, taskGear, world,
 			),
 			merchant = MerchantService(gameApi, movement, bank),
-			groupUp = GroupUpService(gameApi, movement, taskGear, bus, interrupts),
+			groupUp = GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
 			costs = MaterialCostEstimator(gameApi),
-			bus = bus,
+			pool = pool,
 			interrupts = interrupts,
 			objectives = objectives,
 		)
-		return Script(service, requests, interrupts, bus, bankStock, objectives)
+		return Script(service, requests, interrupts, pool, bankStock, objectives)
 	}
 
 	@Test
@@ -652,11 +653,11 @@ class ManualTaskServiceTest {
 	@Test
 	fun `a craft with missing materials waits, keeps the job running, and retries`() = runTest {
 		val stock = mutableMapOf<String, Int>()
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		var delegated = false
 		val crafter = MaterialCrafter { character, code, _ ->
 			if (!delegated) {
-				bus.queueWork(character.name, "copper_ore", 3, goal = code)
+				pool.queueWork(character.name, "copper_ore", 3, goal = code)
 				delegated = true
 				null
 			} else {
@@ -664,14 +665,14 @@ class ManualTaskServiceTest {
 				character
 			}
 		}
-		val (service, _, _, _, _) = script(materialCrafter = crafter, bankStock = stock, bus = bus)
+		val (service, _, _, _, _) = script(materialCrafter = crafter, bankStock = stock, pool = pool)
 		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
 
 		assertFalse(service.step("Renoir"), "a waiting order does not claim the pass: the job still runs")
 		val waiting = service.report(report.id)!!
 		assertEquals(ManualTaskState.WAITING, waiting.state)
 		assertTrue(waiting.detail!!.contains("waiting for materials: copper_ore"), waiting.detail)
-		assertTrue(bus.queue().any { it.goal == "iron_sword" }, "the shortfall is on the crafting bus")
+		assertTrue(pool.queue().any { it.goal == "iron_sword" }, "the shortfall is on the crafting pool")
 
 		assertTrue(service.step("Renoir"), "the retry crafts once the materials are there")
 		assertEquals(ManualTaskState.DONE, service.report(report.id)!!.state)
@@ -679,13 +680,13 @@ class ManualTaskServiceTest {
 
 	@Test
 	fun `cancelling a waiting craft releases its pool chunks`() = runTest {
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val (service, _, _, _, _) = script(
 			materialCrafter = { character, code, _ ->
-				bus.queueWork(character.name, "copper_ore", 3, goal = code)
+				pool.queueWork(character.name, "copper_ore", 3, goal = code)
 				null
 			},
-			bus = bus,
+			pool = pool,
 		)
 		val report = service.submit(ManualOrder.CRAFT, ManualCommand(code = "iron_sword"))
 		assertFalse(service.step("Renoir"))
@@ -694,7 +695,7 @@ class ManualTaskServiceTest {
 
 		assertNotNull(cancelled)
 		assertEquals(ManualTaskState.CANCELLED, cancelled.state)
-		assertTrue(bus.queue().none { it.goal == "iron_sword" }, "the crew stops working a cancelled goal")
+		assertTrue(pool.queue().none { it.goal == "iron_sword" }, "the crew stops working a cancelled goal")
 	}
 
 	@Test

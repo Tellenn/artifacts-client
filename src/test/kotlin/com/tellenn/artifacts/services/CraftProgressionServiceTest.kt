@@ -40,7 +40,7 @@ import com.tellenn.artifacts.api.model.shared.MapLayer
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.engine.ChunkState
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.support.PassthroughBankState
 import com.tellenn.artifacts.support.emptyWorld
 import com.tellenn.artifacts.support.sampleCharacter
@@ -99,7 +99,7 @@ class CraftProgressionServiceTest {
 		refuseMoveTo: GameMap? = null,
 		bankSlots: Int = 100,
 		nextExpansionCost: Int = 0,
-	): Triple<CraftProgressionService, InterCharacterBus, MutableList<Pair<String, String?>>> {
+	): Triple<CraftProgressionService, WorkPool, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
 		val bag = initialBag.toMutableMap()
@@ -400,7 +400,7 @@ class CraftProgressionServiceTest {
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
-		val bus = InterCharacterBus()
+		val pool = WorkPool()
 		val flow = CraftProgressionService(
 			gameApi,
 			movement,
@@ -411,15 +411,15 @@ class CraftProgressionServiceTest {
 			RecyclingService(gameApi),
 			CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
 			MaterialCostEstimator(gameApi),
-			bus,
+			pool,
 			MerchantService(gameApi, movement, bankService),
 		)
-		return Triple(flow, bus, requests)
+		return Triple(flow, pool, requests)
 	}
 
 	@Test
 	fun `the pass crafts the crew gear first, then grinds and recycles the leveling crafts`() = runTest {
-		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 11))
+		val (flow, pool, requests) = script(initialBank = mapOf("copper" to 11))
 		val crew = listOf(
 			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
 			sampleCharacter(name = "Kepo").copy(level = 5),
@@ -448,7 +448,7 @@ class CraftProgressionServiceTest {
 		// The sword grind drains the bank first; its top-up is delegated (a
 		// miner exists), never self-gathered.
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering: the crew produces copper")
-		assertEquals(1, bus.queue().size, "the sword top-up waits on the crew")
+		assertEquals(1, pool.queue().size, "the sword top-up waits on the crew")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" }, "no gold paid: the bank holds none, so plain stays the fallback")
 	}
 
@@ -518,7 +518,7 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `enhanced recycling is paid for whenever the bank can afford it`() = runTest {
 		val bigRing = catalogItem("big_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 6))))
-		val (flow, bus, requests) = script(
+		val (flow, pool, requests) = script(
 			initialBank = mapOf("copper" to 6),
 			initialGold = 100,
 			catalog = listOf(bigRing),
@@ -535,13 +535,13 @@ class CraftProgressionServiceTest {
 			json.decodeFromString(DepositWithdrawGoldRequest.serializer(), goldWithdrawn.second!!).quantity,
 			"6 ingredients × 5 gold (item level 1)",
 		)
-		assertEquals(3, bus.queue().single().quantity, "3 copper came back, so only 3 are missing")
+		assertEquals(3, pool.queue().single().quantity, "3 copper came back, so only 3 are missing")
 	}
 
 	@Test
 	fun `enhanced recycling stays unpaid when the bank is short on gold`() = runTest {
 		val bigRing = catalogItem("big_ring", "ring", Craft(CraftSkill.JEWELRYCRAFTING, 1, listOf(SimpleItem("copper", 6))))
-		val (flow, bus, requests) = script(
+		val (flow, pool, requests) = script(
 			initialBank = mapOf("copper" to 6),
 			initialGold = 10,
 			catalog = listOf(bigRing),
@@ -553,7 +553,7 @@ class CraftProgressionServiceTest {
 		val recycle = requests.single { it.first == "my/Renoir/action/recycling" }
 		assertEquals("""{"code":"big_ring"}""", recycle.second, "30 gold for enhanced, the bank has 10: recycle plain")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/gold" })
-		assertEquals(4, bus.queue().single().quantity, "2 copper came back, so 4 are missing")
+		assertEquals(4, pool.queue().single().quantity, "2 copper came back, so 4 are missing")
 	}
 
 	@Test
@@ -561,7 +561,7 @@ class CraftProgressionServiceTest {
 		// The grind's ring: a one-unit recipe whose enhanced recycle returns
 		// the same single copper as the plain one — the gold is paid anyway
 		// (owner's call, 2026-12), pocketed at the bank before the craft.
-		val (flow, bus, requests) = script(
+		val (flow, pool, requests) = script(
 			initialBank = mapOf("copper" to 1),
 			initialGold = 100,
 			catalog = listOf(copperRing),
@@ -584,12 +584,12 @@ class CraftProgressionServiceTest {
 				requests.indexOfFirst { it.first == "my/Renoir/action/crafting" },
 			"the gold is pocketed before the craft it pays for",
 		)
-		assertEquals(emptyList(), bus.queue(), "nothing delegated: the ring recycles its own copper back")
+		assertEquals(emptyList(), pool.queue(), "nothing delegated: the ring recycles its own copper back")
 	}
 
 	@Test
 	fun `a missing intermediate is refined from the bank before anyone gathers`() = runTest {
-		val (flow, bus, requests) = script(
+		val (flow, pool, requests) = script(
 			initialBank = mapOf("copper_ore" to 30),
 			catalog = listOf(copperBar, barSword),
 		)
@@ -604,12 +604,12 @@ class CraftProgressionServiceTest {
 		assertTrue(bar >= 0, "the intermediate bar was crafted: $crafts")
 		assertTrue(sword > bar, "the bar is refined before the sword that needs it: $crafts")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the bank holds the ore")
-		assertTrue(bus.queue().none { it.itemCode == "copper_ore" }, "nothing was delegated for raw ore")
+		assertTrue(pool.queue().none { it.itemCode == "copper_ore" }, "nothing was delegated for raw ore")
 	}
 
 	@Test
 	fun `a shortfall the crew can cover is delegated in chunks, not self-gathered`() = runTest {
-		val (flow, bus, requests) = script(initialBank = emptyMap())
+		val (flow, pool, requests) = script(initialBank = emptyMap())
 		val crew = listOf(
 			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
 		)
@@ -620,7 +620,7 @@ class CraftProgressionServiceTest {
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/bank/withdraw/item" })
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
 
-		val queued = bus.queue()
+		val queued = pool.queue()
 		assertTrue(queued.isNotEmpty(), "the shortfall is in the pool")
 		assertTrue(queued.all { it.requester == "Renoir" && it.itemCode == "copper" }, "Renoir asked for copper")
 		assertTrue(queued.all { it.goal != null }, "every need says what the copper is for, not just who asked")
@@ -631,12 +631,12 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `a cooking craft consumes banked ingredients and nothing else`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked))
+		val (flow, pool, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked))
 
 		val after = flow.craft(renoir, "cooked_copper", 1)
 
 		assertNotNull(after, "the cooking craft completed from the bank")
-		assertEquals(emptyList(), bus.queue(), "cooking never asks the crew: the miner is not woken for it")
+		assertEquals(emptyList(), pool.queue(), "cooking never asks the crew: the miner is not woken for it")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the cook never gathers")
 		assertTrue(
 			requests.any { it.first == "my/Renoir/action/crafting" && it.second == """{"code":"cooked_copper"}""" },
@@ -647,12 +647,12 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `a cooking craft is skipped when the bank lacks an ingredient`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(cooked))
+		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(cooked))
 
 		val after = flow.craft(renoir, "cooked_copper", 1)
 
 		assertNull(after, "no banked ingredient, no cook")
-		assertEquals(emptyList(), bus.queue(), "nothing is queued to fill the gap either")
+		assertEquals(emptyList(), pool.queue(), "nothing is queued to fill the gap either")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the cook does not acquire ingredients")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing was cooked")
 	}
@@ -661,12 +661,12 @@ class CraftProgressionServiceTest {
 	fun `a cooking recipe whose ingredient another trade needs is skipped`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
 		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, bus, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked, potion))
+		val (flow, pool, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked, potion))
 
 		val after = flow.craft(renoir, "cooked_copper", 1)
 
 		assertNull(after, "the ingredient serves alchemy too: cooking ignores the recipe")
-		assertEquals(emptyList(), bus.queue())
+		assertEquals(emptyList(), pool.queue())
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing was cooked")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" })
 	}
@@ -674,13 +674,13 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `an alchemy craft still delegates its materials to the crew`() = runTest {
 		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(potion))
+		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(potion))
 
 		val after = flow.craft(renoir, "health_potion", 1)
 
 		assertNull(after, "the brew waits for the delegated copper")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
-		val queued = bus.queue()
+		val queued = pool.queue()
 		assertTrue(queued.isNotEmpty(), "alchemy keeps using the crew")
 		assertTrue(queued.all { it.itemCode == "copper" && it.goal == "health_potion" }, "the need names its goal")
 	}
@@ -689,12 +689,12 @@ class CraftProgressionServiceTest {
 	fun `a cooking chain stays in the bank for its intermediates too`() = runTest {
 		val cookedBar = catalogItem("cooked_bar", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper_bar", 1))))
 		val barFromCopper = catalogItem("copper_bar", "resource", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, bus, requests) = script(initialBank = emptyMap(), catalog = listOf(cookedBar, barFromCopper))
+		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(cookedBar, barFromCopper))
 
 		val after = flow.craft(renoir, "cooked_bar", 1)
 
 		assertNull(after, "the bank holds neither the bar nor the raw copper")
-		assertEquals(emptyList(), bus.queue(), "the intermediate's shortfall is not delegated either")
+		assertEquals(emptyList(), pool.queue(), "the intermediate's shortfall is not delegated either")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "the intermediate does not gather either")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/crafting" }, "nothing is refined without banked raw material")
 	}
@@ -703,7 +703,7 @@ class CraftProgressionServiceTest {
 	fun `a material nobody in the crew gathers stays the crafter's own to gather`() = runTest {
 		// Fishing: no roster member gathers it, so the shortfall is NOT
 		// delegated — Renoir keeps the self-gathering fallback.
-		val (flow, bus, requests) = script(initialBank = emptyMap(), resourceSkill = GatheringSkill.FISHING)
+		val (flow, pool, requests) = script(initialBank = emptyMap(), resourceSkill = GatheringSkill.FISHING)
 		val crew = listOf(
 			sampleCharacter(name = "Cloud").copy(ring1Slot = "copper_ring", ring2Slot = "copper_ring"),
 		)
@@ -719,7 +719,7 @@ class CraftProgressionServiceTest {
 				requests.indexOfFirst { it.first == "my/Renoir/action/bank/withdraw/item" },
 			"gathering precedes the withdrawal it feeds",
 		)
-		assertEquals(emptyList(), bus.queue(), "nothing delegated — the crew has no fisher")
+		assertEquals(emptyList(), pool.queue(), "nothing delegated — the crew has no fisher")
 	}
 
 	@Test

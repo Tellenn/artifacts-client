@@ -7,7 +7,7 @@ import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.achievement.AchievementType
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.engine.CharacterManager
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.support.sampleCharacter
 import io.ktor.client.HttpClient
@@ -36,7 +36,7 @@ class EndgameServiceTest {
 	private val tracker = mock(AchievementTracker::class.java)
 	private val planner = mock(AchievementPlanner::class.java)
 	private val worker = mock(AchievementWorker::class.java)
-	private val bus = mock(InterCharacterBus::class.java)
+	private val pool = mock(WorkPool::class.java)
 	private val manager = mock(CharacterManager::class.java)
 
 	/** A game API serving character reads; the roster's five names map to [characters]. */
@@ -63,7 +63,7 @@ class EndgameServiceTest {
 			"Aerith" to sampleCharacter(name = "Aerith"),
 			"Tellenn" to sampleCharacter(name = "Tellenn"),
 		)
-		return EndgameService(api(characters), tracker, planner, worker, bus, manager).also {
+		return EndgameService(api(characters), tracker, planner, worker, pool, manager).also {
 			it.maxLevelOverride = 50
 		}
 	}
@@ -115,7 +115,7 @@ class EndgameServiceTest {
 	@Test
 	fun `material work queued for the crafter pre-empts achievements`() = runTest {
 		val endgame = endgame(crafterLevel = 50)
-		doReturn(true).`when`(bus).hasWork("Kepo")
+		doReturn(true).`when`(pool).hasWork("Kepo")
 
 		assertFalse(endgame.step("Kepo"))
 

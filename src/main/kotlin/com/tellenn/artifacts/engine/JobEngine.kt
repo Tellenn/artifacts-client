@@ -120,6 +120,7 @@ class JobEngine(
 						"{} ({}): pass interrupted ({}) {} times in a row with no progress, waiting {} before the next pass.",
 						definition.name, definition.role, interrupted.reason.wire, interruptStreak, wait,
 					)
+					delay(wait)
 				} else {
 					log.info(
 						"{} ({}): pass interrupted ({}) — starting the next pass.",

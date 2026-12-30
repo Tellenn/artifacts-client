@@ -15,12 +15,13 @@ import com.tellenn.artifacts.api.model.resource.Resource
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
-import com.tellenn.artifacts.engine.InterCharacterBus
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.ObjectiveKind
 import com.tellenn.artifacts.engine.ObjectiveTracker
 import com.tellenn.artifacts.engine.PassKind
 import com.tellenn.artifacts.engine.PassLane
 import com.tellenn.artifacts.engine.PassObjective
+import com.tellenn.artifacts.pilot.jobs.DeferredResources
 import com.tellenn.artifacts.realtime.ActiveEventState
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.MerchantTradingService
@@ -40,7 +41,7 @@ import java.util.concurrent.ConcurrentHashMap
  * The event lane (roadmap #5's priority logic, consumed by #3's loops): a
  * world event outranks the crew's own work.
  *
- * The priority is **Manual → Event → crafter bus → the job's default**:
+ * The priority is **Manual → Event → crafter pool → the job's default**:
  * [step] runs before the group-up step and the job pass
  * ([com.tellenn.artifacts.engine.JobEngine]); a manual order source is #12,
  * so today it starts at Event.
@@ -70,10 +71,12 @@ class WorldEventPriority(
 	private val production: ProductionService,
 	private val combat: CombatService,
 	private val gear: TaskGearService,
-	private val bus: InterCharacterBus,
+	private val pool: WorkPool,
 	private val interrupts: InterruptFlag,
 	private val activeEvents: ActiveEventState,
 	private val trading: MerchantTradingService,
+	/** Resources the world currently defers; an event window reopening its tiles un-defers them. */
+	private val deferred: DeferredResources = DeferredResources(),
 	private val objectives: ObjectiveTracker? = null,
 ) : PassLane {
 
@@ -108,7 +111,7 @@ class WorldEventPriority(
 	override suspend fun step(name: String, objective: PassObjective): Boolean {
 		val task = taskFor(name) ?: return false
 		interrupts.clear(name) // this pass is the interrupt's destination
-		bus.lockedBy(name)?.let { bus.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
+		pool.lockedBy(name)?.let { pool.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
 		objectives?.publish(name, ObjectiveKind.EVENT, "Événement ${task.event.name}")
 		try {
 			run(name, task)
@@ -150,6 +153,11 @@ class WorldEventPriority(
 			when (content.type) {
 				MapContentType.RESOURCE -> {
 					val resource = resource(content.code) ?: continue
+					// The event's tiles are live again: any resource the pool
+					// deferred (its previous window closed) may be claimed now —
+					// one pass that finds no tile re-defers it, so an over-eager
+					// reopen is safe.
+					deferred.reopen(listOf(resource.code))
 					if (roleFor(resource.skill) != role) continue
 					if (resource.level <= bestLevel) continue
 					val character = gameApi.docs.characters.get(name)
