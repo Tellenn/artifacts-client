@@ -173,14 +173,23 @@ class ResourceProduction(
 	 * material's resource has no tiles in the world right now (an event
 	 * resource whose window closed): the failing code is remembered
 	 * ([DeferredResources]) so later passes pick a different recipe instead of
-	 * retracing the dead one.
+	 * retracing the dead one. Null also when the bag has no room for even
+	 * one batch (the shared strict batch maths): the pass gathers instead,
+	 * and the next pass crafts on a banked bag.
 	 */
 	private suspend fun craftForLevel(character: Character, product: String, objective: PassObjective): Character? {
 		objective.say("Je fabrique $product pour monter de niveau")
 		val recipe = craft.recipe(product)
 		val perCraft = recipe.items.sumOf { it.quantity }
 		check(perCraft > 0) { "\"$product\" lists no materials — its leveling batch cannot be sized." }
-		val crafts = maxOf(1, InventoryFill.target(character) / perCraft)
+		val crafts = InventoryFill.batchesFitting(InventoryFill.roomBeforeUnload(character), perCraft)
+		if (crafts <= 0) {
+			log.info(
+				"{} skips the leveling craft of \"{}\": no bag room for even one batch — gathering instead.",
+				character.name, product,
+			)
+			return null
+		}
 		var current = character
 		for (material in craft.materials(recipe, crafts)) {
 			val resource = checkNotNull(costs.resourceDropping(material.code)) {
@@ -223,7 +232,7 @@ class ResourceProduction(
 		// One batch must fit the bag in item units: the materials are withdrawn
 		// at once, and the products replace them.
 		val perProduct = recipe.items.sumOf { it.quantity }
-		val byBag = InventoryFill.freeSlots(character) / perProduct
+		val byBag = InventoryFill.batchesFitting(InventoryFill.freeSlots(character), perProduct)
 		if (byBag <= 0) return false
 		val quantity = minOf(covered, REFINE_BATCH, byBag)
 		log.info("{} refines {} ×\"{}\" from the bank before gathering.", character.name, quantity, product)

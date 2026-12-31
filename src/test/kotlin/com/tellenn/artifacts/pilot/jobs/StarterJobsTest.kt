@@ -59,6 +59,7 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class StarterJobsTest {
@@ -89,6 +90,8 @@ class StarterJobsTest {
 		catalog: Map<String, Item> = emptyMap(),
 		fishing: String? = null,
 		fishingDrop: String = "gudgeon",
+		/** What the scripted character already carries when the flow starts. */
+		initialCarrying: List<InventorySlot> = emptyList(),
 	): Pair<GameApi, MutableList<Pair<String, String?>>> {
 		val requests = mutableListOf<Pair<String, String?>>()
 		var moves = 0
@@ -96,7 +99,7 @@ class StarterJobsTest {
 		var position: GameMap? = null
 
 		/** What the scripted character holds in its bag at this point of the flow. */
-		var carrying: List<InventorySlot> = emptyList()
+		var carrying: List<InventorySlot> = initialCarrying
 		val moveTargets = when {
 			recipe != null -> listOf(resourceTile, workshopTile, bankTile)
 			fishing != null -> listOf(fishingTile, bankTile)
@@ -121,7 +124,7 @@ class StarterJobsTest {
 				path == "characters/$name" -> respond(
 					json.encodeToString(
 						GameEnvelope.serializer(Character.serializer()),
-						GameEnvelope(kepo(name, emptyList())),
+						GameEnvelope(kepo(name, carrying)),
 					),
 				)
 
@@ -689,6 +692,73 @@ class StarterJobsTest {
 			requests.map { it.first },
 			"the bank cannot pay a craft: the starter gathering runs as before",
 		)
+	}
+
+	@Test
+	fun `a bag with no room for one batch skips the leveling cook and banks instead`() = runTest {
+		// The strict batch maths (owner doctrine, 2026-12-31): the bank CAN
+		// pay (5 gudgeon) but the 2-unit bag already sits on its unload
+		// threshold (1 of 2 carried), so no batch fits — the cook is skipped
+		// without ever consulting the ladder, and the pass falls through to
+		// the starter flow, which banks the carried load.
+		val (gameApi, requests) = script(
+			name = "Aerith",
+			resource = "sunflower_field",
+			product = null,
+			drop = "sunflower",
+			recipe = null,
+			bankStock = mapOf("gudgeon" to 5),
+			catalog = mapOf(
+				"cooked_gudgeon" to food("cooked_gudgeon", "gudgeon"),
+				"gudgeon" to Item(
+					name = "Gudgeon",
+					code = "gudgeon",
+					level = 1,
+					type = "resource",
+					subtype = "material",
+					description = "A banked fish.",
+					tradeable = true,
+				),
+			),
+			initialCarrying = listOf(InventorySlot(slot = 0, code = "sunflower", quantity = 1)),
+		)
+		val aerith = sampleCharacter(
+			name = "Aerith",
+			inventory = listOf(InventorySlot(slot = 0, code = "sunflower", quantity = 1)),
+		).copy(inventoryMaxItems = capacity)
+		val planner = mock(AlchemistLevelPlanner::class.java)
+		doReturn(Activity.Craft(CraftSkill.COOKING, "cooked_gudgeon")).`when`(planner).next(aerith, mapOf("gudgeon" to 5))
+		doReturn(20).`when`(planner).consumableUnits(aerith, "sunflower")
+		val taskGear = mock(TaskGearService::class.java)
+		doReturn(aerith).`when`(taskGear).equipWisdomGear(aerith)
+		val stock = ConsumableStockService(
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			MovementService(gameApi, emptyWorld()),
+			ConsumableCatalog.Empty,
+			MaterialCostEstimator(gameApi),
+			emptyWorld(),
+			CraftService(gameApi),
+		)
+		val job = AlchemistCookJob(
+			gameApi,
+			resourceProduction(gameApi),
+			stock,
+			// The bag leaves no room: the ladder must never even be asked —
+			// the old sizing forced one batch and made it fail loudly.
+			MaterialCrafter { _, _, _ -> error("the leveling cook must be skipped, not brewed") },
+			CraftService(gameApi),
+			planner,
+			taskGear,
+			BankService(gameApi, PassthroughBankState(gameApi)),
+			HuntFallback { it },
+		)
+
+		job.pass("Aerith")
+
+		val paths = requests.map { it.first }
+		assertTrue(paths.contains("items/cooked_gudgeon"), "the leveling cook was picked and its recipe resolved")
+		assertFalse(paths.contains("my/Aerith/action/crafting"), "no craft action fires: the bag leaves no room for a batch")
+		assertTrue(paths.contains("my/Aerith/action/bank/deposit/item"), "the pass falls back to the starter flow and banks the carried load")
 	}
 
 	@Test

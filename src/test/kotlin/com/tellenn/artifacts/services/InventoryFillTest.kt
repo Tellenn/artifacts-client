@@ -77,4 +77,25 @@ class InventoryFillTest {
 		assertEquals(5, InventoryFill.carried(character, "ash_wood"))
 		assertEquals(0, InventoryFill.carried(character, "copper"), "an absent item is zero, not an error")
 	}
+
+	@Test
+	fun `room before unload is the threshold minus what is already carried`() {
+		assertEquals(
+			16,
+			InventoryFill.roomBeforeUnload(character(0, capacity = 20)),
+			"an empty bag has the whole threshold as room",
+		)
+		assertEquals(6, InventoryFill.roomBeforeUnload(character(10, capacity = 20)))
+		assertEquals(0, InventoryFill.roomBeforeUnload(character(16, capacity = 20)), "a bag at the threshold has no room")
+		assertEquals(0, InventoryFill.roomBeforeUnload(character(20, capacity = 20)), "a full bag never reports negative room")
+	}
+
+	@Test
+	fun `batch maths are strict - not even one craft is zero`() {
+		assertEquals(5, InventoryFill.batchesFitting(room = 16, perCraftUnits = 3))
+		assertEquals(2, InventoryFill.batchesFitting(room = 16, perCraftUnits = 8), "the divide floors, never rounds up")
+		assertEquals(0, InventoryFill.batchesFitting(room = 2, perCraftUnits = 3), "two free units cannot hold one three-unit craft")
+		assertEquals(0, InventoryFill.batchesFitting(room = 0, perCraftUnits = 1), "no room is no batch, never one forced craft")
+		assertEquals(0, InventoryFill.batchesFitting(room = 10, perCraftUnits = 0), "a zero-unit craft sizes zero, not a crash")
+	}
 }

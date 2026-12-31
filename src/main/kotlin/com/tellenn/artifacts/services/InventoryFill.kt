@@ -9,6 +9,11 @@ import com.tellenn.artifacts.api.model.character.Character
  * and there is always room for the action's output (a craft's product, a
  * fight's loot, a bank withdrawal).
  *
+ * It also owns the **batch maths** — how many crafts fit a bag — with one
+ * doctrine: a flow that cannot hold even one batch is told so ([batchesFitting]
+ * returns zero, strict) and banks or skips instead of forcing a doomed
+ * demand. Every sizing site goes through here, never its own divide.
+ *
  * Capacity is counted in **item units**, not slots: the live API stacks many
  * units in one slot (a slot carries a quantity) and `inventory_max_items`
  * caps the summed quantities a character carries. Counting occupied slots
@@ -48,4 +53,21 @@ object InventoryFill {
 
 	/** Whether the character reached the unload threshold. */
 	fun isNearFull(character: Character): Boolean = occupied(character) >= target(character)
+
+	/**
+	 * Room (in item units) a batch may take in without crossing the unload
+	 * threshold: gathering into it still leaves the pass below the trip.
+	 */
+	fun roomBeforeUnload(character: Character): Int =
+		(target(character) - occupied(character)).coerceAtLeast(0)
+
+	/**
+	 * How many crafts of [perCraftUnits] item units each fit in [room] —
+	 * **strictly zero when not even one fits** (owner doctrine, 2026-12-31):
+	 * the caller banks or skips instead of demanding a batch the bag cannot
+	 * hold. A non-positive [perCraftUnits] is a caller bug to check loudly
+	 * before this, not a divide to survive; it sizes zero here.
+	 */
+	fun batchesFitting(room: Int, perCraftUnits: Int): Int =
+		if (perCraftUnits <= 0) 0 else room / perCraftUnits
 }

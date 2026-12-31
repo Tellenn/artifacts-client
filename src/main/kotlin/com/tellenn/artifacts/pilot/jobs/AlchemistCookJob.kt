@@ -143,29 +143,34 @@ class AlchemistCookJob(
 	 * ([bagBatches]). A banked pile drains in one craft action (one
 	 * bank/workshop round trip) instead of one unit per trip. A recipe the
 	 * bank cannot pay for at all is attempted once, so alchemy can still
-	 * acquire its materials. Returns whether the craft landed.
+	 * acquire its materials; a recipe the bag has no room for is **skipped**
+	 * (strict zero — the pass falls through to its other work and the next
+	 * pass crafts on a banked bag). Returns whether the craft landed.
 	 */
 	private suspend fun levelCraft(character: Character, code: String, stock: Map<String, Int>): Boolean {
 		val recipe = craft.recipe(code)
 		val payable = recipe.items.minOfOrNull { (stock[it.code] ?: 0) / it.quantity } ?: Int.MAX_VALUE
-		val batch = minOf(payable, bagBatches(character, recipe)).coerceAtLeast(1)
+		// The bank-cannot-pay attempt is the ladder's acquisition trigger and
+		// must survive the strict bag maths; a full bag is a plain skip.
+		val batch = if (payable <= 0) 1 else minOf(payable, bagBatches(character, recipe))
+		if (batch <= 0) return false
 		return brewer.craft(taskGear.equipWisdomGear(character), code, batch) != null
 	}
 
 	/**
 	 * How many crafts of [recipe] one bagful carries: the peak between the
 	 * material units going in and the product units coming out, per craft,
-	 * against the room left under [InventoryFill]'s 80% unload threshold.
-	 * Zero when the bag has no room for a batch (the craft is still attempted
-	 * once, and the ladder fails loudly if not even one fits).
+	 * against the room left under [InventoryFill]'s 80% unload threshold —
+	 * the shared batch maths ([InventoryFill.batchesFitting]). Zero when the
+	 * bag has no room for a batch (the caller skips; only the bank-cannot-pay
+	 * attempt may still fire, see [levelCraft]).
 	 */
 	private fun bagBatches(character: Character, recipe: Craft): Int {
 		val perCraft = maxOf(
 			recipe.items.sumOf { it.quantity },
 			(recipe.quantity ?: 1).coerceAtLeast(1),
 		)
-		val room = InventoryFill.target(character) - InventoryFill.occupied(character)
-		return (room / perCraft).coerceAtLeast(0)
+		return InventoryFill.batchesFitting(InventoryFill.roomBeforeUnload(character), perCraft)
 	}
 
 	companion object {

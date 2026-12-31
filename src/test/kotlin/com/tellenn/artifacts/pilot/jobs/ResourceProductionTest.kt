@@ -711,6 +711,51 @@ class ResourceProductionTest {
 	}
 
 	@Test
+	fun `a bag with no room for even one batch skips the leveling craft and gathers instead`() = runTest {
+		// The strict batch maths (owner doctrine, 2026-12-31): the bag already
+		// sits on its unload threshold, so no batch of the teaching recipe
+		// has room — the old sizing forced one craft's demand anyway. The
+		// skip falls back to the default gather exactly like the
+		// dead-resource case above.
+		val eventPlank = Item(
+			name = "Event Plank",
+			code = "event_plank",
+			level = 10,
+			type = "resource",
+			subtype = "plank",
+			description = "A scripted product.",
+			tradeable = true,
+			craft = Craft(skill = CraftSkill.WOODCUTTING, level = 10, items = listOf(SimpleItem("strange_wood", 1))),
+		)
+		val eventWood = eventPlank.copy(name = "Event Wood", code = "event_wood", subtype = "wood", craft = null)
+		val scripted = script(
+			woodcuttingLevel = 12,
+			extraTrees = listOf(strangeTree),
+			// strangeWood: the rare-chain check of the grind filter reads it.
+			extraItems = listOf(eventPlank, eventWood, strangeWood),
+			// Four units of the five-unit bag: the 80% threshold (4) is
+			// reached, so no batch of the one-unit recipe has room.
+			initialCarrying = listOf(InventorySlot(slot = 0, code = "ash_wood", quantity = 4)),
+		)
+		val said = mutableListOf<String>()
+
+		scripted.production.pass("Kepo", defaultSpec, PassObjective { said += it })
+
+		assertEquals("Je fabrique event_plank pour monter de niveau", said.first(), "the teaching recipe is picked and announced")
+		assertEquals(
+			"Je récolte ash_tree pour fabriquer ash_plank",
+			said.last(),
+			"a bag with no room for one batch skips the leveling craft and falls back to the default gather",
+		)
+		assertEquals(
+			listOf("ash_plank"),
+			scripted.crafts,
+			"the leveling recipe never crafts: the carried wood becomes the default product",
+		)
+		assertEquals(4, scripted.bank["ash_plank"], "the default product lands in the bank")
+	}
+
+	@Test
 	fun `a gatherer tries its own trade before another skill's chunk`() = runTest {
 		val (production, pool, _) = script()
 		pool.queueWork("Renoir", "adamantite_ore", 2) // mining, first in pool order

@@ -197,7 +197,7 @@ class ProductionService(
 		val free = InventoryFill.freeSlots(character)
 		if (missingMaterials(character, recipe, quantity).sumOf { it.quantity } <= free) return quantity
 		val perCraft = recipe.items.sumOf { it.quantity }
-		val fits = free / perCraft
+		val fits = InventoryFill.batchesFitting(free, perCraft)
 		check(fits > 0) {
 			"Cannot craft \"$itemCode\" on \"${character.name}\": one craft needs $perCraft material unit(s), " +
 				"the bag has $free free."

@@ -155,10 +155,11 @@ class PoolServe(
 	 * report the products as they land.
 	 *
 	 * The batch is sized so its materials stay under the bag's unload
-	 * threshold (`(target - occupied) / perCraft`): a mid-gather bank trip
-	 * would deposit materials the craft then lacks. When the bag leaves no
-	 * room for one craft, the pass banks and ends; the next pass starts on an
-	 * empty bag. Surplus materials are banked by the caller.
+	 * threshold ([InventoryFill.batchesFitting] on
+	 * [InventoryFill.roomBeforeUnload]): a mid-gather bank trip would deposit
+	 * materials the craft then lacks. When the bag leaves no room for one
+	 * craft, the pass banks and ends; the next pass starts on an empty bag.
+	 * Surplus materials are banked by the caller.
 	 */
 	private suspend fun serveCrafts(
 		character: Character,
@@ -169,8 +170,10 @@ class PoolServe(
 		val recipe = craft.recipe(product)
 		val perCraft = recipe.items.sumOf { it.quantity }
 		check(perCraft > 0) { "\"$product\" lists no materials — its chunk cannot be sized." }
-		val room = (InventoryFill.target(character) - InventoryFill.occupied(character)).coerceAtLeast(0)
-		val crafts = minOf(remaining, room / perCraft)
+		val crafts = minOf(
+			remaining,
+			InventoryFill.batchesFitting(InventoryFill.roomBeforeUnload(character), perCraft),
+		)
 		if (crafts <= 0) return character
 
 		var current = character

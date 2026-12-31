@@ -165,8 +165,10 @@ harvesting, refine a bounded batch of the product from what the bank already
 holds (a character with covered materials crafts instead of gathering);
 otherwise find the nearest tile hosting the resource (by content code),
 then one `ProductionService` pass. The craft quantity auto-sizes to the bag
-— a continuous loop with a fixed count would strand materials in the bank.
-A product that no longer teaches at the character's level (its recipe more
+— a continuous loop with a fixed count would strand materials in the bank,
+and a bag with no room for even one batch skips the craft entirely (strict
+zero, `InventoryFill.batchesFitting`) and gathers instead. A product that
+no longer teaches at the character's level (its recipe more
 than ten levels below the skill zeroes the XP) is traded for the best
 XP-per-second recipe of the same skill whose every material is a guaranteed
 resource drop the character can gather (`CraftPlanner.gatherLevelChoices`):
