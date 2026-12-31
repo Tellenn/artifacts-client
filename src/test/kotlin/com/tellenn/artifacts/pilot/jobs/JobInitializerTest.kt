@@ -172,7 +172,7 @@ class JobInitializerTest {
 		)
 
 		val bodies = requests.associate { it.second to it.third }
-		assertEquals("""{"x":4,"y":5}""", bodies["my/Kepo/action/move"], "same-layer move carries no map_id")
+		assertEquals("""{"x":4,"y":5,"map_id":271}""", bodies["my/Kepo/action/move"], "a move always pins the destination map id")
 		assertEquals("""[{"code":"copper_ore","quantity":10}]""", bodies["my/Kepo/action/bank/deposit/item"])
 		assertEquals("""{"quantity":200}""", bodies["my/Kepo/action/bank/deposit/gold"])
 	}

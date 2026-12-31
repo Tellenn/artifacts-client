@@ -626,7 +626,10 @@ character's current data as given (the caller owns freshness) and return the
 post-action character data.
 
 Landed: `services/MovementService` — `moveTo(character, tile)` (exact tile,
-no-op when already parked there, cross-layer moves go by map id),
+no-op when already parked there, **every move pins its destination map id** —
+a bare x/y is resolved by the game against the character's live layer, which
+a stale snapshot silently retargets, the 596 of 2026-12-30; a move refused
+with 595/596 re-reads the character live and re-plans once),
 `moveToNearest(character, contentType, code?)` (nearest tile hosting the
 content, optionally content-code filtered) and `moveToNearest(character,
 contentCode)` (code alone — the game resolves the type, e.g. "chicken";

@@ -6,6 +6,72 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-30 — A same-layer move without a map id landed on a blocked tile of the live layer (596)
+
+- **Symptom:** `api_errors` holds two identical failures — Dec 28 09:14 and
+  Dec 30 08:45 UTC — of `POST my/Tellenn/action/move` with body
+  `{"x":2,"y":0}` (no `map_id`) answered by `596 "The map is blocked and
+  cannot be accessed."`. The intended destination — the nearest
+  `copper_rocks` tile, map 277 at (2,0) **overworld** — is standard access
+  (verified live via `GET /maps/id/277`); the MINER pass failed on the spot
+  and Tellenn then stayed idle for over an hour: every 10-minute retry
+  re-planned from the same stale snapshot and no action succeeded after
+  08:44:49 (his last recorded cooldown).
+- **Root cause:** `MovementService.walk` omitted the destination's `map_id`
+  whenever the character snapshot's layer matched the tile's — but the game
+  resolves a layer-less move against the character's **live** layer
+  (`DestinationSchema {x, y, map_id?}`, verified against the live
+  `/openapi.json`). Tellenn had been played manually into the gold mine
+  (map 83, (5,-4) **underground**) while the pass held a snapshot fetched
+  27 minutes earlier — the app spent 08:18→08:45 wedged in the interrupt-spin
+  storm (the "audit refactor dropped the interrupt backoff" entry below). The bare `(2,0)` therefore resolved on the
+  underground layer, whose (2,0) is the blocked "Empty" tile map 278 → 596.
+  The retry never healed: a refused move refreshes nothing, and the next
+  pass reads the same stale snapshot. This is the sibling of the 2026-12-22
+  cross-layer 595: that fix taught routes to cross grids through
+  transitions but kept the same-layer omission that bit here.
+- **Fix:** two parts, both in `MovementService`.
+  1. `walk` **always sends `map_id`** — the destination `GameMap` is at
+     hand, and pinning it makes the request unambiguous regardless of
+     snapshot freshness (a stale snapshot then surfaces as the game's
+     truthful 595 "no path", not a silent retarget onto another layer).
+  2. `moveTo`/`travelTo` recover from drift: a move refused with 595/596
+     re-reads the character live (`CharactersApi.refresh` — a new read that
+     bypasses and refreshes the snapshot store) and re-plans once from the
+     real position; a refusal from a position that did not drift, or a
+     second refusal, fails loudly (a genuinely unreachable destination).
+- **Regression tests:** `MovementServiceTest` "a move refused because the
+  snapshot went stale re-reads the character and re-routes" — the exact
+  production shape: a snapshot claiming overworld, a live state in the
+  mine, the blocked underground twin of the destination coordinates in the
+  fixture, and the mock mirroring the game's refusal rules (blocked → 596,
+  cross-grid from the live position → 595); "a refusal from a position that
+  did not drift fails loudly after one re-read" pins the no-drift rethrow;
+  "moveToNearest picks the nearest same-layer tile and moves by its map id"
+  and the ~30 updated body assertions pin that every move carries its
+  `map_id`.
+
+## 2026-12-30 — **OPEN**: a claimed chunk produced no action, no error and no completion for 38 minutes
+
+- **Symptom:** in the Dec 30 08:18 UTC run, Tellenn's passes logged
+  `Tellenn works Renoir's chunk: 0/58 ×"iron_ore" banked, 58 left after
+  what it carries.` at 09:09:42 and `0/38 ×"iron_ore"` at 09:47:29 — and
+  then nothing: no move, no gather, no `api_errors` entry, no pass-failed
+  WARN, no chunk completion, while no action at all succeeded on the
+  character between 08:44:49 and at least 09:50. The 09:09 pass was still
+  inside its chunk work ~38 minutes later (the next claim log is a
+  *different*, re-queued chunk).
+- **What is known:** the stall sits between PoolServe's "works … chunk" log
+  and `ProductionService.gather`'s first move. Candidates: starvation of
+  the shared lane evaluations (the storm below was still saturating the
+  dispatchers — its fix was not deployed to that container), the
+  rate-limit pacer parking reads mid-pass, or a wait that never times out.
+  The interrupt-spin fix may already have cured it: the storm is the only
+  observed cause of tens-of-minutes stalls in that window.
+- **Next step:** redeploy with the current fixes and watch one such pass
+  end-to-end (a claimed chunk must either act or fail within a pass); if it
+  still stalls, add timing around `nearestTile`/`gather` to catch the park.
+
 ## 2026-12-30 — The audit refactor dropped the interrupt backoff delay: a repeating interrupt spun the loop at full speed
 
 - **Symptom:** `./mvnw test` crashed mid-suite — the surefire fork was killed

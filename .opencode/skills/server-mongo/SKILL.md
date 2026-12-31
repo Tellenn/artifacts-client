@@ -74,7 +74,10 @@ Document shape:
   nothing, because BSON sorts Date below String. If a date filter returns
   `[]` while documents visibly exist, this is the first thing to check.
 - Status codes seen in practice: `429` rate limit, `494` name already in use,
-  `497` inventory full, `499` cooldown, `598` bank not found, `404`, `478`, `500`, `502`.
+  `495`/`595` no path to the destination map, `496` conditions not met,
+  `497` inventory full, `499` cooldown, `596` map blocked (e.g. a layer-less
+  move resolved on the character's live layer), `598` bank not found, `404`,
+  `478`, `500`, `502`.
 
 ```bash
 # breakdown by status + path

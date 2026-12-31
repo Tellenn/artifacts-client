@@ -250,9 +250,9 @@ class ProductionServiceTest {
 		)
 
 		val moves = requests.filter { it.first == "my/Kepo/action/move" }
-		assertEquals("""{"x":2,"y":0}""", moves[0].second, "first walk goes to the work position")
-		assertEquals("""{"x":10,"y":0}""", moves[1].second, "second walk goes to the craft workshop")
-		assertEquals("""{"x":4,"y":5}""", moves[2].second, "last walk goes to the bank")
+		assertEquals("""{"x":2,"y":0,"map_id":2}""", moves[0].second, "first walk goes to the work position")
+		assertEquals("""{"x":10,"y":0,"map_id":3}""", moves[1].second, "second walk goes to the craft workshop")
+		assertEquals("""{"x":4,"y":5,"map_id":271}""", moves[2].second, "last walk goes to the bank")
 		assertEquals(
 			"""{"code":"copper_dagger"}""",
 			requests.first { it.first == "my/Kepo/action/crafting" }.second,

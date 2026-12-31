@@ -498,6 +498,15 @@ class CharactersApi(
 	suspend fun get(name: String): Character =
 		snapshots?.get(name) ?: fetch<Character>("characters/$name").also { snapshots?.put(it) }
 
+	/**
+	 * Re-read [name] live, bypassing the snapshot cache, and refresh the
+	 * cache with the result. For recovering from a snapshot the game just
+	 * proved stale (a move refused with 595/596): planning again from the
+	 * same cached state would replay the same refusal.
+	 */
+	suspend fun refresh(name: String): Character =
+		fetch<Character>("characters/$name").also { snapshots?.put(it) }
+
 	/** Lifetime statistics for one character. */
 	suspend fun stats(name: String): CharacterStats = fetch("characters/$name/stats")
 

@@ -42,6 +42,12 @@ quote the upstream page rather than paraphrasing it loosely.
   (`getDirect`) instead of unwrapping.
 - **Every action's data payload embeds the cooldown** (`total_seconds`, `remaining_seconds`,
   `started_at`, `expiration`, `reason`) — the per-character timegate consumes it.
+- **Moves resolve against the live layer** (verified against the live spec,
+  2026-12-30): `POST /my/{name}/action/move` takes `DestinationSchema {x, y, map_id?}`.
+  With `map_id` the destination map is pinned; without it the game resolves the
+  coordinates against the character's **current** layer — a client whose snapshot
+  layer is stale silently targets a different tile (possibly a blocked one: 596).
+  Our client always sends `map_id`.
 - Our current rate limits are visible via `GET /my/rates`.
 - **Rate limits** are per IP, in shared buckets (`account`, `data`, `action`,
   `simulation`; `assistant` daily for members). A `429 Too Many Requests` means

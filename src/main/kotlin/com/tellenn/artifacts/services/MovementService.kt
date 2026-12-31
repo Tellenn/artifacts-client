@@ -61,8 +61,12 @@ class NoContentTilesException(
  * (a → b, b → c, c → d) and the shortest chain between every pair of grids
  * are pre-rendered in the graph, so planning is a lookup plus a
  * nearest-entrance pick per hop. A walk is only ever emitted within one
- * grid, so a planned route cannot hit 595 "No path available" — same-layer
- * or not, wrong grids are unreachable by construction.
+ * grid, so a planned route cannot hit 595 "No path available" for the
+ * position it was planned from — same-layer or not, wrong grids are
+ * unreachable by construction. A snapshot that went stale (the character
+ * moved outside this client) breaks exactly that assumption, so every
+ * move pins its destination map id and a 595/596 refusal re-reads the
+ * character and re-plans once (see [reroutedOnDrift]).
  */
 @Service
 class MovementService(
@@ -137,6 +141,11 @@ class MovementService(
 	 * refused with 595 "No path available to the destination map". A tile the
 	 * world graph does not know cannot be planned and is left to the game.
 	 *
+	 * A move the game still refuses with 595/596 means the character's real
+	 * position drifted from the given snapshot (manual play, another
+	 * client): it is re-read live and the route re-planned once (see
+	 * [reroutedOnDrift]).
+	 *
 	 * A carried teleport potion that strictly saves time is drunk first (see
 	 * [bestTeleport]) and the rest of the way is walked on foot; otherwise
 	 * this is one move action when the target shares the character's grid.
@@ -150,7 +159,9 @@ class MovementService(
 			val landed = gameApi.actions.characters.use(character.name, teleport.code, quantity = 1).character
 			return travelOnFoot(landed, tile)
 		}
-		return if (crossesGrids(character, tile)) travelOnFoot(character, tile) else walk(character, tile)
+		return reroutedOnDrift(character, tile) { from ->
+			if (crossesGrids(from, tile)) travelOnFoot(from, tile) else walk(from, tile)
+		}
 	}
 
 	/**
@@ -167,17 +178,21 @@ class MovementService(
 		return from != to
 	}
 
-	/** One move action to [tile] — the raw step, without any teleport consideration. */
+	/**
+	 * One move action to [tile] — the raw step, without any teleport
+	 * consideration. The destination's map id is always sent: a bare (x, y)
+	 * is resolved by the game against the character's *live* layer, so a
+	 * snapshot whose layer went stale (manual play, another client) would
+	 * silently retarget the move — onto a blocked tile of another layer,
+	 * the game's 596.
+	 */
 	private suspend fun walk(character: Character, tile: GameMap): Character {
 		if (character.mapId == tile.mapId && character.x == tile.x && character.y == tile.y) {
 			return character
 		}
-		val moved = if (tile.layer != character.layer) {
-			gameApi.actions.characters.move(character.name, x = tile.x, y = tile.y, mapId = tile.mapId)
-		} else {
-			gameApi.actions.characters.move(character.name, x = tile.x, y = tile.y)
-		}
-		return moved.character
+		return gameApi.actions.characters
+			.move(character.name, x = tile.x, y = tile.y, mapId = tile.mapId)
+			.character
 	}
 
 	/**
@@ -201,6 +216,11 @@ class MovementService(
 	 * chain of walks and transitions across disconnected grids. Returns the
 	 * character's post-travel data.
 	 *
+	 * A move the game refuses with 595/596 means the character's real
+	 * position drifted from the given snapshot (manual play, another
+	 * client): it is re-read live and the route re-planned once (see
+	 * [reroutedOnDrift]).
+	 *
 	 * A carried teleport potion that strictly saves time is drunk first (see
 	 * [bestTeleport]); the rest of the way is walked on foot.
 	 */
@@ -210,7 +230,31 @@ class MovementService(
 			val landed = gameApi.actions.characters.use(character.name, teleport.code, quantity = 1).character
 			return travelOnFoot(landed, target)
 		}
-		return travelOnFoot(character, target)
+		return reroutedOnDrift(character, target) { from -> travelOnFoot(from, target) }
+	}
+
+	/**
+	 * Run one on-foot [route] from [character], recovering once from a
+	 * position drift: a move the game refuses with 595 (no path) or 596
+	 * (map blocked) despite a plan that looked sane means the character
+	 * actually stands elsewhere than the caller's snapshot says. The
+	 * character is re-read live — refreshing the shared snapshot store —
+	 * and the route re-planned from where it really is; a refusal from a
+	 * position that did not drift, or a second refusal after the re-plan,
+	 * fails loudly: the destination is genuinely unreachable, not drifted
+	 * to.
+	 */
+	private suspend fun reroutedOnDrift(
+		character: Character,
+		tile: GameMap,
+		route: suspend (Character) -> Character,
+	): Character = try {
+		route(character)
+	} catch (refused: GameApiException) {
+		if (refused.statusCode !in MOVE_DRIFT_REFUSALS) throw refused
+		val live = gameApi.docs.characters.refresh(character.name)
+		if (live.mapId == character.mapId && live.x == character.x && live.y == character.y) throw refused
+		route(live)
 	}
 
 	/** Execute the on-foot route from [character] to [target] (no teleport consideration). */
@@ -448,6 +492,19 @@ private inline fun <reified T : Enum<T>> T.queryValue(): String =
 
 /** The game's "conditions not met" status (map access, transitions, item usage). */
 private const val CONDITIONS_NOT_MET = 496
+
+/** The game's "no path available to the destination map" status. */
+private const val NO_PATH = 595
+
+/** The game's "the map is blocked and cannot be accessed" status. */
+private const val MAP_BLOCKED = 596
+
+/**
+ * Move refusals that mean the character's real position drifted from the
+ * caller's snapshot: the plan was sane for where we thought it stood, and the
+ * game contradicts it for where it actually stands.
+ */
+private val MOVE_DRIFT_REFUSALS = setOf(NO_PATH, MAP_BLOCKED)
 
 /** The game's movement cooldown: 5 seconds per map travelled (one cell or one transition). */
 private const val SECONDS_PER_MAP = 5

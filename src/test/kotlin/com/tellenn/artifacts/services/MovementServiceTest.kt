@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiConfig
+import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.GameApiHttp
 import com.tellenn.artifacts.api.GameEnvelope
 import com.tellenn.artifacts.api.model.action.MoveActionData
@@ -28,6 +29,7 @@ import com.tellenn.artifacts.world.WorldGraphProvider
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
 import io.ktor.client.engine.mock.respond
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerialName
@@ -46,6 +48,7 @@ class MovementServiceTest {
 		y: Int,
 		mapId: Int,
 		layer: MapLayer = MapLayer.OVERWORLD,
+		access: MapAccess = MapAccess(type = MapAccessType.STANDARD),
 	) = GameMap(
 		mapId = mapId,
 		name = "Tile",
@@ -53,7 +56,7 @@ class MovementServiceTest {
 		x = x,
 		y = y,
 		layer = layer,
-		access = MapAccess(type = MapAccessType.STANDARD),
+		access = access,
 	)
 
 	/** A tile hosting a transition towards [to]. */
@@ -122,18 +125,25 @@ class MovementServiceTest {
 
 	/**
 	 * A [GameApi] whose transport serves paginated /maps lookups, tile-by-id
-	 * reads, and the move/transition actions. The character's position tracks
-	 * every action, so multi-leg routes can be walked through. Every request's
-	 * method, path (with query) and body are captured.
+	 * reads, character reads and the move/transition actions. The character's
+	 * position tracks every action (starting from [liveState] when the
+	 * caller's snapshot is meant to be stale — the real position differs
+	 * from what the service was told), so multi-leg routes can be walked
+	 * through. The move handler mirrors the game's refusal rules: a
+	 * destination that is blocked answers 596, one in another walkable grid
+	 * than the character's live position answers 595 ([grids], when given).
+	 * Every request's method, path (with query) and body are captured.
 	 */
 	private fun gameApi(
 		character: Character,
 		pages: Map<Int, List<GameMap>> = emptyMap(),
 		tilesById: Map<Int, GameMap> = emptyMap(),
 		teleports: Map<String, TeleportPotion> = emptyMap(),
+		liveState: Character? = null,
+		grids: Map<Int, Int> = emptyMap(),
 	): Pair<GameApi, MutableList<Triple<String, String, String?>>> {
 		val requests = mutableListOf<Triple<String, String, String?>>()
-		var state = character
+		var state = liveState ?: character
 		val engine = MockEngine { request ->
 			val path = request.url.encodedPath.trimStart('/')
 			val query = request.url.encodedQuery
@@ -158,6 +168,13 @@ class MovementServiceTest {
 					),
 				)
 
+				"characters/${character.name}" -> respond(
+					json.encodeToString(
+						GameEnvelope.serializer(Character.serializer()),
+						GameEnvelope(state),
+					),
+				)
+
 				"my/${character.name}/action/move" -> {
 					val body = checkNotNull(requests.last().third, { "a move must carry a body" })
 					val probe = json.decodeFromString(MoveRequestProbe.serializer(), body)
@@ -167,13 +184,33 @@ class MovementServiceTest {
 							?: registry.firstOrNull { it.x == probe.x && it.y == probe.y && it.layer == state.layer }
 							?: tile(x = probe.x, y = probe.y, mapId = probe.mapId ?: 0, layer = state.layer)
 						)
-					state = state.copy(x = destination.x, y = destination.y, mapId = destination.mapId, layer = destination.layer)
-					respond(
-						json.encodeToString(
-							GameEnvelope.serializer(MoveActionData.serializer()),
-							GameEnvelope(MoveActionData(cooldown(), destination, emptyList(), state)),
-						),
-					)
+					val fromGrid = grids[state.mapId]?.takeIf { it >= 0 }
+					val toGrid = grids[destination.mapId]?.takeIf { it >= 0 }
+					when {
+						// The game's own refusal rules, mirrored: a blocked
+						// destination is 596, and a destination in another
+						// walkable grid than where the character really stands
+						// is 595 — a move is A*-pathed within one grid.
+						destination.access.type == MapAccessType.BLOCKED -> respond(
+							"""{"error":{"code":596,"message":"The map is blocked and cannot be accessed."}}""",
+							HttpStatusCode(596, "The map is blocked and cannot be accessed."),
+						)
+
+						fromGrid != null && toGrid != null && fromGrid != toGrid -> respond(
+							"""{"error":{"code":595,"message":"No path available to the destination map."}}""",
+							HttpStatusCode(595, "No path available to the destination map."),
+						)
+
+						else -> {
+							state = state.copy(x = destination.x, y = destination.y, mapId = destination.mapId, layer = destination.layer)
+							respond(
+								json.encodeToString(
+									GameEnvelope.serializer(MoveActionData.serializer()),
+									GameEnvelope(MoveActionData(cooldown(), destination, emptyList(), state)),
+								),
+							)
+						}
+					}
 				}
 
 				"my/${character.name}/action/transition" -> {
@@ -214,7 +251,7 @@ class MovementServiceTest {
 	}
 
 	@Test
-	fun `moveToNearest picks the nearest same-layer tile and moves without a map id`() = runTest {
+	fun `moveToNearest picks the nearest same-layer tile and moves by its map id`() = runTest {
 		val character = sampleCharacter(name = "Kepo", x = 5, y = 5, mapId = 1)
 		val near = tile(x = 4, y = 5, mapId = 271)
 		val far = tile(x = 20, y = 20, mapId = 300)
@@ -226,7 +263,9 @@ class MovementServiceTest {
 		assertEquals(5, after.y)
 		assertEquals("content_type=bank&page=1&size=100", requests.single { it.first == "maps" }.second)
 		val move = requests.single { it.first == "my/Kepo/action/move" }
-		assertEquals("""{"x":4,"y":5}""", move.third, "same-layer move carries no map_id")
+		// A bare (x, y) would be resolved by the game against the character's
+		// live layer — the stale-snapshot 596 — so the map id is always sent.
+		assertEquals("""{"x":4,"y":5,"map_id":271}""", move.third, "a move always pins the destination map id")
 	}
 
 	@Test
@@ -274,9 +313,94 @@ class MovementServiceTest {
 			"the route crosses the entrance instead of one cross-layer move",
 		)
 		val moves = requests.filter { it.first == "my/Tellenn/action/move" }
+		assertEquals(
+			listOf("""{"x":5,"y":-3,"map_id":133}""", """{"x":5,"y":-4,"map_id":83}"""),
+			moves.map { it.third },
+			"each leg pins its own same-grid destination: never one cross-grid move (that is the 595)",
+		)
+	}
+
+	@Test
+	fun `a move refused because the snapshot went stale re-reads the character and re-routes`() = runTest {
+		// The live 596/595: the snapshot says Tellenn stands overworld next to
+		// the copper, while he was played manually into the mine (map 83,
+		// underground grid 1) — the position the game actually moves him from.
+		// The same-grid walk is refused (595 from the real position), the
+		// character is re-read live, and the route goes through the mine
+		// stairs. The blocked underground tile at the same (2,0) coordinates
+		// mirrors the live world: a bare move — resolved against the live
+		// layer — would land on it and earn the 596.
+		val snapshot = sampleCharacter(name = "Tellenn", x = 2, y = 1, mapId = 5)
+		val live = sampleCharacter(name = "Tellenn", x = 5, y = -4, mapId = 83, layer = MapLayer.UNDERGROUND)
+		val copper = tile(x = 2, y = 0, mapId = 277)
+		val blockedBelow = tile(
+			x = 2, y = 0, mapId = 278, layer = MapLayer.UNDERGROUND,
+			access = MapAccess(type = MapAccessType.BLOCKED),
+		)
+		val mine = tile(x = 5, y = -4, mapId = 83, layer = MapLayer.UNDERGROUND)
+		val stairsBelow = tileWithTransition(
+			x = 5, y = -3, mapId = 134, layer = MapLayer.UNDERGROUND,
+			to = tile(x = 5, y = -3, mapId = 133),
+		)
+		val stairsAbove = tileWithTransition(
+			x = 5, y = -3, mapId = 133, layer = MapLayer.OVERWORLD,
+			to = tile(x = 5, y = -3, mapId = 134, layer = MapLayer.UNDERGROUND),
+		)
+		val tiles = listOf(characterTileAt(snapshot), copper, blockedBelow, mine, stairsBelow, stairsAbove)
+		val grids = mapOf(5 to 0, 277 to 0, 278 to -1, 83 to 1, 134 to 1, 133 to 0)
+		val (gameApi, requests) = gameApi(
+			snapshot,
+			tilesById = mapOf(277 to copper, 278 to blockedBelow, 134 to stairsBelow, 133 to stairsAbove),
+			liveState = live,
+			grids = grids,
+		)
+
+		val after = MovementService(gameApi, world(tiles, grids)).moveTo(snapshot, copper)
+
+		assertEquals(277, after.mapId)
+		assertEquals(2, after.x)
+		assertEquals(0, after.y)
+		assertEquals(MapLayer.OVERWORLD, after.layer)
+		assertEquals(
+			listOf(
+				"my/Tellenn/action/move",        // the planned same-grid walk, refused from the real position
+				"characters/Tellenn",            // the live re-read the refusal earns
+				"my/Tellenn/action/move",        // walk to the mine stairs
+				"my/Tellenn/action/transition",  // up into the overworld
+				"my/Tellenn/action/move",        // walk to the copper
+			),
+			requests.map { it.first },
+			"the drift is recovered by re-planning from the live position, through the stairs",
+		)
+		assertEquals("""{"x":2,"y":0,"map_id":277}""", requests[0].third, "the refused move still pinned its destination")
 		assertTrue(
-			moves.all { !it.third!!.contains("map_id") },
-			"no move may target another layer directly: that is the 595",
+			requests.filter { it.first == "my/Tellenn/action/move" }.all { it.third!!.contains("map_id") },
+			"every move pins its destination map id: a bare (x, y) would resolve on the live layer — the 596",
+		)
+	}
+
+	@Test
+	fun `a refusal from a position that did not drift fails loudly after one re-read`() = runTest {
+		// A genuinely blocked destination (the world graph is stale, the tile
+		// closed): the 596 is the game's truthful answer, not a drift — the
+		// fresh snapshot says the same position, so the original refusal
+		// surfaces instead of a doomed re-plan.
+		val character = sampleCharacter(name = "Tellenn", x = 2, y = 1, mapId = 5)
+		val blocked = tile(
+			x = 2, y = 0, mapId = 278, layer = MapLayer.UNDERGROUND,
+			access = MapAccess(type = MapAccessType.BLOCKED),
+		)
+		val (gameApi, requests) = gameApi(character, tilesById = mapOf(278 to blocked))
+
+		val failure = assertFailsWith<GameApiException> {
+			MovementService(gameApi, emptyWorld()).moveTo(character, blocked)
+		}
+
+		assertEquals(596, failure.statusCode)
+		assertEquals(
+			listOf("my/Tellenn/action/move", "characters/Tellenn"),
+			requests.map { it.first },
+			"the move is refused, the character re-read once — no second attempt from the same position",
 		)
 	}
 
@@ -352,7 +476,7 @@ class MovementServiceTest {
 			"no content_type is sent when only a code is given",
 		)
 		val move = requests.single { it.first == "my/Cloud/action/move" }
-		assertEquals("""{"x":1,"y":0}""", move.third)
+		assertEquals("""{"x":1,"y":0,"map_id":400}""", move.third)
 	}
 
 	@Test
@@ -497,7 +621,7 @@ class MovementServiceTest {
 			requests.map { it.first },
 			"the route must be: walk, transition, walk, transition, walk",
 		)
-		assertEquals("""{"x":1,"y":0}""", requests[0].third, "first step walks to the nearest entrance")
+		assertEquals("""{"x":1,"y":0,"map_id":2}""", requests[0].third, "first step walks to the nearest entrance")
 	}
 
 	@Test
@@ -520,7 +644,7 @@ class MovementServiceTest {
 			requests.map { it.first },
 			"same-grid travel needs no transitions",
 		)
-		assertEquals("""{"x":4,"y":5}""", requests.single().third)
+		assertEquals("""{"x":4,"y":5,"map_id":271}""", requests.single().third)
 	}
 
 	@Test

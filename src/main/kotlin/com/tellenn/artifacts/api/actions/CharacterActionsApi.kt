@@ -29,7 +29,13 @@ class CharacterActionsApi(
 	timegates: CharacterTimegates,
 ) : ActionApiBase(http, timegates) {
 
-	/** Move the character to a tile (same map layer by default). */
+	/**
+	 * Move the character to a tile. The [mapId] pins the exact destination
+	 * map: without it the game resolves the coordinates against the
+	 * character's *live* layer, so a caller whose snapshot layer went stale
+	 * (manual play, another client) would target a tile it never chose —
+	 * possibly a blocked one (the game's 596).
+	 */
 	suspend fun move(character: String, x: Int, y: Int, mapId: Int? = null): MoveActionData =
 		act(character) {
 			http.post("my/$character/action/move", http.encode(MoveRequest(x, y, mapId)))
