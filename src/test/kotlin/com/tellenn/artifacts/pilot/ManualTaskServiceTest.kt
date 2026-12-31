@@ -328,19 +328,23 @@ class ManualTaskServiceTest {
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
 		val service = ManualTaskService(
 			gameApi = gameApi,
-			movement = movement,
-			bank = bank,
-			bankItems = BankItemActionService(gameApi, bank, movement),
-			production = ProductionService(
-				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
+			fieldOrders = ManualFieldOrders(
+				gameApi, movement, bank,
+				ProductionService(movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi)),
+				materialCrafter,
+				taskGear,
+				RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
+				GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
+				MaterialCostEstimator(gameApi),
+				pool,
 			),
-			materialCrafter = materialCrafter,
-			taskGear = taskGear,
-			roaming = RoamingCombatService(
-				gameApi, movement, CombatService(gameApi), bank, taskGear, world,
+			marketOrders = ManualMarketOrders(
+				MerchantService(gameApi, movement, bank),
+				movement,
+				bank,
+				BankItemActionService(gameApi, bank, movement),
 			),
-			merchant = MerchantService(gameApi, movement, bank),
-			groupUp = GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
+			exchangeOrders = ManualExchangeOrders(gameApi, movement, bank),
 			costs = MaterialCostEstimator(gameApi),
 			pool = pool,
 			interrupts = interrupts,

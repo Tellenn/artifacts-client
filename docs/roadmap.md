@@ -910,7 +910,11 @@ Landed: `command/GeAction` (the five actions), `command/ManualCommand` (the GE
 fields + validation), `command/CommandController`
 (`POST/GET /commands/grand-exchange`), `pilot/ManualTaskService` (the general
 manual lane since #12: GE, merchant, gather, fight, grind) and the JobEngine's
-Manual-first priority step.
+Manual-first priority step. Since the audit Phase 2b split, what an order
+*does* lives with its family — `pilot/ManualFieldOrders` (gather, fight,
+group-up, grind, craft), `pilot/ManualMarketOrders` (merchant buy/sell, bank
+use/destroy) and `pilot/ManualExchangeOrders` (the GE round trip) — while the
+lane keeps the queue, the reports and the routing.
 
 Decided: no retry policy (a failed task is reported and dropped), no
 submission-time pre-checks (a bad command is the caller's mistake, PEBKAC),

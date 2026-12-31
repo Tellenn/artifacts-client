@@ -7,35 +7,22 @@ import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.api.PassInterrupted
 import com.tellenn.artifacts.api.causeOf
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.api.model.map.MapContentType
-import com.tellenn.artifacts.api.model.monster.Monster
-import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
-import com.tellenn.artifacts.api.model.shared.SimpleItem
-import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.ManualCommand
 import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskReport
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
-import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.engine.ObjectiveKind
 import com.tellenn.artifacts.engine.ObjectiveTracker
 import com.tellenn.artifacts.engine.PassKind
 import com.tellenn.artifacts.engine.PassLane
 import com.tellenn.artifacts.engine.PassObjective
+import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
-import com.tellenn.artifacts.services.BankItemActionService
-import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MaterialCostEstimator
-import com.tellenn.artifacts.services.MaterialCrafter
-import com.tellenn.artifacts.services.MerchantService
-import com.tellenn.artifacts.services.MovementService
-import com.tellenn.artifacts.services.ProductionService
-import com.tellenn.artifacts.services.RoamingCombatService
-import com.tellenn.artifacts.services.TaskGearService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
@@ -47,12 +34,21 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Duration.Companion.nanoseconds
 import kotlin.time.Duration.Companion.seconds
 
+/** What one order run produced: its final detail, or a wait for the crew's materials. */
+data class ManualRunOutcome(val detail: String, val waiting: Boolean = false)
+
 /**
  * Manual orders (roadmap #12): the front-end's way to steer the crew instead of
- * only reading it, and the one queue every manual errand goes through (GE,
- * merchant buy/sell, gather, fight, grind). An order is queued for a crew
- * member, whose interrupt flag unwinds the running pass so the next one runs
- * the order at the Manual priority ([com.tellenn.artifacts.engine.JobEngine]).
+ * only reading it, and the one queue every manual errand goes through. An
+ * order is queued for a crew member, whose interrupt flag unwinds the running
+ * pass so the next one runs the order at the Manual priority
+ * ([com.tellenn.artifacts.engine.JobEngine]).
+ *
+ * The lane owns the **queue, the reports and the routing**; what an order
+ * actually does lives with its family (audit Phase 2b): the field orders
+ * ([ManualFieldOrders] — gather, fight, group-up, grind, craft), the town
+ * errands ([ManualMarketOrders] — merchant buy/sell, bank use/destroy) and
+ * the grand exchange ([ManualExchangeOrders]).
  *
  * Routing follows the roster's division of labour, unless the order names a
  * [ManualCommand.character] to override it:
@@ -75,16 +71,9 @@ import kotlin.time.Duration.Companion.seconds
 @Service
 class ManualTaskService(
 	private val gameApi: GameApi,
-	private val movement: MovementService,
-	private val bank: BankService,
-	private val bankItems: BankItemActionService,
-	private val production: ProductionService,
-	/** The one material-acquisition ladder a craft order runs (bank first, then the crew's pool). */
-	private val materialCrafter: MaterialCrafter,
-	private val taskGear: TaskGearService,
-	private val roaming: RoamingCombatService,
-	private val merchant: MerchantService,
-	private val groupUp: GroupUpService,
+	private val fieldOrders: ManualFieldOrders,
+	private val marketOrders: ManualMarketOrders,
+	private val exchangeOrders: ManualExchangeOrders,
 	private val costs: MaterialCostEstimator,
 	private val pool: WorkPool,
 	private val interrupts: InterruptFlag,
@@ -281,224 +270,22 @@ class ManualTaskService(
 	/** Orders still waiting for a runner — a live queue depth for the gauges (roadmap #20). */
 	fun pendingCount(): Int = synchronized(lock) { pending.size }
 
-	/** What one order run produced: its final detail, or a wait for the crew's materials. */
-	private data class RunOutcome(val detail: String, val waiting: Boolean = false)
-
 	/** Execute one order for [runner]; returns the report's summary or its wait. */
-	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): RunOutcome {
+	private suspend fun run(runner: String, order: ManualOrder, command: ManualCommand): ManualRunOutcome {
 		val character = gameApi.docs.characters.get(runner)
 		pool.lockedBy(runner)?.let { pool.release(it.id) } // an interrupted chunk is unclaimed, not orphaned
 		return when (order) {
-			ManualOrder.GATHER -> RunOutcome(gather(character, command))
-			ManualOrder.FIGHT -> RunOutcome(fight(character, command))
-			ManualOrder.GROUP_UP -> RunOutcome(assemble(character, command))
-			ManualOrder.GRIND -> RunOutcome(grind(character, command))
-			ManualOrder.CRAFT -> craft(character, command)
-			ManualOrder.MERCHANT_SELL -> RunOutcome(sell(character, command))
-			ManualOrder.MERCHANT_BUY -> RunOutcome(buy(character, command))
-			ManualOrder.GRAND_EXCHANGE -> RunOutcome(grandExchange(character, command))
-			ManualOrder.BANK_USE -> RunOutcome(bankItem(character, command, destroy = false))
-			ManualOrder.BANK_DESTROY -> RunOutcome(bankItem(character, command, destroy = true))
+			ManualOrder.GATHER -> ManualRunOutcome(fieldOrders.gather(character, command))
+			ManualOrder.FIGHT -> ManualRunOutcome(fieldOrders.fight(character, command))
+			ManualOrder.GROUP_UP -> ManualRunOutcome(fieldOrders.assemble(character, command))
+			ManualOrder.GRIND -> ManualRunOutcome(fieldOrders.grind(character, command))
+			ManualOrder.CRAFT -> fieldOrders.craft(character, command)
+			ManualOrder.MERCHANT_SELL -> ManualRunOutcome(marketOrders.sell(character, command))
+			ManualOrder.MERCHANT_BUY -> ManualRunOutcome(marketOrders.buy(character, command))
+			ManualOrder.GRAND_EXCHANGE -> ManualRunOutcome(exchangeOrders.grandExchange(character, command))
+			ManualOrder.BANK_USE -> ManualRunOutcome(marketOrders.bankItem(character, command, destroy = false))
+			ManualOrder.BANK_DESTROY -> ManualRunOutcome(marketOrders.bankItem(character, command, destroy = true))
 		}
-	}
-
-	/**
-	 * Craft the ordered item through the one acquisition ladder: banked
-	 * materials craft now; a producible shortfall is delegated to the shared
-	 * pool and the order waits for it (returning to the lane's back so the job
-	 * keeps running meanwhile). Only a craft that can never proceed fails.
-	 */
-	private suspend fun craft(character: Character, command: ManualCommand): RunOutcome {
-		val code = checkNotNull(command.code)
-		val quantity = command.quantity ?: 1
-		val before = bank.contents()[code] ?: 0
-		if (before >= quantity) return RunOutcome("already in bank: $before ×\"$code\"")
-		val crafted = materialCrafter.craft(character, code, quantity)
-		if (crafted != null) {
-			val gained = (bank.contents()[code] ?: 0) - before
-			return RunOutcome("crafted $gained ×\"$code\"")
-		}
-		val queued = pool.queue()
-			.filter { it.requester == character.name && it.goal == code }
-			.map { it.itemCode }
-			.distinct()
-		check(queued.isNotEmpty()) { "cannot acquire the materials for \"$code\" this pass" }
-		return RunOutcome("waiting for materials: ${queued.joinToString()}", waiting = true)
-	}
-
-	/** Gather the ordered item at its resource (one full bag when no quantity), then bank. */
-	private suspend fun gather(character: Character, command: ManualCommand): String {
-		val code = checkNotNull(command.code)
-		val resource = checkNotNull(costs.resourceDropping(code)) { "no resource gathers \"$code\"" }
-		var current = taskGear.equipWisdomGear(character)
-		val tile = movement.nearestTile(current, contentCode = resource.code)
-		val before = bank.contents()[code] ?: 0
-		current = if (command.quantity == null) {
-			production.work(current, tile)
-		} else {
-			val gathered = production.gather(current, tile, code, command.quantity)
-			bank.depositAll(movement.moveToNearestAvailableBank(gathered))
-		}
-		val gained = (bank.contents()[code] ?: 0) - before
-		log.info("{}: manual gather done: {} ×\"{}\" at \"{}\".", current.name, gained, code, resource.code)
-		return "gathered $gained ×\"$code\" at \"${resource.code}\""
-	}
-
-	/** One fight: a normal/elite monster solo, a boss as a group-up call, raid bosses refused. */
-	private suspend fun fight(character: Character, command: ManualCommand): String {
-		val monster = gameApi.docs.monsters.get(checkNotNull(command.monster))
-		return when (monster.type) {
-			MonsterType.BOSS -> postGroupUp(character, monster)
-
-			MonsterType.NORMAL, MonsterType.ELITE -> {
-				roaming.fightOnce(character, monster.code)
-				"fought \"${monster.code}\" once"
-			}
-
-			MonsterType.RAID_BOSS ->
-				error("\"${monster.code}\" is a raid boss — raid content belongs to the raid lane (#9)")
-		}
-	}
-
-	/** Assemble the crew on one boss: the explicit group-up order, no fight order involved. */
-	private suspend fun assemble(character: Character, command: ManualCommand): String =
-		postGroupUp(character, gameApi.docs.monsters.get(checkNotNull(command.monster)))
-
-	/** Post a group-up call for [boss] through the team gate and report it. */
-	private suspend fun postGroupUp(character: Character, boss: Monster): String {
-		check(boss.type == MonsterType.BOSS) {
-			"\"${boss.code}\" is not a boss (type ${boss.type.name.lowercase()}) — group-up is boss content"
-		}
-		check(groupUp.requestBoss(boss.code, character)) {
-			"no group-up posted for \"${boss.code}\": a call is already live, no boss tile is " +
-				"reachable, or the team simulation is below its win gate"
-		}
-		return "group-up call posted for boss \"${boss.code}\""
-	}
-
-	/** Grind a named drop from one specific monster until the quantity is banked. */
-	private suspend fun grind(character: Character, command: ManualCommand): String {
-		val code = checkNotNull(command.code)
-		val monster = checkNotNull(command.monster)
-		val before = bank.contents()[code] ?: 0
-		roaming.grindMonster(character, monster, code, checkNotNull(command.quantity))
-		val gained = (bank.contents()[code] ?: 0) - before
-		return "grinded $gained ×\"$code\" from \"$monster\""
-	}
-
-	/** Sell the ordered quantity to the merchant, banking the proceeds. */
-	private suspend fun sell(character: Character, command: ManualCommand): String {
-		val npc = checkNotNull(command.npc)
-		return merchant.sellErrand(character, npc, checkNotNull(command.code), checkNotNull(command.quantity))
-			?: error("the merchant \"$npc\" has no reachable tile right now")
-	}
-
-	/** One merchant purchase: resolve the listing, bank first, then buy and bank the purchase. */
-	private suspend fun buy(character: Character, command: ManualCommand): String {
-		val npc = checkNotNull(command.npc)
-		val code = checkNotNull(command.code)
-		val quantity = checkNotNull(command.quantity)
-		val offer = merchant.offer(npc, code)
-			?: error("no listing: \"$code\" is not sold by \"$npc\"")
-		log.info("{} runs the manual merchant purchase: {}", character.name, command)
-		var current = movement.moveToNearestAvailableBank(character)
-		current = bank.depositAll(current)
-		merchant.buy(current, offer, quantity)
-			?: error("the merchant \"$npc\" has no reachable tile right now")
-		return "bought $quantity ×\"$code\" from \"$npc\" for ${offer.total(quantity)} ${offer.currency}"
-	}
-
-	/**
-	 * One manual GE action: fresh character, bank everything, withdraw what the
-	 * action needs (gold for buys, items for sells), travel to an exchange,
-	 * run it, bank the proceeds.
-	 */
-	private suspend fun grandExchange(character: Character, command: ManualCommand): String {
-		log.info("{} runs the manual GE task: {}", character.name, command)
-		var current = movement.moveToNearestAvailableBank(character)
-		current = bank.depositAll(current)
-		current = prepare(current, command)
-		current = movement.moveToNearest(current, MapContentType.GRAND_EXCHANGE)
-		val (after, detail) = execute(current, command)
-		current = movement.moveToNearestAvailableBank(after)
-		bank.depositAll(current)
-		log.info("{}: manual GE task done: {}", current.name, detail)
-		return detail
-	}
-
-	/**
-	 * Withdraw what the action needs, the character being freshly banked:
-	 * the order's gold for buys, the sold items for sells. What the bank
-	 * cannot give is the game's refusal to raise (no pre-check, #10).
-	 */
-	private suspend fun prepare(character: Character, command: ManualCommand): Character {
-		val action = checkNotNull(command.action)
-		val quantity = command.quantity ?: 0
-		return when (action) {
-			GeAction.BUY -> {
-				val order = gameApi.docs.grandExchange.getOrder(checkNotNull(command.orderId))
-				bank.withdrawGold(character, order.price * quantity)
-			}
-
-			GeAction.FILL -> {
-				val order = gameApi.docs.grandExchange.getOrder(checkNotNull(command.orderId))
-				bank.withdraw(character, listOf(SimpleItem(code = order.code, quantity = quantity)))
-			}
-
-			GeAction.CREATE_BUY -> bank.withdrawGold(character, checkNotNull(command.price) * quantity)
-
-			GeAction.CREATE_SELL ->
-				bank.withdraw(character, listOf(SimpleItem(code = checkNotNull(command.code), quantity = quantity)))
-
-			GeAction.CANCEL -> character
-		}
-	}
-
-	/** Run the GE action; returns the post-action character and the transaction summary. */
-	private suspend fun execute(character: Character, command: ManualCommand): Pair<Character, String> {
-		val name = character.name
-		val ge = gameApi.actions.grandExchange
-		return when (checkNotNull(command.action)) {
-			GeAction.BUY -> ge.buy(name, checkNotNull(command.orderId), checkNotNull(command.quantity)).let {
-				it.character to "bought ${it.order.quantity} ×\"${it.order.code}\" for ${it.order.totalPrice} gold"
-			}
-
-			GeAction.FILL -> ge.fill(name, checkNotNull(command.orderId), checkNotNull(command.quantity)).let {
-				it.character to "sold ${it.order.quantity} ×\"${it.order.code}\" for ${it.order.totalPrice} gold"
-			}
-
-			GeAction.CREATE_BUY ->
-				ge.createBuyOrder(name, checkNotNull(command.code), checkNotNull(command.quantity), checkNotNull(command.price)).let {
-					it.character to
-						"buy order ${it.order.id}: ${it.order.quantity} ×\"${it.order.code}\" at ${it.order.price} gold/unit"
-				}
-
-			GeAction.CREATE_SELL ->
-				ge.createSellOrder(name, checkNotNull(command.code), checkNotNull(command.quantity), checkNotNull(command.price)).let {
-					it.character to
-						"sell order ${it.order.id}: ${it.order.quantity} ×\"${it.order.code}\" at ${it.order.price} gold/unit"
-				}
-
-			GeAction.CANCEL -> ge.cancel(name, checkNotNull(command.orderId)).let {
-				it.character to "cancelled order ${it.order.id}"
-			}
-		}
-	}
-
-	/**
-	 * Withdraw the ordered units at the bank, then destroy or use them there.
-	 * The service owns the round trip and the recovery; the order only reports
-	 * its summary.
-	 */
-	private suspend fun bankItem(character: Character, command: ManualCommand, destroy: Boolean): String {
-		val code = checkNotNull(command.code)
-		val quantity = checkNotNull(command.quantity)
-		val errand = if (destroy) {
-			bankItems.destroy(character, code, quantity)
-		} else {
-			bankItems.use(character, code, quantity)
-		}
-		return errand.summary
 	}
 
 	/**

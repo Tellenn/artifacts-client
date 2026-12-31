@@ -210,17 +210,23 @@ class GrandExchangeOrderTest {
 		val taskGear = TaskGearService(gameApi, movement, bank, EquipmentService(gameApi))
 		val service = ManualTaskService(
 			gameApi = gameApi,
-			movement = movement,
-			bank = bank,
-			bankItems = BankItemActionService(gameApi, bank, movement),
-			production = ProductionService(
-				movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi),
+			fieldOrders = ManualFieldOrders(
+				gameApi, movement, bank,
+				ProductionService(movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi)),
+				MaterialCrafter { character, _, _ -> character },
+				taskGear,
+				RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
+				GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
+				MaterialCostEstimator(gameApi),
+				pool,
 			),
-			materialCrafter = MaterialCrafter { character, _, _ -> character },
-			taskGear = taskGear,
-			roaming = RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
-			merchant = MerchantService(gameApi, movement, bank),
-			groupUp = GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
+			marketOrders = ManualMarketOrders(
+				MerchantService(gameApi, movement, bank),
+				movement,
+				bank,
+				BankItemActionService(gameApi, bank, movement),
+			),
+			exchangeOrders = ManualExchangeOrders(gameApi, movement, bank),
 			costs = MaterialCostEstimator(gameApi),
 			pool = pool,
 			interrupts = interrupts,
