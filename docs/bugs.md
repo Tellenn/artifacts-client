@@ -6,6 +6,69 @@ caught it. Entry format: symptom, root cause, fix, regression test. Entries
 marked **OPEN** are captured (the API error log, `api_errors`) but not fixed
 yet.
 
+## 2026-12-31 — A frozen snapshot spun "already at the destination" and "monster not found" for days
+
+- **Symptom:** `api_errors` holds **34 × 490 "The character is already at
+  the destination."** on `my/Cloud/action/move` since 2026-12-11 — every
+  body `{"x":4,"y":1}`, the bank tile of map 334 (one Dec 22 move targeted
+  the `flying_snake` tile instead) — and **252 × 598 "Monster not found on
+  this map."** on `my/Cloud/action/fight` since 2026-12-10, nearly all
+  Cloud (the fighter: the only lane that banks mid-pass then re-fights on
+  a specific tile). The 598s come in bursts of exactly 4 fights within
+  ~2 s, repeating every ~30 min: Dec 26-27 alone logged 120 fights + 16
+  moves in 48 h with no successful action in between (the interleaved
+  food withdrawals failed too). The Dec 22 cross-layer 595 and the Dec 30
+  stale-layer 596 fixed two other faces of the same drift; these two
+  refusals kept failing every pass because no path ever re-read the
+  character.
+- **Root cause:** one frozen snapshot, two refusals that never heal it.
+  The snapshot store only refreshes on **successful** action responses —
+  a refused one updates nothing — and `CharactersApi.get` serves the
+  cached state without ever re-fetching, so once Cloud's real position
+  drifted from it (manual play, a group-up's gear trip parking him at the
+  bank while his task pass held "on the monster tile"), every pass
+  re-planned from the same lie:
+  1. a move to a tile he already stood on (`moveTo`'s already-there
+     check compares the **snapshot**) answered 490 — the game's own
+     position report, the purest drift signal there is — which
+     `reroutedOnDrift` did not know (`MOVE_DRIFT_REFUSALS` was
+     {595, 596}), so it failed the pass and refreshed nothing;
+  2. a fight on the tile the snapshot claimed answered 598 (the fight
+     action carries no monster code — the game fights whatever lives on
+     the character's **real** map), and the despawn recovery re-walked
+     through `moveToNearest`, a no-op on the same stale state, up to
+     `MAX_MONSTER_MISSES` (3) + the final throw: the observed bursts of
+     four, then a 10-minute retry reading the same frozen snapshot.
+- **Fix:** the refusals are now treated as the position oracle they are,
+  at three seams.
+  1. `MovementService.reroutedOnDrift` covers **490**: the live re-read
+     (which also repairs the store) ends the move when it confirms the
+     character stands on the destination; a 490 the re-read contradicts
+     re-plans once like 595/596, and one confirmed without drift still
+     fails loudly.
+  2. `CombatService.fightAt(character, standing)` — the fight seam now
+     used by the task cycle, the roam grind (`grindAt`, `fightOnce`) and
+     the event lane — answers a 598 with one live re-read: a position
+     that drifted is re-walked to the tile and the fight retried; a 598
+     confirmed from the tile itself propagates as the genuine despawn the
+     task cycle already handles (bounded re-walks) and the grind lane's
+     chunk backoff expects. The gathering twin (598 "Resource not found
+     on this map") keeps no seam of its own — the TTL below is what
+     breaks its freeze.
+  3. `CharacterSnapshots.get(name, maxAge)` — the store stamps every
+     snapshot, and `CharactersApi.get` re-fetches one older than ten
+     minutes. Healthy passes never pay it (their actions keep the store
+     seconds-fresh); the frozen state cannot outlive one TTL window.
+- **Regression tests:** `MovementServiceTest` "a move refused because
+  the character already stands at the destination returns the live
+  position" (the mock now mirrors the game's 490 rule); `CombatServiceTest`
+  "a fight refused because the snapshot went stale re-reads the
+  character, re-walks and refights" and "a fight the live read confirms
+  from the tile is a genuine despawn and propagates";
+  `CharacterSnapshotStoreTest` "a snapshot past its maximum age reads as
+  stale while the state is kept"; the two `fightTask` scenarios re-pinned
+  to the `fightAt` seam.
+
 ## 2026-12-30 — A same-layer move without a map id landed on a blocked tile of the live layer (596)
 
 - **Symptom:** `api_errors` holds two identical failures — Dec 28 09:14 and

@@ -204,7 +204,7 @@ class MerchantOrderTest {
 				ProductionService(movement, GatheringService(gameApi), bank, BankErrand(movement, bank), CraftService(gameApi), RecyclingService(gameApi)),
 				MaterialCrafter { character, _, _ -> character },
 				taskGear,
-				RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world, BankErrand(movement, bank)),
+				RoamingCombatService(gameApi, movement, CombatService(gameApi, movement), bank, taskGear, world, BankErrand(movement, bank)),
 				GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
 				MaterialCostEstimator(gameApi),
 				pool,

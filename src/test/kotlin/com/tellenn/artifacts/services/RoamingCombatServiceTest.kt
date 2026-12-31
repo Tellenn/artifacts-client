@@ -242,7 +242,7 @@ class RoamingCombatServiceTest {
 		val service = RoamingCombatService(
 			gameApi,
 			movement,
-			CombatService(gameApi),
+			CombatService(gameApi, movement),
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			FakeWorldGraph(WorldGraph(tiles + bank, (tiles + bank).associate { it.mapId to 0 })),

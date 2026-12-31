@@ -189,7 +189,7 @@ class TaskGearServiceTest {
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
 		val bankService = BankService(gameApi, PassthroughBankState(gameApi))
-		val service = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi), CombatService(gameApi))
+		val service = TaskGearService(gameApi, movement, bankService, EquipmentService(gameApi), CombatService(gameApi, movement))
 		return service to requests
 	}
 

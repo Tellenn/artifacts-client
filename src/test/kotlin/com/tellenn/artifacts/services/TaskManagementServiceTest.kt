@@ -358,7 +358,7 @@ class TaskManagementServiceTest {
 			gameApi,
 			movement,
 			TaskService(gameApi),
-			CombatService(gameApi),
+			CombatService(gameApi, movement),
 			taskGear,
 			ConsumableStockService(bankService, movement, ConsumableCatalog.Empty, MaterialCostEstimator(gameApi), emptyWorld(), CraftService(gameApi)),
 			bankService,
@@ -596,14 +596,15 @@ class TaskManagementServiceTest {
 		val progressed = atMonster.copy(taskProgress = 1)
 		val done = progressed.copy(taskProgress = 2)
 
-		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		doReturn(monsterTile).`when`(movement).nearestTile(atStart, null, "chicken")
+		doReturn(atMonster).`when`(movement).moveTo(atStart, monsterTile)
 		// The scripted fighter is always healthy: recovery is the identity.
 		doAnswer { it.getArgument<Character>(0) }.`when`(combat).restIfWounded(anyValue())
 		doThrow(GameApiException(598, GameError(598, "Monster not found on this map.")))
 			.doReturn(progressed)
-			.`when`(combat).fight(atMonster)
+			.`when`(combat).fightAt(atMonster, monsterTile)
 		doReturn(progressed).`when`(movement).moveToNearest(atMonster, "chicken")
-		doReturn(done).`when`(combat).fight(progressed)
+		doReturn(done).`when`(combat).fightAt(progressed, monsterTile)
 
 		assertEquals(done, service.fightTask(atStart))
 	}
@@ -632,7 +633,8 @@ class TaskManagementServiceTest {
 		val progressed = backAtMonster.copy(taskProgress = 1)
 		val done = progressed.copy(taskProgress = 2)
 
-		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		doReturn(monsterTile).`when`(movement).nearestTile(atStart, null, "chicken")
+		doReturn(atMonster).`when`(movement).moveTo(atStart, monsterTile)
 		// The scripted fighter is always healthy: recovery is the identity.
 		doAnswer { it.getArgument<Character>(0) }.`when`(combat).restIfWounded(anyValue())
 		doReturn(atBank).`when`(movement).moveToNearestAvailableBank(atMonster)
@@ -640,9 +642,9 @@ class TaskManagementServiceTest {
 		doReturn(backAtMonster).`when`(movement).moveToNearest(emptiedAtBank, "chicken")
 		// The live symptom: the game refuses a fight on a full bag.
 		doThrow(GameApiException(497, GameError(497, "The character's inventory is full.")))
-			.`when`(combat).fight(atMonster)
-		doReturn(progressed).`when`(combat).fight(backAtMonster)
-		doReturn(done).`when`(combat).fight(progressed)
+			.`when`(combat).fightAt(atMonster, monsterTile)
+		doReturn(progressed).`when`(combat).fightAt(backAtMonster, monsterTile)
+		doReturn(done).`when`(combat).fightAt(progressed, monsterTile)
 
 		assertEquals(done, service.fightTask(atStart))
 	}

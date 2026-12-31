@@ -212,20 +212,26 @@ class TaskManagementService(
 	 * max (a lost
 	 * fight leaves the character wounded, so the next iteration rests).
 	 *
-	 * A [MONSTER_NOT_FOUND] fight (the monster despawned between the walk and
-	 * the fight) re-walks to the nearest tile hosting the task monster and
-	 * retries, up to [MAX_MONSTER_MISSES] times, instead of failing the pass
-	 * and idling for the whole retry delay.
+	 * Fights go through [CombatService.fightAt], which first recovers a 598
+	 * as snapshot drift (re-read live, re-walk, retry once): the pass's
+	 * snapshot can claim the monster tile while the character really stands
+	 * at the bank, and the old recovery's no-op re-walk would spin four
+	 * refusals into a failed pass, every pass, forever. What still surfaces
+	 * here is a 598 confirmed from the tile itself — the monster really
+	 * despawned — which re-walks to the nearest tile hosting the task
+	 * monster and retries, up to [MAX_MONSTER_MISSES] times, instead of
+	 * failing the pass and idling for the whole retry delay.
 	 */
 	internal suspend fun fightTask(character: Character, maxFights: Int = Int.MAX_VALUE): Character {
-		var current = movement.moveToNearest(character, contentCode = character.task)
+		val tile = movement.nearestTile(character, contentCode = character.task)
+		var current = movement.moveTo(character, tile)
 		var misses = 0
 		var fights = 0
 		while (current.taskProgress < current.taskTotal && fights < maxFights) {
 			current = combat.restIfWounded(current)
 			current = unloadIfNearFull(current)
 			current = try {
-				combat.fight(current)
+				combat.fightAt(current, tile)
 			} catch (failure: GameApiException) {
 				if (failure.error?.code != MONSTER_NOT_FOUND || ++misses > MAX_MONSTER_MISSES) throw failure
 				log.info("{}: the task monster is no longer on this tile — walking back to it.", current.name)

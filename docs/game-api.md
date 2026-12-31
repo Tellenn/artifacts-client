@@ -48,6 +48,17 @@ quote the upstream page rather than paraphrasing it loosely.
   coordinates against the character's **current** layer — a client whose snapshot
   layer is stale silently targets a different tile (possibly a blocked one: 596).
   Our client always sends `map_id`.
+- **Refusals are the game's position oracle** (verified against the live spec,
+  2026-12-31): `490` "The character is already at the destination." on a move,
+  `595`/`596` on a planned route, and `598` "Monster not found on this map." on
+  `POST /my/{name}/action/fight` (which carries no monster code — the game
+  fights whatever lives on the character's real map) all mean the client's
+  snapshot drifted from the live character (manual play, another lane). The
+  client answers each with one live re-read (`characters/{name}`, which also
+  repairs the shared snapshot store) and re-plans from the truth; a refusal
+  confirmed by that re-read fails loudly instead. Pass reads additionally
+  refuse to trust a snapshot older than ten minutes without a re-fetch (see
+  `CharacterSnapshots.get`).
 - Our current rate limits are visible via `GET /my/rates`.
 - **Rate limits** are per IP, in shared buckets (`account`, `data`, `action`,
   `simulation`; `assistant` daily for members). A `429 Too Many Requests` means

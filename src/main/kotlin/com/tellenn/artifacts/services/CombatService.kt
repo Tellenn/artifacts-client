@@ -4,6 +4,7 @@ import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.combat.FightActionData
+import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -47,6 +48,8 @@ fun planFood(units: List<FoodUnit>, missing: Int): List<FoodUnit> {
 @Service
 class CombatService(
 	private val gameApi: GameApi,
+	/** Re-walking to the fought tile when a 598 proves the snapshot drifted ([fightAt]). */
+	private val movement: MovementService,
 	private val catalog: ConsumableCatalog = ConsumableCatalog.Empty,
 	private val metrics: ArtifactsClientMetrics = ArtifactsClientMetrics.NONE,
 ) {
@@ -62,6 +65,28 @@ class CombatService(
 		val result = gameApi.actions.characters.fight(character.name)
 		metrics.combatFight(result.fight.result.name.lowercase(), "solo")
 		return result.characters.first { it.name == character.name }
+	}
+
+	/**
+	 * One fight against the monster hosted on the tile the caller walked the
+	 * character to ([standing]), recovering once from snapshot drift: a 598
+	 * "Monster not found on this map" first means the character's real
+	 * position is not the snapshot's (manual play, another lane parked it
+	 * elsewhere — the fight action carries no monster code, the game fights
+	 * whatever lives where the character actually stands). The character is
+	 * re-read live — refreshing the shared snapshot store — re-walked to
+	 * [standing], and the fight retried. A 598 the live read confirms from
+	 * the same position is a genuine despawn and propagates for the
+	 * caller's own handling (the task cycle re-walks to another tile,
+	 * bounded; the grind lane gives the chunk back).
+	 */
+	suspend fun fightAt(character: Character, standing: GameMap): Character = try {
+		fight(character)
+	} catch (refused: GameApiException) {
+		if (refused.statusCode != MONSTER_NOT_FOUND) throw refused
+		val live = gameApi.docs.characters.refresh(character.name)
+		if (live.mapId == character.mapId && live.x == character.x && live.y == character.y) throw refused
+		fight(movement.moveTo(live, standing))
 	}
 
 	/**
@@ -156,3 +181,6 @@ class CombatService(
 
 /** The game's "conditions not met" status: the item's use conditions refuse it. */
 private const val CONDITIONS_NOT_MET = 496
+
+/** The game's "Monster not found on this map" status: the character's real map hosts no monster. */
+private const val MONSTER_NOT_FOUND = 598

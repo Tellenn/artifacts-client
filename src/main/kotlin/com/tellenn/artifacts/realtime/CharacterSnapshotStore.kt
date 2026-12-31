@@ -10,6 +10,9 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -22,13 +25,31 @@ import java.util.concurrent.CopyOnWriteArrayList
  * holds, so a missed update can never leave it inconsistent.
  */
 @Service
-class CharacterSnapshotStore(private val json: Json = GameApiHttp.DEFAULT_JSON) : CharacterSnapshots {
+class CharacterSnapshotStore(
+	private val json: Json = GameApiHttp.DEFAULT_JSON,
+	/** The shared server timeline — the snapshot ages answer on it. */
+	private val clock: Clock = Clock.systemUTC(),
+) : CharacterSnapshots {
 
 	private val snapshots = ConcurrentHashMap<String, Character>()
+	private val updatedAt = ConcurrentHashMap<String, Instant>()
 	private val observers = CopyOnWriteArrayList<(Character) -> Unit>()
 
 	/** The last snapshot of [name], or null before anything was seen. */
 	override fun get(name: String): Character? = snapshots[name]
+
+	/**
+	 * The last snapshot of [name] only while it is at most [maxAge] old:
+	 * a snapshot held past that age was not refreshed by any successful
+	 * action, and the character may have moved outside this client — the
+	 * caller re-fetches (and [put] repairs the store). The stale state
+	 * stays available to [get] and the observers.
+	 */
+	override fun get(name: String, maxAge: Duration): Character? {
+		val known = snapshots[name] ?: return null
+		val stamped = updatedAt[name] ?: return known
+		return if (Duration.between(stamped, clock.instant()) <= maxAge) known else null
+	}
 
 	/** Every known snapshot, by character name. */
 	fun all(): Map<String, Character> = snapshots.toMap()
@@ -36,6 +57,7 @@ class CharacterSnapshotStore(private val json: Json = GameApiHttp.DEFAULT_JSON) 
 	/** Replaces [character]'s snapshot and hands the full new state to every observer. */
 	override fun put(character: Character) {
 		snapshots[character.name] = character
+		updatedAt[character.name] = clock.instant()
 		observers.forEach { observer -> observer(character) }
 	}
 

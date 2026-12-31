@@ -111,7 +111,10 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
   attempted. Non-monsters
   tasks and unwinnable draws are canceled (1 tasks coin) and redrawn, at
   most 3 draws per pass (the last is kept if none is fightable); then fight
-  until the task is done, **resting first whenever HP falls below 55%** of
+  until the task is done — a 598 "Monster not found" is drift-first: the
+  character is re-read live and re-walked to the tile before a real
+  despawn is assumed (`CombatService.fightAt`, the crew's one fight
+  seam) — **resting first whenever HP falls below 55%** of
   max; complete the task at the master, bank everything. Cloud then runs
   the task-coin doctrine (`TaskExchangeService`, the owner's call 2026-12):
   coins are **never spent at a merchant** — with 16+ banked (6 for the

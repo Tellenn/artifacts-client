@@ -73,10 +73,11 @@ class TaskGearService(
 	private val bank: BankService,
 	private val equipment: EquipmentService,
 	/**
-	 * Healing before a swap. Defaulted over the shared [gameApi] so manual
-	 * constructions stay as they are; Spring injects the real bean.
+	 * Healing before a swap. Defaulted over the shared [gameApi] and
+	 * [movement] so manual constructions stay as they are; Spring injects
+	 * the real bean.
 	 */
-	private val combat: CombatService = CombatService(gameApi),
+	private val combat: CombatService = CombatService(gameApi, movement),
 	/** The local fight oracle. Defaulted over the shared [gameApi] so manual constructions stay as they are; Spring injects the real bean. */
 	private val simulator: BattleSimulator = BattleSimulator(gameApi),
 ) {

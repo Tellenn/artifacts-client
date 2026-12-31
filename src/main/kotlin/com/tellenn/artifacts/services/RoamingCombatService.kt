@@ -145,7 +145,7 @@ class RoamingCombatService(
 		}
 		current = movement.travelTo(current, target)
 		current = combat.restIfWounded(current)
-		current = combat.fight(current)
+		current = combat.fightAt(current, target)
 		current = movement.moveToNearestAvailableBank(current)
 		return bank.depositAll(current)
 	}
@@ -172,7 +172,7 @@ class RoamingCombatService(
 		while (banked + carried(current, itemCode) < quantity) {
 			if (!InventoryFill.isNearFull(current)) {
 				current = combat.restIfWounded(current)
-				current = combat.fight(current)
+				current = combat.fightAt(current, target)
 				onProgress(current)
 				continue
 			}

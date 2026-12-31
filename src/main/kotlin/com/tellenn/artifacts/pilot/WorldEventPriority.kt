@@ -231,7 +231,7 @@ class WorldEventPriority(
 				val armed = gear.equipFightGear(there, task.monster.code)
 				val poised = if (armed.hp < armed.maxHp * WOUNDED_RATIO) combat.recover(armed) else armed
 				log.info("{} fights the \"{}\" event monster \"{}\".", name, task.event.code, task.monster.code)
-				combat.fight(poised)
+				combat.fightAt(poised, tile)
 			}
 
 			is EventTask.Trade -> {

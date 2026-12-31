@@ -11,13 +11,26 @@ import kotlinx.serialization.json.add
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.time.Clock
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class CharacterSnapshotStoreTest {
 
 	private val json = GameApiHttp.DEFAULT_JSON
+
+	/** A clock the test steps by hand — snapshot ages must never race real time. */
+	private class SteppedClock(var now: Instant) : Clock() {
+		override fun getZone(): ZoneId = ZoneOffset.UTC
+		override fun withZone(zone: ZoneId): Clock = this
+		override fun instant(): Instant = now
+	}
 
 	private fun accountLog(content: JsonObject) = GameLog(
 		character = "Kepo",
@@ -119,5 +132,27 @@ class CharacterSnapshotStoreTest {
 		store.onAction("""{"data":{"character":{"name":"Renoir"}}}""")
 
 		assertTrue(store.all().isEmpty())
+	}
+
+	@Test
+	fun `a snapshot past its maximum age reads as stale while the state is kept`() {
+		// The frozen-pass cure: a snapshot no successful action has refreshed
+		// past the asked maximum age answers null, so a read about to act
+		// re-fetches and repairs the store — while the plain read and the
+		// observers keep the last known state (a freshness answer must
+		// never lose data). Healthy passes never hit it: their actions
+		// keep the store seconds-fresh, under any sane maximum.
+		val clock = SteppedClock(Instant.parse("2026-12-31T00:00:00Z"))
+		val store = CharacterSnapshotStore(json, clock)
+		val character = sampleCharacter("Cloud", x = 4, y = 1)
+		store.put(character)
+
+		assertEquals(character, store.get("Cloud", Duration.ofMinutes(10)), "fresh: the snapshot answers")
+		assertEquals(character, store.get("Cloud"), "the plain read is unchanged")
+
+		clock.now = Instant.parse("2026-12-31T00:11:00Z")
+
+		assertNull(store.get("Cloud", Duration.ofMinutes(10)), "past its age: the caller must re-fetch")
+		assertEquals(character, store.get("Cloud"), "the stale state is kept for the other readers")
 	}
 }

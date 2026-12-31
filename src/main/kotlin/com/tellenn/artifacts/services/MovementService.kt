@@ -66,7 +66,7 @@ class NoContentTilesException(
  * position it was planned from — same-layer or not, wrong grids are
  * unreachable by construction. A snapshot that went stale (the character
  * moved outside this client) breaks exactly that assumption, so every
- * move pins its destination map id and a 595/596 refusal re-reads the
+ * move pins its destination map id and a 490/595/596 refusal re-reads the
  * character and re-plans once (see [reroutedOnDrift]).
  */
 @Service
@@ -142,7 +142,7 @@ class MovementService(
 	 * refused with 595 "No path available to the destination map". A tile the
 	 * world graph does not know cannot be planned and is left to the game.
 	 *
-	 * A move the game still refuses with 595/596 means the character's real
+	 * A move the game still refuses with 490/595/596 means the character's real
 	 * position drifted from the given snapshot (manual play, another
 	 * client): it is re-read live and the route re-planned once (see
 	 * [reroutedOnDrift]).
@@ -217,10 +217,11 @@ class MovementService(
 	 * chain of walks and transitions across disconnected grids. Returns the
 	 * character's post-travel data.
 	 *
-	 * A move the game refuses with 595/596 means the character's real
+	 * A move the game refuses with 490/595/596 means the character's real
 	 * position drifted from the given snapshot (manual play, another
 	 * client): it is re-read live and the route re-planned once (see
-	 * [reroutedOnDrift]).
+	 * [reroutedOnDrift]). A 490 ends the move outright — the game just
+	 * answered with the destination as the character's real position.
 	 *
 	 * A carried teleport potion that strictly saves time is drunk first (see
 	 * [bestTeleport]); the rest of the way is walked on foot.
@@ -236,14 +237,16 @@ class MovementService(
 
 	/**
 	 * Run one on-foot [route] from [character], recovering once from a
-	 * position drift: a move the game refuses with 595 (no path) or 596
-	 * (map blocked) despite a plan that looked sane means the character
-	 * actually stands elsewhere than the caller's snapshot says. The
-	 * character is re-read live — refreshing the shared snapshot store —
-	 * and the route re-planned from where it really is; a refusal from a
-	 * position that did not drift, or a second refusal after the re-plan,
-	 * fails loudly: the destination is genuinely unreachable, not drifted
-	 * to.
+	 * position drift: a move the game refuses with 490 (already at the
+	 * destination), 595 (no path) or 596 (map blocked) despite a plan that
+	 * looked sane means the character actually stands elsewhere than the
+	 * caller's snapshot says. The character is re-read live — refreshing the
+	 * shared snapshot store — and the route re-planned from where it really
+	 * is. A 490 is even kinder: the game answered with the destination
+	 * itself, so when the live read confirms the character stands there the
+	 * move ends on that live state, repaired. A refusal from a position
+	 * that did not drift, or a second refusal after the re-plan, fails
+	 * loudly: the destination is genuinely unreachable, not drifted to.
 	 */
 	private suspend fun reroutedOnDrift(
 		character: Character,
@@ -254,6 +257,15 @@ class MovementService(
 	} catch (refused: GameApiException) {
 		if (refused.statusCode !in MOVE_DRIFT_REFUSALS) throw refused
 		val live = gameApi.docs.characters.refresh(character.name)
+		// "Already at the destination": the game answered with the
+		// character's real position — it stands on the tile it was told to
+		// walk to. The snapshot was stale; the live read proves it and
+		// repairs the store, and the move ends on the live state.
+		if (refused.statusCode == ALREADY_THERE &&
+			live.mapId == tile.mapId && live.x == tile.x && live.y == tile.y
+		) {
+			return live
+		}
 		if (live.mapId == character.mapId && live.x == character.x && live.y == character.y) throw refused
 		route(live)
 	}
@@ -498,11 +510,21 @@ private const val NO_PATH = 595
 private const val MAP_BLOCKED = 596
 
 /**
- * Move refusals that mean the character's real position drifted from the
- * caller's snapshot: the plan was sane for where we thought it stood, and the
- * game contradicts it for where it actually stands.
+ * The game's "the character is already at the destination" status: the
+ * character's real position answers the very move it was asked to make —
+ * the purest drift signal there is, and the cheapest to recover from (the
+ * character is where it was told to go).
  */
-private val MOVE_DRIFT_REFUSALS = setOf(NO_PATH, MAP_BLOCKED)
+private const val ALREADY_THERE = 490
+
+/**
+ * Move refusals that mean the character's real position drifted from the
+ * caller's snapshot: the plan was sane for where we thought it stood, and
+ * the game contradicts it for where it actually stands. The 490 half is
+ * answered with the destination itself, so its recovery ends the move on
+ * the live read instead of re-planning (see reroutedOnDrift).
+ */
+private val MOVE_DRIFT_REFUSALS = setOf(NO_PATH, MAP_BLOCKED, ALREADY_THERE)
 
 /** The game's movement cooldown: 5 seconds per map travelled (one cell or one transition). */
 private const val SECONDS_PER_MAP = 5

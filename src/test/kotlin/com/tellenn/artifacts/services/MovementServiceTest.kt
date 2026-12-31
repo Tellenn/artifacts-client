@@ -187,10 +187,17 @@ class MovementServiceTest {
 					val fromGrid = grids[state.mapId]?.takeIf { it >= 0 }
 					val toGrid = grids[destination.mapId]?.takeIf { it >= 0 }
 					when {
-						// The game's own refusal rules, mirrored: a blocked
-						// destination is 596, and a destination in another
-						// walkable grid than where the character really stands
-						// is 595 — a move is A*-pathed within one grid.
+						// The game's own refusal rules, mirrored: a destination
+						// the character really stands on already is 490, a
+						// blocked destination is 596, and a destination in
+						// another walkable grid than where the character
+						// really stands is 595 — a move is A*-pathed within
+						// one grid.
+						destination.mapId == state.mapId && destination.x == state.x && destination.y == state.y -> respond(
+							"""{"error":{"code":490,"message":"The character is already at the destination."}}""",
+							HttpStatusCode(490, "The character is already at the destination."),
+						)
+
 						destination.access.type == MapAccessType.BLOCKED -> respond(
 							"""{"error":{"code":596,"message":"The map is blocked and cannot be accessed."}}""",
 							HttpStatusCode(596, "The map is blocked and cannot be accessed."),
@@ -402,6 +409,32 @@ class MovementServiceTest {
 			requests.map { it.first },
 			"the move is refused, the character re-read once — no second attempt from the same position",
 		)
+	}
+
+	@Test
+	fun `a move refused because the character already stands at the destination returns the live position`() = runTest {
+		// The live 490: the snapshot says Cloud still stands on the task
+		// monster's tile while he was really parked at the bank (manual
+		// play, another lane's gear trip) — the very move the pass re-issues
+		// is answered with "already at the destination", the game's own
+		// position report. The live re-read proves the drift and repairs
+		// the store; the move ends on the live state, no second attempt.
+		val snapshot = sampleCharacter(name = "Cloud", x = 2, y = 0, mapId = 277)
+		val bank = tile(x = 4, y = 1, mapId = 334)
+		val live = sampleCharacter(name = "Cloud", x = 4, y = 1, mapId = 334)
+		val (gameApi, requests) = gameApi(snapshot, tilesById = mapOf(334 to bank), liveState = live)
+
+		val after = MovementService(gameApi, emptyWorld()).moveTo(snapshot, bank)
+
+		assertEquals(334, after.mapId)
+		assertEquals(4, after.x)
+		assertEquals(1, after.y)
+		assertEquals(
+			listOf("my/Cloud/action/move", "characters/Cloud"),
+			requests.map { it.first },
+			"the refused move earns one live re-read and no second move — the game just said where Cloud stands",
+		)
+		assertEquals("""{"x":4,"y":1,"map_id":334}""", requests[0].third, "the refused move still pinned its destination")
 	}
 
 	@Test

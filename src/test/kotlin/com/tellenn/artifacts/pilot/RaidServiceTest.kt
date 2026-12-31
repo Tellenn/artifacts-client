@@ -195,7 +195,7 @@ class RaidServiceTest {
 			gameApi,
 			movement,
 			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
-			CombatService(gameApi),
+			CombatService(gameApi, movement),
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			EquipmentService(gameApi),
 			interrupts,

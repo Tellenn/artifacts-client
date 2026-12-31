@@ -59,6 +59,7 @@ import com.tellenn.artifacts.api.model.task.TaskFull
 import com.tellenn.artifacts.api.model.task.TaskType
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.serializer
+import java.time.Duration
 import java.time.Instant
 
 @OptIn(ExperimentalSerializationApi::class)
@@ -463,15 +464,29 @@ class CharactersApi(
 	private val snapshots: CharacterSnapshots? = null,
 ) : DocumentationApiBase(http) {
 
-	/** One public character by name. */
+	/**
+	 * How stale a cached snapshot may be before the read re-fetches: only a
+	 * character with no successful action for this long can hit it (every
+	 * action refreshes the store), which is exactly the frozen-pass state —
+	 * healthy passes never pay the extra call.
+	 */
+	private val snapshotMaxAge = Duration.ofMinutes(10)
+
+	/**
+	 * One public character by name: the cached snapshot while it is at most
+	 * [snapshotMaxAge] old, an upstream fetch — which repairs the cache —
+	 * otherwise. See [CharacterSnapshots.get] for why a pass about to act
+	 * must not trust an older state.
+	 */
 	suspend fun get(name: String): Character =
-		snapshots?.get(name) ?: fetch<Character>("characters/$name").also { snapshots?.put(it) }
+		snapshots?.get(name, snapshotMaxAge) ?: fetch<Character>("characters/$name").also { snapshots?.put(it) }
 
 	/**
 	 * Re-read [name] live, bypassing the snapshot cache, and refresh the
 	 * cache with the result. For recovering from a snapshot the game just
-	 * proved stale (a move refused with 595/596): planning again from the
-	 * same cached state would replay the same refusal.
+	 * proved stale (a move refused with 490/595/596, a fight with 598):
+	 * planning again from the same cached state would replay the same
+	 * refusal.
 	 */
 	suspend fun refresh(name: String): Character =
 		fetch<Character>("characters/$name").also { snapshots?.put(it) }

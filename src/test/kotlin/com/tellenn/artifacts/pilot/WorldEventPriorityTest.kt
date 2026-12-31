@@ -329,7 +329,7 @@ class WorldEventPriorityTest {
 			production = ProductionService(
 				movement, GatheringService(api), bank, BankErrand(movement, bank), CraftService(api), RecyclingService(api),
 			),
-			combat = CombatService(api),
+			combat = CombatService(api, movement),
 			gear = TaskGearService(api, movement, bank, EquipmentService(api)),
 			pool = pool,
 			interrupts = interrupts,
