@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.item.Item
 import org.springframework.stereotype.Service
 
@@ -103,13 +104,8 @@ class GameConsumableCatalog(private val gameApi: GameApi) : ConsumableCatalog {
 	}
 
 	/** Every catalog item of [type], following pagination. */
-	private suspend fun allOfType(type: String): List<Item> {
-		val size = 100
-		val first = gameApi.docs.items.getAll(type = type, page = 1, size = size)
-		return first.data + (2..first.pages).flatMap { page ->
-			gameApi.docs.items.getAll(type = type, page = page, size = size).data
-		}
-	}
+	private suspend fun allOfType(type: String): List<Item> =
+		allPages { page, size -> gameApi.docs.items.getAll(type = type, page = page, size = size) }
 
 	private fun kindOf(item: Item): PotionKind = when {
 		item.effects.any { it.code in HEALING_EFFECTS } -> PotionKind.HEALING

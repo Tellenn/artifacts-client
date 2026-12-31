@@ -2,8 +2,8 @@ package com.tellenn.artifacts.world
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.map.GameMap
-import com.tellenn.artifacts.api.model.shared.DataPage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -123,12 +123,6 @@ class MongoWorldGraph(
 		return WorldGraph(maps, records.associate { it.mapId to it.grid })
 	}
 
-	private suspend fun fetchAllTiles(): List<GameMap> {
-		val size = 100
-		val first = gameApi.docs.maps.getAll(page = 1, size = size)
-		val remaining = (2..first.pages).flatMap { page ->
-			gameApi.docs.maps.getAll(page = page, size = size).data
-		}
-		return first.data + remaining
-	}
+	private suspend fun fetchAllTiles(): List<GameMap> =
+		allPages { page, size -> gameApi.docs.maps.getAll(page = page, size = size) }
 }

@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
@@ -393,10 +394,8 @@ class CraftPlanner(
 
 	private suspend fun recipeSkillsFor(code: String): Set<CraftSkill?> {
 		skillsUsingMaterial[code]?.let { return it }
-		val size = 100
-		val first = gameApi.docs.items.getAll(craftMaterial = code, page = 1, size = size)
-		val all = first.data + (2..first.pages).flatMap { page ->
-			gameApi.docs.items.getAll(craftMaterial = code, page = page, size = size).data
+		val all = allPages { page, size ->
+			gameApi.docs.items.getAll(craftMaterial = code, page = page, size = size)
 		}
 		val skills = all.mapNotNull { it.craft }.map { it.skill }.toSet()
 		skillsUsingMaterial[code] = skills
@@ -405,12 +404,7 @@ class CraftPlanner(
 
 	/** The full craftable catalog of [skills], following pagination. */
 	private suspend fun catalog(skills: List<CraftSkill>): List<Item> = skills.flatMap { skill ->
-		val size = 100
-		val first = gameApi.docs.items.getAll(craftSkill = skill, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.items.getAll(craftSkill = skill, page = page, size = size).data
-		}
-		first.data + rest
+		allPages { page, size -> gameApi.docs.items.getAll(craftSkill = skill, page = page, size = size) }
 	}
 
 	/** True when the crafter's skill level meets the item's recipe. */

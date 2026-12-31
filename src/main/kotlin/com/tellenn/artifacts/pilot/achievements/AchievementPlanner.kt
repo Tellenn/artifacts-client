@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.pilot.achievements
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.achievement.AchievementType
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.craftLevel
@@ -177,12 +178,9 @@ class AchievementPlanner(
 	/** Every resource dropping [itemCode], following pagination. */
 	private suspend fun resourcesDropping(itemCode: String): List<Resource> {
 		resourcesByDrop[itemCode]?.let { return it }
-		val size = 100
-		val first = gameApi.docs.resources.getAll(drop = itemCode, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.resources.getAll(drop = itemCode, page = page, size = size).data
+		val all = allPages { page, size ->
+			gameApi.docs.resources.getAll(drop = itemCode, page = page, size = size)
 		}
-		val all = first.data + rest
 		resourcesByDrop[itemCode] = all
 		return all
 	}
@@ -190,12 +188,9 @@ class AchievementPlanner(
 	/** Every monster dropping [itemCode], following pagination. */
 	private suspend fun monstersDropping(itemCode: String): List<Monster> {
 		monstersByDrop[itemCode]?.let { return it }
-		val size = 100
-		val first = gameApi.docs.monsters.getAll(drop = itemCode, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size).data
+		val all = allPages { page, size ->
+			gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size)
 		}
-		val all = first.data + rest
 		monstersByDrop[itemCode] = all
 		return all
 	}

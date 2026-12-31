@@ -3,6 +3,7 @@ package com.tellenn.artifacts.pilot
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.InterruptFlag
 import com.tellenn.artifacts.api.PassInterrupted
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.event.ActiveEvent
@@ -246,9 +247,8 @@ class WorldEventPriority(
 	/** The event definition by code, from the once-fetched catalog. */
 	private suspend fun definition(code: String): Event? {
 		val catalog = definitions ?: run {
-			val first = gameApi.docs.events.getAll(page = 1, size = 100)
-			val rest = (2..first.pages).flatMap { gameApi.docs.events.getAll(page = it, size = 100).data }
-			(first.data + rest).associateBy { it.code }.also { definitions = it }
+			val all = allPages { page, size -> gameApi.docs.events.getAll(page = page, size = size) }
+			all.associateBy { it.code }.also { definitions = it }
 		}
 		return catalog[code]
 	}

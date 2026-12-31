@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
@@ -262,14 +263,8 @@ class RoamingCombatService(
 	}
 
 	/** Every monster dropping [itemCode], following /monsters pagination. */
-	private suspend fun monstersDropping(itemCode: String): List<Monster> {
-		val size = 100
-		val first = gameApi.docs.monsters.getAll(drop = itemCode, page = 1, size = size)
-		val remaining = (2..first.pages).flatMap { page ->
-			gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size).data
-		}
-		return first.data + remaining
-	}
+	private suspend fun monstersDropping(itemCode: String): List<Monster> =
+		allPages { page, size -> gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size) }
 
 	/** How many units of [itemCode] the character carries (summed across slots). */
 	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)

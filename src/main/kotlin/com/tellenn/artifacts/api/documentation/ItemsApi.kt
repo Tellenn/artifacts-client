@@ -2,6 +2,7 @@ package com.tellenn.artifacts.api.documentation
 
 import com.tellenn.artifacts.api.DocumentationApiBase
 import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.catalog.CatalogCache
 import com.tellenn.artifacts.api.model.shared.DataPage
 import com.tellenn.artifacts.api.model.shared.CraftSkill
@@ -60,15 +61,6 @@ class ItemsApi(
 	}
 
 	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
-	suspend fun fetchAll(): List<Item> {
-		val size = CATALOG_PAGE_SIZE
-		val first = fetchPage<Item>("items", page = 1, size = size)
-		val all = first.data.toMutableList()
-		for (page in 2..first.pages) all += fetchPage<Item>("items", page = page, size = size).data
-		return all
-	}
-
-	private companion object {
-		const val CATALOG_PAGE_SIZE = 100
-	}
+	suspend fun fetchAll(): List<Item> =
+		allPages { page, size -> fetchPage("items", page = page, size = size) }
 }

@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
@@ -92,10 +93,8 @@ class AlchemistLevelPlanner(
 	 * cook or brew, she fishes instead of running a task.
 	 */
 	suspend fun bestFishingSpot(character: Character): String? {
-		val size = 100
-		val first = gameApi.docs.resources.getAll(skill = GatheringSkill.FISHING, page = 1, size = size)
-		val all = first.data + (2..first.pages).flatMap { page ->
-			gameApi.docs.resources.getAll(skill = GatheringSkill.FISHING, page = page, size = size).data
+		val all = allPages { page, size ->
+			gameApi.docs.resources.getAll(skill = GatheringSkill.FISHING, page = page, size = size)
 		}
 		return all.filter { it.level <= character.fishingLevel }.maxByOrNull { it.level }?.code
 	}

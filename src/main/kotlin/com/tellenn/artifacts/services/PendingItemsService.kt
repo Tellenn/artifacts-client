@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.account.PendingItem
 import com.tellenn.artifacts.api.model.character.Character
 import org.springframework.stereotype.Service
@@ -19,17 +20,8 @@ class PendingItemsService(
 ) {
 
 	/** Every pending delivery, following pagination. A free account-wide read. */
-	suspend fun pending(): List<PendingItem> {
-		val size = 100
-		val all = mutableListOf<PendingItem>()
-		var page = 1
-		while (true) {
-			val result = gameApi.docs.account.pendingItems(page = page, size = size)
-			all += result.data
-			if (page >= result.pages) return all
-			page += 1
-		}
-	}
+	suspend fun pending(): List<PendingItem> =
+		allPages { page, size -> gameApi.docs.account.pendingItems(page = page, size = size) }
 
 	/** Claim delivery [id] with [character]; returns the post-claim character. */
 	suspend fun claim(character: Character, id: String): Character =

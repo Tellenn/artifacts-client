@@ -2,6 +2,7 @@ package com.tellenn.artifacts.api.documentation
 
 import com.tellenn.artifacts.api.DocumentationApiBase
 import com.tellenn.artifacts.api.GameApiHttp
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.account.AccountDetails
 import com.tellenn.artifacts.api.model.account.MyAccountDetails
 import com.tellenn.artifacts.api.model.account.PendingItem
@@ -105,17 +106,8 @@ class MonstersApi(
 	}
 
 	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
-	suspend fun fetchAll(): List<Monster> {
-		val size = CATALOG_PAGE_SIZE
-		val first = fetchPage<Monster>("monsters", page = 1, size = size)
-		val all = first.data.toMutableList()
-		for (page in 2..first.pages) all += fetchPage<Monster>("monsters", page = page, size = size).data
-		return all
-	}
-
-	private companion object {
-		const val CATALOG_PAGE_SIZE = 100
-	}
+	suspend fun fetchAll(): List<Monster> =
+		allPages { page, size -> fetchPage("monsters", page = page, size = size) }
 }
 
 /** Resource catalog (`/resources`). */
@@ -161,17 +153,8 @@ class ResourcesApi(
 	}
 
 	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
-	suspend fun fetchAll(): List<Resource> {
-		val size = CATALOG_PAGE_SIZE
-		val first = fetchPage<Resource>("resources", page = 1, size = size)
-		val all = first.data.toMutableList()
-		for (page in 2..first.pages) all += fetchPage<Resource>("resources", page = page, size = size).data
-		return all
-	}
-
-	private companion object {
-		const val CATALOG_PAGE_SIZE = 100
-	}
+	suspend fun fetchAll(): List<Resource> =
+		allPages { page, size -> fetchPage("resources", page = page, size = size) }
 }
 
 /** World maps (`/maps`). */
@@ -271,17 +254,8 @@ class NpcsApi(
 	}
 
 	/** Raw upstream catalog, every page — used by the boot sync, bypasses the cache. */
-	suspend fun fetchAll(): List<NPC> {
-		val size = CATALOG_PAGE_SIZE
-		val first = fetchPage<NPC>("npcs/details", page = 1, size = size)
-		val all = first.data.toMutableList()
-		for (page in 2..first.pages) all += fetchPage<NPC>("npcs/details", page = page, size = size).data
-		return all
-	}
-
-	private companion object {
-		const val CATALOG_PAGE_SIZE = 100
-	}
+	suspend fun fetchAll(): List<NPC> =
+		allPages { page, size -> fetchPage("npcs/details", page = page, size = size) }
 
 	/** Browse all NPC item listings, optionally filtered. */
 	suspend fun getAllItems(
@@ -324,13 +298,8 @@ class NpcsApi(
 	}
 
 	/** Raw upstream NPC item listings, every page — boot sync, bypasses the cache. */
-	suspend fun fetchAllItems(): List<NPCItem> {
-		val size = CATALOG_PAGE_SIZE
-		val first = fetchPage<NPCItem>("npcs/items", page = 1, size = size)
-		val all = first.data.toMutableList()
-		for (page in 2..first.pages) all += fetchPage<NPCItem>("npcs/items", page = page, size = size).data
-		return all
-	}
+	suspend fun fetchAllItems(): List<NPCItem> =
+		allPages { page, size -> fetchPage("npcs/items", page = page, size = size) }
 }
 
 /** Game events (`/events`, `/events/active`). */

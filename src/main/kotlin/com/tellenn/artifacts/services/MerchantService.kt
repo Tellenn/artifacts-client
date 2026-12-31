@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
@@ -77,14 +78,8 @@ class MerchantService(
 		offers(code).firstOrNull { it.npc == npc }
 
 	/** Every listing of one merchant, following pagination (both its sells and its buys). */
-	suspend fun itemsOf(npc: String): List<NPCItem> {
-		val size = 100
-		val first = gameApi.docs.npcs.getItems(npc, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.npcs.getItems(npc, page = page, size = size).data
-		}
-		return first.data + rest
-	}
+	suspend fun itemsOf(npc: String): List<NPCItem> =
+		allPages { page, size -> gameApi.docs.npcs.getItems(npc, page = page, size = size) }
 
 	/** Sell [quantity] of [code] to the merchant on the character's tile; the transaction and the post-action character. */
 	suspend fun sell(character: Character, code: String, quantity: Int): NpcTransactionActionData =
@@ -128,12 +123,10 @@ class MerchantService(
 
 	/** Every NPC listing selling [code], cheapest first, following pagination. */
 	suspend fun offers(code: String): List<MerchantOffer> {
-		val size = 100
-		val first = gameApi.docs.npcs.getAllItems(code = code, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.npcs.getAllItems(code = code, page = page, size = size).data
+		val listings = allPages { page, size ->
+			gameApi.docs.npcs.getAllItems(code = code, page = page, size = size)
 		}
-		return (first.data + rest)
+		return listings
 			.mapNotNull { listing ->
 				val price = listing.buyPrice ?: return@mapNotNull null
 				// Task coins are NEVER a merchant currency (the owner's doctrine,

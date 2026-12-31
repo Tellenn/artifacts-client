@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.pilot.achievements
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.map.MapContentType
@@ -207,12 +208,6 @@ class AchievementWorker(
 	}
 
 	/** Every monster dropping [itemCode], following pagination. */
-	private suspend fun monstersDropping(itemCode: String): List<Monster> {
-		val size = 100
-		val first = gameApi.docs.monsters.getAll(drop = itemCode, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size).data
-		}
-		return first.data + rest
-	}
+	private suspend fun monstersDropping(itemCode: String): List<Monster> =
+		allPages { page, size -> gameApi.docs.monsters.getAll(drop = itemCode, page = page, size = size) }
 }

@@ -1,6 +1,7 @@
 package com.tellenn.artifacts.pilot.achievements
 
 import com.tellenn.artifacts.api.GameApi
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.achievement.AccountAchievement
 import com.tellenn.artifacts.api.model.achievement.AchievementType
 import com.tellenn.artifacts.api.model.character.Character
@@ -102,12 +103,6 @@ class AchievementTracker(private val gameApi: GameApi) {
 	}
 
 	/** Every achievement of the account, following pagination. */
-	private suspend fun fetchAll(account: String): List<AccountAchievement> {
-		val size = 100
-		val first = gameApi.docs.accounts.achievements(account, page = 1, size = size)
-		val rest = (2..first.pages).flatMap { page ->
-			gameApi.docs.accounts.achievements(account, page = page, size = size).data
-		}
-		return first.data + rest
-	}
+	private suspend fun fetchAll(account: String): List<AccountAchievement> =
+		allPages { page, size -> gameApi.docs.accounts.achievements(account, page = page, size = size) }
 }

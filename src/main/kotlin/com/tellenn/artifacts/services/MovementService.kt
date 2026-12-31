@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.GameApiException
+import com.tellenn.artifacts.api.allPages
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.map.GameMap
 import com.tellenn.artifacts.api.model.map.MapContentType
@@ -476,12 +477,9 @@ class MovementService(
 			}
 		}
 		// Not synced yet: ask the API, following /maps pagination.
-		val size = 100
-		val first = gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = 1, size = size)
-		val remaining = (2..first.pages).flatMap { page ->
-			gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = page, size = size).data
+		return allPages { page, size ->
+			gameApi.docs.maps.getAll(contentType = contentType, contentCode = contentCode, page = page, size = size)
 		}
-		return first.data + remaining
 	}
 }
 
