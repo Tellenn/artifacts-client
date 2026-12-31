@@ -14,8 +14,8 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftPlanner
-import com.tellenn.artifacts.services.CraftProgressionService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.RoamingCombatService
@@ -36,14 +36,15 @@ class AchievementWorkerTest {
 	private val bank = mock(BankService::class.java)
 	private val gathering = mock(GatheringService::class.java)
 	private val roaming = mock(RoamingCombatService::class.java)
-	private val progression = mock(CraftProgressionService::class.java)
+	/** The acquisition ladder seam — the worker never sees the crafter's whole pass. */
+	private val crafter = mock(MaterialCrafter::class.java)
 	private val planner = mock(CraftPlanner::class.java)
 	private val tasks = mock(TaskManagementService::class.java)
 	private val merchant = mock(MerchantService::class.java)
 	private val groupUp = mock(GroupUpService::class.java)
 
 	private fun worker() = AchievementWorker(
-		gameApi, movement, bank, gathering, roaming, progression, planner, tasks, merchant, groupUp,
+		gameApi, movement, bank, gathering, roaming, crafter, planner, tasks, merchant, groupUp,
 	)
 
 	@Test
@@ -75,11 +76,11 @@ class AchievementWorkerTest {
 
 	@Test
 	fun `craft reuses the progression material ladder`() = runTest {
-		doReturn(character).`when`(progression).craft(character, "iron_bar", 1)
+		doReturn(character).`when`(crafter).craft(character, "iron_bar", 1)
 
 		worker().work(character, AchievementStep.Craft("iron_bar"))
 
-		verify(progression).craft(character, "iron_bar", 1)
+		verify(crafter).craft(character, "iron_bar", 1)
 	}
 
 	@Test

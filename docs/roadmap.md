@@ -978,7 +978,7 @@ Landed:
   banked currency, and the purchase errand: withdraw the currency, travel to
   the merchant, buy, bank the purchase. Tasks-coin listings never surface
   (see the doctrine above).
-- `CraftProgressionService.acquireOwn` / `buyFromMerchant` use it in the
+- `CraftSourcing.acquireOwn` / `buyFromMerchant` use it in the
   crafter's shortfall path: a material no crew member produces is bought when
   a merchant sells it, and a gatherable currency item is ground first
   (delegated when a crew member produces it, self-gathered otherwise). A gold
@@ -1206,7 +1206,8 @@ the achievements:
 - `AchievementWorker` routes the step to the service that already owns the
   activity: gather → nearest resource tile + one harvest; kill/drop →
   `RoamingCombatService` for solo monsters, `GroupUpService` for bosses; craft
-  → `CraftProgressionService.craft` (the same material ladder as gear); use →
+  → `MaterialCrafter.craft` (`CraftSourcing`, the same material ladder as
+  gear); use →
   withdraw (or craft) one, use it, bank; buy/sell → the NPC merchant errand;
   task / combat level → the task cycle; recycling → recycle one banked
   equipment; favor → the seasonal altar (accept or complete an offering the
@@ -1477,7 +1478,7 @@ The stock policy (v1, the crew's reserve in the bank):
   cooking level is skipped (the recipe-less `diabolic_elixir` waits for
   another source).
 - **Materials go through the crafter's ladder** (`MaterialCrafter`, the
-  `CraftProgressionService.craft` seam): bank first, delegate what the crew
+  `CraftSourcing.craft` seam): bank first, delegate what the crew
   gathers, gather or merchant-buy the rest. A delegated alchemy material is a
   chunk for Aerith herself; the pass then falls through to the starter
   gathering, which serves the chunk, and the next pass brews.

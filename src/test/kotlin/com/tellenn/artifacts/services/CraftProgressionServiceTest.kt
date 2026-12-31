@@ -81,6 +81,18 @@ class CraftProgressionServiceTest {
 	private val barSword = catalogItem("bar_sword", "weapon", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper_bar", 1))))
 
 	/**
+	 * The wired pass and its acquisition ladder over one scripted transport.
+	 * Destructures as (flow, pool, requests, sourcing): a three-way
+	 * destructure simply ignores the ladder.
+	 */
+	private data class Scripted(
+		val flow: CraftProgressionService,
+		val pool: WorkPool,
+		val requests: MutableList<Pair<String, String?>>,
+		val sourcing: CraftSourcing,
+	)
+
+	/**
 	 * A scripted [GameApi] with REAL state: the bank map and Renoir's bag
 	 * both react to withdrawals, gatherings, crafts, merchant buys and
 	 * deposits, so the grind loop drains the bank exactly like the game
@@ -99,7 +111,7 @@ class CraftProgressionServiceTest {
 		refuseMoveTo: GameMap? = null,
 		bankSlots: Int = 100,
 		nextExpansionCost: Int = 0,
-	): Triple<CraftProgressionService, WorkPool, MutableList<Pair<String, String?>>> {
+	): Scripted {
 		val requests = mutableListOf<Pair<String, String?>>()
 		val bank = initialBank.toMutableMap()
 		val bag = initialBag.toMutableMap()
@@ -401,20 +413,29 @@ class CraftProgressionServiceTest {
 			RecyclingService(gameApi),
 		)
 		val pool = WorkPool()
+		val costs = MaterialCostEstimator(gameApi)
+		val sourcing = CraftSourcing(
+			CraftService(gameApi),
+			CraftPlanner(gameApi, costs),
+			costs,
+			movement,
+			bankService,
+			GatheringService(gameApi),
+			production,
+			MerchantService(gameApi, movement, bankService),
+			pool,
+		)
 		val flow = CraftProgressionService(
 			gameApi,
 			movement,
 			bankService,
 			CraftService(gameApi),
-			GatheringService(gameApi),
-			production,
 			RecyclingService(gameApi),
-			CraftPlanner(gameApi, MaterialCostEstimator(gameApi)),
-			MaterialCostEstimator(gameApi),
+			CraftPlanner(gameApi, costs),
 			pool,
-			MerchantService(gameApi, movement, bankService),
+			sourcing,
 		)
-		return Triple(flow, pool, requests)
+		return Scripted(flow, pool, requests, sourcing)
 	}
 
 	@Test
@@ -631,9 +652,9 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `a cooking craft consumes banked ingredients and nothing else`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, pool, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked))
+		val (_, pool, requests, sourcing) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked))
 
-		val after = flow.craft(renoir, "cooked_copper", 1)
+		val after = sourcing.craft(renoir, "cooked_copper", 1)
 
 		assertNotNull(after, "the cooking craft completed from the bank")
 		assertEquals(emptyList(), pool.queue(), "cooking never asks the crew: the miner is not woken for it")
@@ -647,9 +668,9 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `a cooking craft is skipped when the bank lacks an ingredient`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(cooked))
+		val (_, pool, requests, sourcing) = script(initialBank = emptyMap(), catalog = listOf(cooked))
 
-		val after = flow.craft(renoir, "cooked_copper", 1)
+		val after = sourcing.craft(renoir, "cooked_copper", 1)
 
 		assertNull(after, "no banked ingredient, no cook")
 		assertEquals(emptyList(), pool.queue(), "nothing is queued to fill the gap either")
@@ -661,9 +682,9 @@ class CraftProgressionServiceTest {
 	fun `a cooking recipe whose ingredient another trade needs is skipped`() = runTest {
 		val cooked = catalogItem("cooked_copper", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper", 2))))
 		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, pool, requests) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked, potion))
+		val (_, pool, requests, sourcing) = script(initialBank = mapOf("copper" to 2), catalog = listOf(cooked, potion))
 
-		val after = flow.craft(renoir, "cooked_copper", 1)
+		val after = sourcing.craft(renoir, "cooked_copper", 1)
 
 		assertNull(after, "the ingredient serves alchemy too: cooking ignores the recipe")
 		assertEquals(emptyList(), pool.queue())
@@ -674,9 +695,9 @@ class CraftProgressionServiceTest {
 	@Test
 	fun `an alchemy craft still delegates its materials to the crew`() = runTest {
 		val potion = catalogItem("health_potion", "utility", Craft(CraftSkill.ALCHEMY, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(potion))
+		val (_, pool, requests, sourcing) = script(initialBank = emptyMap(), catalog = listOf(potion))
 
-		val after = flow.craft(renoir, "health_potion", 1)
+		val after = sourcing.craft(renoir, "health_potion", 1)
 
 		assertNull(after, "the brew waits for the delegated copper")
 		assertEquals(0, requests.count { it.first == "my/Renoir/action/gathering" }, "no self-gathering of delegated materials")
@@ -689,9 +710,9 @@ class CraftProgressionServiceTest {
 	fun `a cooking chain stays in the bank for its intermediates too`() = runTest {
 		val cookedBar = catalogItem("cooked_bar", "food", Craft(CraftSkill.COOKING, 1, listOf(SimpleItem("copper_bar", 1))))
 		val barFromCopper = catalogItem("copper_bar", "resource", Craft(CraftSkill.WEAPONCRAFTING, 1, listOf(SimpleItem("copper", 2))))
-		val (flow, pool, requests) = script(initialBank = emptyMap(), catalog = listOf(cookedBar, barFromCopper))
+		val (_, pool, requests, sourcing) = script(initialBank = emptyMap(), catalog = listOf(cookedBar, barFromCopper))
 
-		val after = flow.craft(renoir, "cooked_bar", 1)
+		val after = sourcing.craft(renoir, "cooked_bar", 1)
 
 		assertNull(after, "the bank holds neither the bar nor the raw copper")
 		assertEquals(emptyList(), pool.queue(), "the intermediate's shortfall is not delegated either")

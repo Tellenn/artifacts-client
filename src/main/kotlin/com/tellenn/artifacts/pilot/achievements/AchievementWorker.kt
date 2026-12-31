@@ -11,8 +11,8 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.pilot.GroupUpService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftPlanner
-import com.tellenn.artifacts.services.CraftProgressionService
 import com.tellenn.artifacts.services.GatheringService
+import com.tellenn.artifacts.services.MaterialCrafter
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.RoamingCombatService
@@ -39,7 +39,8 @@ class AchievementWorker(
 	private val bank: BankService,
 	private val gathering: GatheringService,
 	private val roaming: RoamingCombatService,
-	private val progression: CraftProgressionService,
+	/** The one acquisition ladder: craft an objective's item (bank first, crew pool, gather, merchant). */
+	private val crafter: MaterialCrafter,
 	private val planner: CraftPlanner,
 	private val tasks: TaskManagementService,
 	private val merchant: MerchantService,
@@ -62,7 +63,7 @@ class AchievementWorker(
 			groupUp.requestBoss(step.monsterCode, character)
 			character
 		}
-		is AchievementStep.Craft -> progression.craft(character, step.itemCode, 1) ?: character
+		is AchievementStep.Craft -> crafter.craft(character, step.itemCode, 1) ?: character
 		is AchievementStep.Use -> use(character, step.itemCode)
 		is AchievementStep.Buy -> buy(character, step.itemCode)
 		is AchievementStep.Sell -> sell(character, step.itemCode)
@@ -90,7 +91,7 @@ class AchievementWorker(
 		val carried = current.inventory.filter { it.isOccupied && it.code == code }.sumOf { it.quantity }
 		if (carried == 0) {
 			if ((bank.contents()[code] ?: 0) == 0) {
-				current = progression.craft(current, code, 1) ?: run {
+				current = crafter.craft(current, code, 1) ?: run {
 					log.info("{}: \"{}\" is neither carried, banked nor craftable right now.", current.name, code)
 					return current
 				}
