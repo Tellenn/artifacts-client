@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.item.Item
@@ -287,17 +288,7 @@ class CraftProgressionService(
 		val recipe = runCatching { craft.recipe(code) }.getOrNull() ?: return false
 		val skill = recipe.skill ?: return false
 		val level = recipe.level ?: return false
-		return craftLevelOf(skill) >= level
-	}
-
-	private fun Character.craftLevelOf(skill: CraftSkill): Int = when (skill) {
-		CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
-		CraftSkill.GEARCRAFTING -> gearcraftingLevel
-		CraftSkill.JEWELRYCRAFTING -> jewelrycraftingLevel
-		CraftSkill.COOKING -> cookingLevel
-		CraftSkill.WOODCUTTING -> woodcuttingLevel
-		CraftSkill.MINING -> miningLevel
-		CraftSkill.ALCHEMY -> alchemyLevel
+		return craftLevel(skill) >= level
 	}
 
 	/**
@@ -597,7 +588,7 @@ class CraftProgressionService(
 
 			val tile = movement.nearestTile(current, contentCode = resource.code)
 			var stashed = 0
-			var carried = current.unitsOf(code)
+			var carried = InventoryFill.carried(current, code)
 			var lastBanked = -1
 			while (stashed + carried < quantity) {
 				if (InventoryFill.isNearFull(current)) {
@@ -611,22 +602,19 @@ class CraftProgressionService(
 					stashed += carried
 					current = movement.moveToNearestAvailableBank(current)
 					current = bank.depositAll(current)
-					carried = current.unitsOf(code)
+					carried = InventoryFill.carried(current, code)
 					lastBanked = stashed
 					current = movement.moveTo(current, tile)
 					continue
 				}
 				current = movement.moveTo(current, tile)
 				current = gathering.gather(current)
-				carried = current.unitsOf(code)
+				carried = InventoryFill.carried(current, code)
 			}
 		}
 		current = movement.moveToNearest(current, MapContentType.BANK)
 		return bank.depositAll(current)
 	}
-
-	private fun Character.unitsOf(code: String): Int =
-		inventory.filter { it.code == code }.sumOf { it.quantity }
 
 	companion object {
 		/** Free bank slots below which the next bank expansion is bought (when the bank can pay). */

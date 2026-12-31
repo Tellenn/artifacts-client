@@ -120,6 +120,21 @@ class CombatService(
 	}
 
 	/**
+	 * Recover (food, then rest — [recover]) until the character is back above
+	 * [REST_HP_RATIO] of max HP: the crew's one recovery threshold, shared by
+	 * every combat lane, below which nobody fights again. A healthy character
+	 * is returned untouched.
+	 */
+	suspend fun restIfWounded(character: Character): Character {
+		var current = character
+		while (current.hp < REST_HP_RATIO * current.maxHp) {
+			log.info("{} is at {}/{} HP — recovering before the next fight.", current.name, current.hp, current.maxHp)
+			current = recover(current)
+		}
+		return current
+	}
+
+	/**
 	 * Every carried unit of usable food, expanded per unit so the planner can
 	 * pick exact covers: a food whose use conditions the snapshot knows are
 	 * not met is skipped.
@@ -131,6 +146,11 @@ class CombatService(
 			if (conditionsMet(character, entry.item.conditions) == false) return@flatMap emptyList()
 			List(slot.quantity) { FoodUnit(slot.code, entry.heal) }
 		}
+	}
+
+	companion object {
+		/** Below this fraction of max HP, the crew recovers before fighting again. */
+		const val REST_HP_RATIO = 0.55
 	}
 }
 

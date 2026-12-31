@@ -145,6 +145,33 @@ class CombatServiceTest {
 	}
 
 	@Test
+	fun `a healthy fighter is returned untouched by the recovery gate`() = runTest {
+		val character = sampleCharacter(name = "Cloud").copy(hp = 100, maxHp = 100)
+		val (service, requests) = script(character, catalog(item("apple", 50)))
+
+		val after = service.restIfWounded(character)
+
+		assertEquals(character, after)
+		assertEquals(emptyList(), requests.map { it.first }, "no action fires above the 55% gate")
+	}
+
+	@Test
+	fun `a wounded fighter gets one food-then-rest recovery through the gate`() = runTest {
+		val character = sampleCharacter(
+			name = "Cloud",
+			inventory = inventory("apple" to 1),
+		).copy(hp = 40, maxHp = 100)
+		val (service, requests) = script(character, catalog(item("apple", 50)))
+
+		val after = service.restIfWounded(character)
+
+		// One recover: the apple covers most of the gap, the rest finishes
+		// to full — the gate then sees HP above the shared floor and ends.
+		assertEquals(listOf("my/Cloud/action/use", "my/Cloud/action/rest"), requests.map { it.first })
+		assertEquals(100, after.hp)
+	}
+
+	@Test
 	fun `the least wasteful food wins over a stronger one`() = runTest {
 		val character = sampleCharacter(
 			name = "Cloud",

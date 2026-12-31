@@ -37,9 +37,10 @@ val TaskType.wireName: String
  *     the pass ends, keeping the last task for the next pass;
  *  3. **fight** — after the gear is on, food is provisioned from the bank
  *     ([ConsumableStockService]), then walk to the monster's tile and fight
- *     until the task is done. Before every fight: below [REST_HP_RATIO] of
- *     max HP the character recovers first ([CombatService.recover] eats
- *     carried food, rests for the remainder), and a bag at the unload
+ *     until the task is done. Before every fight: below
+ *     [CombatService.REST_HP_RATIO] of max HP the character recovers first
+ *     ([CombatService.recover] eats carried food, rests for the remainder),
+ *     and a bag at the unload
  *     threshold ([InventoryFill]) is banked first (the loot of the fights
  *     fills it, and the game refuses a fight on a full bag with 497);
  *  4. **collect + bank + exchange** — walk back to the monsters tasks master, complete the task,
@@ -207,7 +208,8 @@ class TaskManagementService(
 
 	/**
 	 * Walk to the task monster's tile and fight until the task is done —
-	 * resting first whenever HP falls below [REST_HP_RATIO] of max (a lost
+	 * resting first whenever HP falls below [CombatService.REST_HP_RATIO] of
+	 * max (a lost
 	 * fight leaves the character wounded, so the next iteration rests).
 	 *
 	 * A [MONSTER_NOT_FOUND] fight (the monster despawned between the walk and
@@ -220,7 +222,7 @@ class TaskManagementService(
 		var misses = 0
 		var fights = 0
 		while (current.taskProgress < current.taskTotal && fights < maxFights) {
-			current = restIfWounded(current)
+			current = combat.restIfWounded(current)
 			current = unloadIfNearFull(current)
 			current = try {
 				combat.fight(current)
@@ -277,25 +279,12 @@ class TaskManagementService(
 	private suspend fun moveToTasksMaster(character: Character): Character =
 		movement.moveToNearest(character, MapContentType.TASKS_MASTER, contentCode = MONSTER_MASTER)
 
-	/** Recover (food, then rest) until the character is back above [REST_HP_RATIO] of max HP. */
-	private suspend fun restIfWounded(character: Character): Character {
-		var current = character
-		while (current.hp < REST_HP_RATIO * current.maxHp) {
-			log.info("{} is at {}/{} HP — recovering before the next fight.", current.name, current.hp, current.maxHp)
-			current = combat.recover(current)
-		}
-		return current
-	}
-
 	private val Character.hasTask: Boolean get() = task.isNotBlank()
 	private val Character.isMonstersTask: Boolean get() = taskType == TaskType.MONSTERS.wireName
 
 	companion object {
 		/** Task draws per pass, including a task the character already had. */
 		private const val MAX_DRAWS = 3
-
-		/** Below this fraction of max HP, the fighter rests before fighting again. */
-		private const val REST_HP_RATIO = 0.55
 
 		/** The item a task cancel costs. */
 		private const val TASKS_COIN = TaskService.TASKS_COIN

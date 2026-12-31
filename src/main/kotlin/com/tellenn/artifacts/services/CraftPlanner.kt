@@ -2,6 +2,7 @@ package com.tellenn.artifacts.services
 
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.shared.CraftSkill
@@ -168,7 +169,7 @@ class CraftPlanner(
 			val recipe = item.craft ?: continue
 			val skill = recipe.skill ?: continue
 			if (!craftableBy(crafter, item)) continue
-			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.skillLevel(skill))) continue
+			if ((recipe.level ?: item.level) !in craftLevelWindow(crafter.craftLevel(skill))) continue
 			val rare = requiresRareMaterial(item)
 			val missing = stockTarget(item, rare) - (owned[item.code] ?: 0)
 			if (missing > 0) demands += item to GearDemand(item.code, quantity = missing, level = item.level, rare = rare)
@@ -370,12 +371,12 @@ class CraftPlanner(
 		val recipe = item.craft ?: return null
 		val skill = recipe.skill ?: return null
 		val units = recipe.items.sumOf { it.quantity }
-		val xp = CraftXp.perCraft(recipe.level ?: item.level, character.skillLevel(skill), units, character.wisdom)
+		val xp = CraftXp.perCraft(recipe.level ?: item.level, character.craftLevel(skill), units, character.wisdom)
 		if (xp <= 0 && !allowZeroXp) return null
 		val seconds = CRAFT_SECONDS + recipe.items.sumOf {
 			it.quantity * costs.secondsPerUnit(it.code, stock)
 		}
-		return Ranked(GrindCandidate(item.code, xp, seconds), skill, character.skillLevel(skill))
+		return Ranked(GrindCandidate(item.code, xp, seconds), skill, character.craftLevel(skill))
 	}
 
 	/** Recipe skills per material code, cached: the catalog is static per process. */
@@ -416,17 +417,7 @@ class CraftPlanner(
 	private fun craftableBy(crafter: Character, item: Item): Boolean {
 		val recipe = item.craft ?: return false
 		val skill = recipe.skill ?: return false
-		return (recipe.level ?: 0) <= crafter.skillLevel(skill)
-	}
-
-	private fun Character.skillLevel(skill: CraftSkill): Int = when (skill) {
-		CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
-		CraftSkill.GEARCRAFTING -> gearcraftingLevel
-		CraftSkill.JEWELRYCRAFTING -> jewelrycraftingLevel
-		CraftSkill.COOKING -> cookingLevel
-		CraftSkill.WOODCUTTING -> woodcuttingLevel
-		CraftSkill.MINING -> miningLevel
-		CraftSkill.ALCHEMY -> alchemyLevel
+		return (recipe.level ?: 0) <= crafter.craftLevel(skill)
 	}
 
 	companion object {

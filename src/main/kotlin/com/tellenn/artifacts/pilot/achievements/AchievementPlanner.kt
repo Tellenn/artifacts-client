@@ -3,12 +3,12 @@ package com.tellenn.artifacts.pilot.achievements
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.achievement.AchievementType
 import com.tellenn.artifacts.api.model.character.Character
+import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.item.Item
 import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.api.model.resource.Resource
-import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.crew.CharacterRole
 import org.springframework.stereotype.Service
 import java.util.concurrent.ConcurrentHashMap
@@ -158,16 +158,6 @@ class AchievementPlanner(
 		val skill = recipe.skill ?: return null
 		val level = recipe.level ?: 0
 		return if (character.craftLevel(skill) >= level) AchievementStep.Craft(itemCode) else null
-	}
-
-	private fun Character.craftLevel(skill: CraftSkill): Int = when (skill) {
-		CraftSkill.WEAPONCRAFTING -> weaponcraftingLevel
-		CraftSkill.GEARCRAFTING -> gearcraftingLevel
-		CraftSkill.JEWELRYCRAFTING -> jewelrycraftingLevel
-		CraftSkill.COOKING -> cookingLevel
-		CraftSkill.WOODCUTTING -> woodcuttingLevel
-		CraftSkill.MINING -> miningLevel
-		CraftSkill.ALCHEMY -> alchemyLevel
 	}
 
 	private suspend fun item(code: String): Item? {

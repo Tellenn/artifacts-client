@@ -27,7 +27,7 @@ import kotlin.math.abs
  *     [SimGate.MIN_WIN_RATE] over [SimGate.BATTLES] battles (bosses are never roam
  *     targets — they are group content, #4/#9);
  *  3. travel to the tile ([MovementService.travelTo] — exact routing),
- *     recover (food, then rest) below [REST_HP_RATIO] of max HP,
+ *     recover (food, then rest) below [CombatService.REST_HP_RATIO] of max HP,
  *     fight ([CombatService.fight])
  *     until [quantity] units are carried, banking a full bag
  *     ([MovementService.moveToNearestAvailableBank]) and walking back;
@@ -142,7 +142,7 @@ class RoamingCombatService(
 				"(needs >= ${SimGate.MIN_WIN_RATE}% wins over ${SimGate.BATTLES} simulated battles)."
 		}
 		current = movement.travelTo(current, target)
-		current = restIfWounded(current)
+		current = combat.restIfWounded(current)
 		current = combat.fight(current)
 		current = movement.moveToNearestAvailableBank(current)
 		return bank.depositAll(current)
@@ -169,7 +169,7 @@ class RoamingCombatService(
 		var dryBags = 0
 		while (banked + carried(current, itemCode) < quantity) {
 			if (!InventoryFill.isNearFull(current)) {
-				current = restIfWounded(current)
+				current = combat.restIfWounded(current)
 				current = combat.fight(current)
 				onProgress(current)
 				continue
@@ -271,22 +271,10 @@ class RoamingCombatService(
 		return first.data + remaining
 	}
 
-	/** Recover (food, then rest) until back above [REST_HP_RATIO] of max HP. */
-	private suspend fun restIfWounded(character: Character): Character {
-		var current = character
-		while (current.hp < REST_HP_RATIO * current.maxHp) {
-			log.info("{} is at {}/{} HP — recovering before the next fight.", current.name, current.hp, current.maxHp)
-			current = combat.recover(current)
-		}
-		return current
-	}
-
 	/** How many units of [itemCode] the character carries (summed across slots). */
 	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)
 
 	companion object {
-		/** Below this fraction of max HP, the fighter rests before fighting again. */
-		private const val REST_HP_RATIO = 0.55
 
 		/** Nearest tiles simulated before giving up on the grind (API-free, but bounded). */
 		private const val MAX_CANDIDATES = 20

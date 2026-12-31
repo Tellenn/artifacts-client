@@ -51,6 +51,8 @@ import io.ktor.client.engine.mock.respond
 import io.ktor.http.content.TextContent
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.builtins.ListSerializer
+import org.mockito.ArgumentMatchers.any
+import org.mockito.Mockito.doAnswer
 import org.mockito.Mockito.doReturn
 import org.mockito.Mockito.doThrow
 import org.mockito.Mockito.mock
@@ -595,6 +597,8 @@ class TaskManagementServiceTest {
 		val done = progressed.copy(taskProgress = 2)
 
 		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		// The scripted fighter is always healthy: recovery is the identity.
+		doAnswer { it.getArgument<Character>(0) }.`when`(combat).restIfWounded(anyValue())
 		doThrow(GameApiException(598, GameError(598, "Monster not found on this map.")))
 			.doReturn(progressed)
 			.`when`(combat).fight(atMonster)
@@ -629,6 +633,8 @@ class TaskManagementServiceTest {
 		val done = progressed.copy(taskProgress = 2)
 
 		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
+		// The scripted fighter is always healthy: recovery is the identity.
+		doAnswer { it.getArgument<Character>(0) }.`when`(combat).restIfWounded(anyValue())
 		doReturn(atBank).`when`(movement).moveToNearest(atMonster, MapContentType.BANK, null)
 		doReturn(emptiedAtBank).`when`(bankService).depositAll(atBank)
 		doReturn(backAtMonster).`when`(movement).moveToNearest(emptiedAtBank, "chicken")
@@ -916,4 +922,7 @@ class TaskManagementServiceTest {
 		}
 		return result
 	}
+
+	/** A null-tolerant `any()` for stubbing Kotlin non-null parameters (the repo's matcher idiom). */
+	private fun <T> anyValue(): T = any() as T
 }
