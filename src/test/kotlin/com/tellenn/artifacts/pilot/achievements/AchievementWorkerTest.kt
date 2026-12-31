@@ -7,7 +7,6 @@ import com.tellenn.artifacts.api.model.action.RecyclingActionData
 import com.tellenn.artifacts.api.model.action.RecyclingItems
 import com.tellenn.artifacts.api.model.item.Craft
 import com.tellenn.artifacts.api.model.item.Item
-import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.Cooldown
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
@@ -131,7 +130,7 @@ class AchievementWorkerTest {
 		).`when`(charactersApi).recycling(character.name, "plain_ring", 1)
 
 		doReturn(mapOf("plain_ring" to 1, "rare_ring" to 1)).`when`(bank).contents()
-		doReturn(character).`when`(movement).moveToNearest(character, MapContentType.BANK)
+		doReturn(character).`when`(movement).moveToNearestAvailableBank(character)
 		doReturn(character).`when`(bank).withdraw(character, listOf(SimpleItem("plain_ring", 1)))
 		doReturn(character).`when`(bank).depositAll(character)
 

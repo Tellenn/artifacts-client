@@ -53,6 +53,7 @@ class CraftProgressionService(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val bank: BankService,
+	private val errand: BankErrand,
 	private val craft: CraftService,
 	private val recycling: RecyclingService,
 	private val planner: CraftPlanner,
@@ -125,7 +126,7 @@ class CraftProgressionService(
 			"{}: the bank has {} free slot(s) — buying an expansion for {} gold.",
 			crafter.name, free, shape.nextExpansionCost,
 		)
-		val atBank = movement.moveToNearest(crafter, MapContentType.BANK)
+		val atBank = movement.moveToNearestAvailableBank(crafter)
 		return bank.buyExpansion(atBank, shape.nextExpansionCost)
 	}
 
@@ -192,14 +193,13 @@ class CraftProgressionService(
 	 * bank can pay it), recycle it at its skill's workshop, bank the materials.
 	 */
 	private suspend fun recycleAtWorkshop(character: Character, code: String, quantity: Int, recipe: Craft): Character {
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
 		val plan = recycling.plan(current, code, quantity, bankGold = bank.gold())
 		plan?.goldForEnhanced?.let { current = bank.withdrawGold(current, it) }
 		current = movement.moveToNearest(current, MapContentType.WORKSHOP, craft.workshopCode(recipe))
 		current = recycling.recycle(current, code, quantity, enhanced = plan?.enhanced ?: false)
-		current = movement.moveToNearest(current, MapContentType.BANK)
-		return bank.depositAll(current)
+		return errand.banked(current)
 	}
 
 	/** One catalog entry by code, or null when the catalog does not know it. */

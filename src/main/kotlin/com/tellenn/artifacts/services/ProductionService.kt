@@ -35,6 +35,7 @@ class ProductionService(
 	private val movement: MovementService,
 	private val gathering: GatheringService,
 	private val bank: BankService,
+	private val errand: BankErrand,
 	private val craft: CraftService,
 	private val recycling: RecyclingService,
 ) {
@@ -75,8 +76,7 @@ class ProductionService(
 			current = craft.craft(current, craftGoal.itemCode, quantity)
 		}
 
-		current = movement.moveToNearest(current, MapContentType.BANK)
-		return bank.depositAll(current)
+		return errand.banked(current)
 	}
 
 	/**
@@ -171,7 +171,7 @@ class ProductionService(
 		recycle: Boolean = false,
 	): Character {
 		val recipe = craft.recipe(itemCode)
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		val batch = fitQuantity(current, recipe, itemCode, quantity)
 		val shortfall = missingMaterials(current, recipe, batch)
 		if (shortfall.isNotEmpty()) current = bank.withdraw(current, shortfall)
@@ -182,8 +182,7 @@ class ProductionService(
 		if (recyclePlan != null) {
 			current = recycling.recycle(current, itemCode, batch, enhanced = recyclePlan.enhanced)
 		}
-		current = movement.moveToNearest(current, MapContentType.BANK)
-		return bank.depositAll(current)
+		return errand.banked(current)
 	}
 
 	/**

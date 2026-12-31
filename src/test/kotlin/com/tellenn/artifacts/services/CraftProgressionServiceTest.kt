@@ -409,6 +409,7 @@ class CraftProgressionServiceTest {
 			movement,
 			GatheringService(gameApi),
 			bankService,
+			BankErrand(movement, bankService),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -420,15 +421,17 @@ class CraftProgressionServiceTest {
 			costs,
 			movement,
 			bankService,
+			BankErrand(movement, bankService),
 			GatheringService(gameApi),
 			production,
-			MerchantService(gameApi, movement, bankService),
+			MerchantService(gameApi, movement, bankService, BankErrand(movement, bankService)),
 			pool,
 		)
 		val flow = CraftProgressionService(
 			gameApi,
 			movement,
 			bankService,
+			BankErrand(movement, bankService),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 			CraftPlanner(gameApi, costs),

@@ -119,7 +119,7 @@ class TaskManagementService(
 				if (bounded && InventoryFill.isNearFull(fought)) {
 					// A training stretch spans many passes: keep the bag from
 					// filling mid-task (the loot is banked, the task kept).
-					fought = movement.moveToNearest(fought, MapContentType.BANK)
+					fought = movement.moveToNearestAvailableBank(fought)
 					fought = bank.depositAll(fought)
 				}
 				return fought
@@ -201,7 +201,7 @@ class TaskManagementService(
 			log.warn("{} needs a tasks coin to cancel the task, but the bank has none.", character.name)
 			return null
 		}
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		current = bank.withdraw(current, listOf(SimpleItem(TASKS_COIN, 1)))
 		return moveToTasksMaster(current)
 	}
@@ -250,7 +250,7 @@ class TaskManagementService(
 			"{}'s bag is full ({} units) mid-task — banking before the next fight.",
 			character.name, InventoryFill.occupied(character),
 		)
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		current = bank.depositAll(current)
 		return movement.moveToNearest(current, contentCode = current.task)
 	}
@@ -265,7 +265,7 @@ class TaskManagementService(
 	 */
 	private suspend fun finishTask(character: Character): Character {
 		val rewarded = tasks.complete(moveToTasksMaster(character))
-		val banked = stock.bankAndRestockTeleports(movement.moveToNearest(rewarded, MapContentType.BANK))
+		val banked = stock.bankAndRestockTeleports(movement.moveToNearestAvailableBank(rewarded))
 		return exchange.exchangeAfterTask(banked)
 	}
 

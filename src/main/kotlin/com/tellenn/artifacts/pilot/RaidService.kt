@@ -399,7 +399,7 @@ class RaidService(
 	): Character {
 		val slots = potions.take(PotionResolver.UTILITY_SLOTS)
 		if (slots.isEmpty()) return character
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		current = bank.withdraw(current, slots.map { SimpleItem(it.code, it.quantity) })
 		current = equipment.equip(
 			current,

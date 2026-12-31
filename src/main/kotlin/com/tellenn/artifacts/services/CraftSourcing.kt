@@ -4,7 +4,6 @@ import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.character.craftLevel
 import com.tellenn.artifacts.api.model.character.gatheringLevel
 import com.tellenn.artifacts.api.model.item.Craft
-import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.CraftSkill
 import com.tellenn.artifacts.api.model.shared.GatheringSkill
 import com.tellenn.artifacts.api.model.shared.SimpleItem
@@ -53,6 +52,7 @@ class CraftSourcing(
 	private val costs: MaterialCostEstimator,
 	private val movement: MovementService,
 	private val bank: BankService,
+	private val errand: BankErrand,
 	private val gathering: GatheringService,
 	private val production: ProductionService,
 	private val merchant: MerchantService,
@@ -350,7 +350,6 @@ class CraftSourcing(
 				carried = InventoryFill.carried(current, code)
 			}
 		}
-		current = movement.moveToNearest(current, MapContentType.BANK)
-		return bank.depositAll(current)
+		return errand.banked(current)
 	}
 }

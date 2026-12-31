@@ -35,6 +35,7 @@ import com.tellenn.artifacts.pilot.RaidEncounter
 import com.tellenn.artifacts.pilot.RaidPhase
 import com.tellenn.artifacts.pilot.RaidService
 import com.tellenn.artifacts.realtime.ActiveEventState
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MerchantService
 import com.tellenn.artifacts.services.MovementService
@@ -125,7 +126,12 @@ class ReportServiceTest {
 		),
 	) = ReportService(
 		gameApi, pool, manager, BankService(gameApi, bankState), store, activeEvents, apiErrors, raids,
-		MerchantService(gameApi, MovementService(gameApi, emptyWorld()), BankService(gameApi, bankState)),
+		MerchantService(
+			gameApi,
+			MovementService(gameApi, emptyWorld()),
+			BankService(gameApi, bankState),
+			BankErrand(MovementService(gameApi, emptyWorld()), BankService(gameApi, bankState)),
+		),
 		catalog,
 		snapshots,
 		ObjectiveService(ObjectiveTracker(), pool),

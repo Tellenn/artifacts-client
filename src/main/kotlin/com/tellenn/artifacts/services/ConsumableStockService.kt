@@ -100,7 +100,7 @@ class ConsumableStockService(
 			.maxByOrNull { it.heal }
 			?: return character
 		val quantity = minOf(FOOD_TARGET, banked.getValue(best.item.code))
-		val atBank = movement.moveToNearest(character, MapContentType.BANK)
+		val atBank = movement.moveToNearestAvailableBank(character)
 		return bank.withdraw(atBank, listOf(SimpleItem(best.item.code, quantity)))
 	}
 

@@ -51,6 +51,7 @@ class RoamingCombatService(
 	private val bank: BankService,
 	private val taskGear: TaskGearService,
 	private val world: WorldGraphProvider,
+	private val errand: BankErrand,
 ) {
 
 	private val log = LoggerFactory.getLogger(RoamingCombatService::class.java)
@@ -192,8 +193,7 @@ class RoamingCombatService(
 			if (banked + carried(current, itemCode) >= quantity) break
 			current = movement.travelTo(current, target)
 		}
-		current = movement.moveToNearestAvailableBank(current)
-		current = bank.depositAll(current)
+		current = errand.banked(current)
 		onProgress(current)
 		return current
 	}

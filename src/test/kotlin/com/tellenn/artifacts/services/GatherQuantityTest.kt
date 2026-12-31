@@ -71,6 +71,7 @@ class GatherQuantityTest {
 		MovementService(gameApi, emptyWorld()),
 		GatheringService(gameApi),
 		BankService(gameApi, PassthroughBankState(gameApi)),
+		BankErrand(MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi))),
 		CraftService(gameApi),
 		RecyclingService(gameApi),
 	)

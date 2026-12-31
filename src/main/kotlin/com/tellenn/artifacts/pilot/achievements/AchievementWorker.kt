@@ -77,7 +77,7 @@ class AchievementWorker(
 	private suspend fun gather(character: Character, resourceCode: String): Character {
 		var current = character
 		if (gathering.isNearFull(current)) {
-			current = bank.depositAll(movement.moveToNearest(current, MapContentType.BANK))
+			current = bank.depositAll(movement.moveToNearestAvailableBank(current))
 		}
 		current = movement.moveToNearest(current, contentCode = resourceCode)
 		return gathering.gather(current)
@@ -88,7 +88,7 @@ class AchievementWorker(
 	 * craft first) one at the bank, use it there, then bank the leftovers.
 	 */
 	private suspend fun use(character: Character, code: String): Character {
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		val carried = current.inventory.filter { it.isOccupied && it.code == code }.sumOf { it.quantity }
 		if (carried == 0) {
 			if ((bank.contents()[code] ?: 0) == 0) {
@@ -158,7 +158,7 @@ class AchievementWorker(
 			return character
 		}
 		log.info("{} recycles the leftover \"{}\" (level {}).", character.name, candidate.code, candidate.level)
-		var current = movement.moveToNearest(character, MapContentType.BANK)
+		var current = movement.moveToNearestAvailableBank(character)
 		current = bank.withdraw(current, listOf(SimpleItem(candidate.code, 1)))
 		current = gameApi.actions.characters.recycling(current.name, candidate.code, 1).character
 		return bank.depositAll(current)
@@ -182,7 +182,7 @@ class AchievementWorker(
 				)
 				return current
 			}
-			current = movement.moveToNearest(current, MapContentType.BANK)
+			current = movement.moveToNearestAvailableBank(current)
 			current = bank.withdraw(current, listOf(SimpleItem(requirement.code, requirement.quantity)))
 			current = movement.moveToNearest(current, MapContentType.SEASONAL_ALTAR)
 			return gameApi.actions.give.completeOffering(current.name, accepted.offeringId).character

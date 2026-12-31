@@ -48,6 +48,7 @@ class MerchantService(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val bank: BankService,
+	private val errand: BankErrand,
 ) {
 
 	private val log = LoggerFactory.getLogger(MerchantService::class.java)
@@ -105,8 +106,7 @@ class MerchantService(
 			log.info("{}: no merchant tile for \"{}\" right now — cannot sell \"{}\".", current.name, npc, code)
 			return null
 		}
-		current = movement.moveToNearestAvailableBank(current)
-		current = bank.depositAll(current)
+		current = errand.banked(current)
 		current = bank.withdraw(current, listOf(SimpleItem(code, quantity)))
 		current = moveToMerchant(current, npc, tile) ?: return null
 		val sold = sell(current, code, quantity)
@@ -115,8 +115,7 @@ class MerchantService(
 			current.name, sold.transaction.quantity, sold.transaction.code, npc,
 			sold.transaction.totalPrice, sold.transaction.currency,
 		)
-		current = movement.moveToNearestAvailableBank(sold.character)
-		bank.depositAll(current)
+		current = errand.banked(sold.character)
 		return "${sold.transaction.quantity} ×\"${sold.transaction.code}\" sold to \"$npc\" " +
 			"for ${sold.transaction.totalPrice} ${sold.transaction.currency}"
 	}
@@ -186,7 +185,7 @@ class MerchantService(
 
 		val shortfall = offer.total(quantity) - current.carried(offer.currency)
 		if (shortfall > 0) {
-			current = movement.moveToNearest(current, MapContentType.BANK)
+			current = movement.moveToNearestAvailableBank(current)
 			current = if (offer.currency == GOLD) {
 				bank.withdrawGold(current, shortfall)
 			} else {
@@ -200,8 +199,7 @@ class MerchantService(
 			"{} bought {} ×\"{}\" from \"{}\" for {} {}.",
 			current.name, quantity, offer.code, offer.npc, offer.total(quantity), offer.currency,
 		)
-		current = movement.moveToNearest(current, MapContentType.BANK)
-		return bank.depositAll(current)
+		return errand.banked(current)
 	}
 
 	/** Everything the character can pay with right now: carried plus banked (items and gold). */

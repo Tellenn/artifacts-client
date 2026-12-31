@@ -246,6 +246,7 @@ class RoamingCombatServiceTest {
 			BankService(gameApi, PassthroughBankState(gameApi)),
 			TaskGearService(gameApi, movement, BankService(gameApi, PassthroughBankState(gameApi)), EquipmentService(gameApi)),
 			FakeWorldGraph(WorldGraph(tiles + bank, (tiles + bank).associate { it.mapId to 0 })),
+			BankErrand(movement, BankService(gameApi, PassthroughBankState(gameApi))),
 		)
 		return service to requests
 	}

@@ -10,6 +10,7 @@ import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.engine.WorkChunk
 import com.tellenn.artifacts.engine.WorkPool
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftService
 import com.tellenn.artifacts.services.InventoryFill
@@ -46,6 +47,7 @@ class PoolServe(
 	private val craft: CraftService,
 	private val costs: MaterialCostEstimator,
 	private val bank: BankService,
+	private val errand: BankErrand,
 	private val pool: WorkPool,
 	private val deferred: DeferredResources,
 ) {
@@ -143,8 +145,7 @@ class PoolServe(
 
 	/** Walk to the bank, deposit everything, report the delivery — the end of a serving pass. */
 	private suspend fun bankTrip(current: Character, delivery: ChunkDelivery): Character {
-		val atBank = movement.moveToNearest(current, MapContentType.BANK)
-		val emptied = bank.depositAll(atBank)
+		val emptied = errand.banked(current)
 		delivery.observe(emptied)
 		return emptied
 	}

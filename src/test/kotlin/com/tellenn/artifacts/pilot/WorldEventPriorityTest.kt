@@ -44,6 +44,7 @@ import com.tellenn.artifacts.api.InterruptReason
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.WorkPool
 import com.tellenn.artifacts.realtime.ActiveEventState
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
 import com.tellenn.artifacts.services.CraftPlanner
@@ -326,7 +327,7 @@ class WorldEventPriorityTest {
 			gameApi = api,
 			movement = movement,
 			production = ProductionService(
-				movement, GatheringService(api), bank, CraftService(api), RecyclingService(api),
+				movement, GatheringService(api), bank, BankErrand(movement, bank), CraftService(api), RecyclingService(api),
 			),
 			combat = CombatService(api),
 			gear = TaskGearService(api, movement, bank, EquipmentService(api)),
@@ -337,7 +338,7 @@ class WorldEventPriorityTest {
 				api,
 				movement,
 				bank,
-				MerchantService(api, movement, bank),
+				MerchantService(api, movement, bank, BankErrand(movement, bank)),
 				CraftPlanner(api, MaterialCostEstimator(api)),
 			),
 		)

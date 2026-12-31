@@ -87,7 +87,7 @@ class CrafterJob(
 
 	/** Start the pass empty-handed: the whole bag and gold at the bank. */
 	private suspend fun cleanInventory(crafter: Character): Character =
-		bank.depositAll(movement.moveToNearest(crafter, MapContentType.BANK))
+		bank.depositAll(movement.moveToNearestAvailableBank(crafter))
 
 	/** Fetch every pending delivery and store it in the bank (raid rewards land there). */
 	private suspend fun collectPending(crafter: Character): Character {

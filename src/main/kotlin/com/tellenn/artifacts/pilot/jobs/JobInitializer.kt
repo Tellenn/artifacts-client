@@ -3,7 +3,6 @@ package com.tellenn.artifacts.pilot.jobs
 import com.tellenn.artifacts.api.GameApi
 import com.tellenn.artifacts.api.model.action.UnequipRequest
 import com.tellenn.artifacts.api.model.character.Character
-import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.ItemSlot
 import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.crew.CharacterRoster
@@ -53,7 +52,7 @@ class JobInitializer(
 	/** The start-of-job routine for one character; returns its refreshed data. */
 	suspend fun initialize(character: String): Character {
 		var current = gameApi.docs.characters.get(character)
-		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = movement.moveToNearestAvailableBank(current)
 		// Bank first: a full inventory rejects the unequip (497), which used to
 		// fail the whole boot pass. The first deposit frees the stick's slot.
 		current = bank.depositAll(current)

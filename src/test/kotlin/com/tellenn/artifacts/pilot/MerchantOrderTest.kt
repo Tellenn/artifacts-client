@@ -30,6 +30,7 @@ import com.tellenn.artifacts.command.ManualOrder
 import com.tellenn.artifacts.command.ManualTaskState
 import com.tellenn.artifacts.engine.GroupUpBoard
 import com.tellenn.artifacts.engine.WorkPool
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankItemActionService
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CombatService
@@ -200,21 +201,21 @@ class MerchantOrderTest {
 			gameApi = gameApi,
 			fieldOrders = ManualFieldOrders(
 				gameApi, movement, bank,
-				ProductionService(movement, GatheringService(gameApi), bank, CraftService(gameApi), RecyclingService(gameApi)),
+				ProductionService(movement, GatheringService(gameApi), bank, BankErrand(movement, bank), CraftService(gameApi), RecyclingService(gameApi)),
 				MaterialCrafter { character, _, _ -> character },
 				taskGear,
-				RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world),
+				RoamingCombatService(gameApi, movement, CombatService(gameApi), bank, taskGear, world, BankErrand(movement, bank)),
 				GroupUpService(gameApi, movement, taskGear, pool, GroupUpBoard(), interrupts),
 				MaterialCostEstimator(gameApi),
 				pool,
 			),
 			marketOrders = ManualMarketOrders(
-				MerchantService(gameApi, movement, bank),
+				MerchantService(gameApi, movement, bank, BankErrand(movement, bank)),
 				movement,
 				bank,
-				BankItemActionService(gameApi, bank, movement),
+				BankItemActionService(gameApi, bank, movement, BankErrand(movement, bank)),
 			),
-			exchangeOrders = ManualExchangeOrders(gameApi, movement, bank),
+			exchangeOrders = ManualExchangeOrders(gameApi, movement, bank, BankErrand(movement, bank)),
 			costs = MaterialCostEstimator(gameApi),
 			pool = pool,
 			interrupts = interrupts,

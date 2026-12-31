@@ -5,7 +5,6 @@ import com.tellenn.artifacts.api.GameApiException
 import com.tellenn.artifacts.api.model.action.EquipRequest
 import com.tellenn.artifacts.api.model.character.Character
 import com.tellenn.artifacts.api.model.item.Item
-import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.ItemSlot
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.crew.GroupFightRole
@@ -315,7 +314,7 @@ class TaskGearService(
 		// after the withdrawal strands the trip (the pass would bank the
 		// withdrawn piece, withdraw it again, and fail forever).
 		var current = if (character.hp < character.maxHp) combat.recover(character) else character
-		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = movement.moveToNearestAvailableBank(current)
 		current = bank.withdraw(
 			current,
 			choice.values.groupingBy { it }.eachCount().map { (code, quantity) -> SimpleItem(code, quantity) },

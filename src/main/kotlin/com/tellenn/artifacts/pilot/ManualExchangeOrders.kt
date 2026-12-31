@@ -6,6 +6,7 @@ import com.tellenn.artifacts.api.model.map.MapContentType
 import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.command.GeAction
 import com.tellenn.artifacts.command.ManualCommand
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.MovementService
 import org.slf4j.LoggerFactory
@@ -25,6 +26,7 @@ class ManualExchangeOrders(
 	private val gameApi: GameApi,
 	private val movement: MovementService,
 	private val bank: BankService,
+	private val errand: BankErrand,
 ) {
 
 	private val log = LoggerFactory.getLogger(ManualExchangeOrders::class.java)
@@ -32,14 +34,12 @@ class ManualExchangeOrders(
 	/** One manual GE action, banked on both ends. Returns the transaction's summary. */
 	suspend fun grandExchange(character: Character, command: ManualCommand): String {
 		log.info("{} runs the manual GE task: {}", character.name, command)
-		var current = movement.moveToNearestAvailableBank(character)
-		current = bank.depositAll(current)
+		var current = errand.banked(character)
 		current = prepare(current, command)
 		current = movement.moveToNearest(current, MapContentType.GRAND_EXCHANGE)
 		val (after, detail) = execute(current, command)
-		current = movement.moveToNearestAvailableBank(after)
-		bank.depositAll(current)
-		log.info("{}: manual GE task done: {}", current.name, detail)
+		errand.banked(after)
+		log.info("{}: manual GE task done: {}", after.name, detail)
 		return detail
 	}
 

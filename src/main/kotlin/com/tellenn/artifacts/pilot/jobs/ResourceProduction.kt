@@ -207,7 +207,7 @@ class ResourceProduction(
 			}
 			current = production.gather(current, tile, material.code, material.quantity)
 		}
-		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = movement.moveToNearestAvailableBank(current)
 		current = bank.depositAll(current)
 		return production.craftFromBank(current, product, crafts)
 	}

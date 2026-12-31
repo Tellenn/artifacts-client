@@ -570,7 +570,7 @@ class TaskManagementServiceTest {
 		val cancelled = atMaster.copy(task = "")
 
 		doReturn(mapOf("tasks_coin" to 1)).`when`(bankService).contents()
-		doReturn(atBank).`when`(movement).moveToNearest(empty, MapContentType.BANK, null)
+		doReturn(atBank).`when`(movement).moveToNearestAvailableBank(empty)
 		doReturn(withCoin).`when`(bankService).withdraw(atBank, listOf(SimpleItem("tasks_coin", 1)))
 		doReturn(atMaster).`when`(movement).moveToNearest(withCoin, MapContentType.TASKS_MASTER, "monsters")
 		doThrow(GameApiException(478, GameError(478, "Missing required item(s)."))).`when`(tasks).cancel(empty)
@@ -635,7 +635,7 @@ class TaskManagementServiceTest {
 		doReturn(atMonster).`when`(movement).moveToNearest(atStart, "chicken")
 		// The scripted fighter is always healthy: recovery is the identity.
 		doAnswer { it.getArgument<Character>(0) }.`when`(combat).restIfWounded(anyValue())
-		doReturn(atBank).`when`(movement).moveToNearest(atMonster, MapContentType.BANK, null)
+		doReturn(atBank).`when`(movement).moveToNearestAvailableBank(atMonster)
 		doReturn(emptiedAtBank).`when`(bankService).depositAll(atBank)
 		doReturn(backAtMonster).`when`(movement).moveToNearest(emptiedAtBank, "chicken")
 		// The live symptom: the game refuses a fight on a full bag.

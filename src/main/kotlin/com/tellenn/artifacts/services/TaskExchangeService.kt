@@ -79,7 +79,7 @@ class TaskExchangeService(
 			current.name, TaskService.EXCHANGE_COST, exchanged.rewards.describe(),
 		)
 		current = spendRewards(current, exchanged.rewards.items)
-		current = movement.moveToNearest(current, MapContentType.BANK)
+		current = movement.moveToNearestAvailableBank(current)
 		return bank.depositAll(current)
 	}
 

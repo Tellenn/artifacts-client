@@ -29,6 +29,7 @@ import com.tellenn.artifacts.api.model.shared.SkillDetails
 import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.engine.ChunkState
 import com.tellenn.artifacts.engine.WorkPool
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.CraftPlanner
 import com.tellenn.artifacts.services.CraftService
@@ -408,6 +409,7 @@ class ResourceProductionTest {
 			movement,
 			GatheringService(gameApi),
 			bankService,
+			BankErrand(movement, bankService),
 			CraftService(gameApi),
 			RecyclingService(gameApi),
 		)
@@ -425,7 +427,7 @@ class ResourceProductionTest {
 			CraftingBenchmark { craftingLevel },
 			HuntFallback { character -> hunts += character.name; character },
 			CraftPlanner(gameApi, costs),
-			PoolServe(movement, production, craftService, costs, bankService, pool, deferred),
+			PoolServe(movement, production, craftService, costs, bankService, BankErrand(movement, bankService), pool, deferred),
 			deferred,
 		)
 		return Scripted(resourceProduction, pool, requests, bankStock, crafts, visited)

@@ -25,6 +25,7 @@ class BankItemActionService(
 	private val gameApi: GameApi,
 	private val bank: BankService,
 	private val movement: MovementService,
+	private val bankErrand: BankErrand,
 ) {
 
 	/** Which character action ends the errand. */
@@ -48,8 +49,7 @@ class BankItemActionService(
 		errand(character, code, quantity, Action.USE)
 
 	private suspend fun errand(character: Character, code: String, quantity: Int, action: Action): BankItemErrand {
-		var current = movement.moveToNearestAvailableBank(character)
-		current = bank.depositAll(current)
+		var current = bankErrand.banked(character)
 
 		val room = InventoryFill.freeSlots(current)
 		check(room >= quantity) { "only $room of $quantity unit(s) fit in \"${current.name}\"'s bag" }

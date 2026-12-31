@@ -24,6 +24,7 @@ import com.tellenn.artifacts.crew.CharacterRole
 import com.tellenn.artifacts.engine.PassObjective
 import com.tellenn.artifacts.services.AlchemistLevelPlanner
 import com.tellenn.artifacts.services.AlchemistLevelPlanner.Activity
+import com.tellenn.artifacts.services.BankErrand
 import com.tellenn.artifacts.services.BankService
 import com.tellenn.artifacts.services.ConsumableCatalog
 import com.tellenn.artifacts.services.ConsumableStockService
@@ -295,6 +296,7 @@ class StarterJobsTest {
 		MovementService(gameApi, emptyWorld()),
 		GatheringService(gameApi),
 		BankService(gameApi, PassthroughBankState(gameApi)),
+		BankErrand(MovementService(gameApi, emptyWorld()), BankService(gameApi, PassthroughBankState(gameApi))),
 		CraftService(gameApi),
 		RecyclingService(gameApi),
 	)
@@ -318,7 +320,7 @@ class StarterJobsTest {
 			CraftingBenchmark { 1 },
 			hunt,
 			CraftPlanner(gameApi, costs),
-			PoolServe(movement, production, craft, costs, bank, WorkPool(), deferred),
+			PoolServe(movement, production, craft, costs, bank, BankErrand(movement, bank), WorkPool(), deferred),
 			deferred,
 		)
 	}

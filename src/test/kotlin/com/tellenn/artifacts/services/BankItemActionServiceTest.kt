@@ -217,7 +217,7 @@ class BankItemActionServiceTest {
 		val gameApi = GameApi(GameApiConfig(), http)
 		val movement = MovementService(gameApi, emptyWorld())
 		val bank = BankService(gameApi, PassthroughBankState(gameApi))
-		return Script(BankItemActionService(gameApi, bank, movement), requests, bankStock)
+		return Script(BankItemActionService(gameApi, bank, movement, BankErrand(movement, bank)), requests, bankStock)
 	}
 
 	@Test
