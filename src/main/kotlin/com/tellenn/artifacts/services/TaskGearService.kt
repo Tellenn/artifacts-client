@@ -14,6 +14,7 @@ import com.tellenn.artifacts.simulation.BattleSimulator
 import com.tellenn.artifacts.simulation.GearEffects
 import com.tellenn.artifacts.simulation.GearLoadout
 import com.tellenn.artifacts.simulation.SimulationReport
+import com.tellenn.artifacts.simulation.SimGate
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
@@ -47,9 +48,9 @@ val ItemSlot.wireName: String
  *   (`1 + wisdom × 0.001`), so the whole crew grinds faster in wisdom kit.
  * - [equipFightGear] (the fighter): wisdom vs. combat, decided by the
  *   **battle simulator** against the task's monster: the wisdom set wins
- *   only when it still fights at ≥[WIN_RATE_FLOOR] **and its mean turns to
- *   win does not increase** — killing faster beats winning marginally more
- *   often; otherwise the combat-score set.
+ *   only when it still fights at ≥[SimGate.MIN_WIN_RATE] **and its mean
+ *   turns to win does not increase** — killing faster beats winning
+ *   marginally more often; otherwise the combat-score set.
  * - [equipGroupFightGear] (boss rendezvous and raids): the group-fight
  *   doctrine ([GroupFightRole]) — the **tank** wears resistances, HP and
  *   threat against that monster plus a protection rune, the **strikers**
@@ -153,8 +154,8 @@ class TaskGearService(
 
 	/**
 	 * Dress the fighter against [monsterCode]: the wisdom set when the
-	 * simulator says it still wins fast enough — ≥[WIN_RATE_FLOOR] and mean
-	 * turns to win no worse than the combat set — else the combat set. The
+	 * simulator says it still wins fast enough — ≥[SimGate.MIN_WIN_RATE] and
+	 * mean turns to win no worse than the combat set — else the combat set. The
 	 * combat set is ranked **against that monster** ([GearScoring.combatAgainst]):
 	 * a weapon of the element it resists loses to one it is weak to, even
 	 * when its raw stats look better.
@@ -179,7 +180,7 @@ class TaskGearService(
 					),
 					monster = data.monster,
 					potions = data.potions,
-					iterations = SIM_BATTLES,
+					iterations = SimGate.BATTLES,
 				)
 				val combat = BattleEngine.runSimulation(
 					character = GearEffects.withGear(
@@ -189,7 +190,7 @@ class TaskGearService(
 					),
 					monster = data.monster,
 					potions = data.potions,
-					iterations = SIM_BATTLES,
+					iterations = SimGate.BATTLES,
 				)
 				log.info(
 					"Fight gear for {}: wisdom {}% / {} turns-to-win vs combat {}% / {} — {}.",
@@ -213,7 +214,7 @@ class TaskGearService(
 
 	/** The fighter's rule: wisdom only when the win rate holds AND the kills are not slower. */
 	private fun wisdomAcceptable(wisdom: SimulationReport, combat: SimulationReport): Boolean =
-		wisdom.winRate >= WIN_RATE_FLOOR && wisdom.turnsToWinMean <= combat.turnsToWinMean
+		SimGate.passes(wisdom.winRate) && wisdom.turnsToWinMean <= combat.turnsToWinMean
 
 	/**
 	 * The bank's best item per slot of [slots] by [score], strictly better
@@ -344,14 +345,6 @@ class TaskGearService(
 			.associateWith { equipment.item(it) }
 
 	private fun sameCodes(a: Map<ItemSlot, String>, b: Map<ItemSlot, String>): Boolean = a == b
-
-	companion object {
-		/** Wisdom gear must still fight at the task gate's floor — below it the task gets redrawn anyway. */
-		private const val WIN_RATE_FLOOR = 90.0
-
-		/** Battles per gear decision — cheap, local, and only needs to rank two candidate sets. */
-		private const val SIM_BATTLES = 30
-	}
 }
 
 /** The game's "not enough HP to unequip" status: taking off HP-granting gear would drop the character to ≤ 0 HP. */

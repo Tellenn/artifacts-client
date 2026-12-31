@@ -106,7 +106,9 @@ Starter jobs (upstream codes pinned from the game encyclopedia):
 - **Cloud/FIGHTER** — the task cycle (`services/TaskManagementService`): no
   task → walk to the monsters tasks master and accept one; before any fight
   fires, the local battle simulator (#7) gates the task's monster —
-  **≥90% wins over 30 battles** or the fight is not attempted. Non-monsters
+  **100% wins over 30 battles** (`simulation/SimGate`, the crew's one
+  engagement gate: only certain wins are fought) or the fight is not
+  attempted. Non-monsters
   tasks and unwinnable draws are canceled (1 tasks coin) and redrawn, at
   most 3 draws per pass (the last is kept if none is fightable); then fight
   until the task is done, **resting first whenever HP falls below 55%** of
@@ -318,8 +320,9 @@ needs are still pending it trains one kill at a time instead, and
 monster (`boss`/`raid_boss` upstream) is the only group target: up to 3 of
 our characters on the same map, `participants` in the fight body. Trigger:
 the crafter's progression finds a gear need it cannot craft but a boss
-drops; the 3-member simulation (see #7) must pass the same ≥90% gate before
-anyone moves. A manual command comes later.
+drops; the 3-member simulation (see #7) must pass the same certain-wins
+gate (`SimGate`: 100% over 30 battles) before anyone moves. A manual command
+comes later.
 
 - **The call** ([GroupUpCall](objects.md)) is on the bus: boss code, target
   tile, leader, participants (v1: always the fighter + the crafter + the
@@ -345,8 +348,8 @@ anyone moves. A manual command comes later.
 crafter asks for a group-up instead of waiting. `CraftPassOutcome.bossOnlyNeeds`
 carries those needs; `GroupUpService.requestBossFor` looks up the bosses that
 drop the item (`GET /monsters?drop=`), orders them by travel distance from the
-crafter, runs the 3-member team simulation on each (≥90% over 30 battles,
-#7) and posts the call for the nearest winnable one, flagging all three
+crafter, runs the 3-member team simulation on each (100% over 30 battles,
+#7 — `SimGate`) and posts the call for the nearest winnable one, flagging all three
 participants. No boss passes → the task fallback runs as before. One call at
 a time; a manual command comes later.
 
@@ -440,7 +443,8 @@ so events are rare and always outrank the crew's own work. Matching:
   alchemy → Aerith) goes and gathers at the event tile, provided their level
   covers the resource;
 - **fighting event** (content type `monster`) → the fighter, only when the
-  battle simulator clears the task gate's ≥90% wins over 30 battles (resting
+  battle simulator clears the task gate's 100% wins over 30 battles
+  (`SimGate`; resting
   first below 55% HP, combat gear equipped for the monster);
 - **merchant event** (content type `npc`) → the crafter, selling the bank
   items the temporary merchant buys that no craft uses (#11); the event is
@@ -568,8 +572,9 @@ start, restore and antipoison at the start of the turn) plus splash restore,
 pinned from the catalog and the official logs: at the start of the turn it
 heals the most-wounded *other* character when that one is below 50% HP, never
 the drinker. `PotionResolver` answers the bank question: if the fight
-already clears the gate it needs nothing, otherwise it greedily adds bank
-potions until the win rate clears 90% or nothing helps.
+already clears the bar its caller demands it needs nothing, otherwise it
+greedily adds bank potions until the rate clears that bar or nothing helps
+(the raid asks for certain survival).
 
 **Group fight (simulated; the runtime group-up is #4's):** N of our
 characters vs one boss. Pinned upstream: the monster targets the
@@ -703,8 +708,9 @@ Landed since: **equip-for-task** (`TaskGearService` + low-level
 the shared bank — the non-fighters wear the best **wisdom** gear (crafting
 AND gathering XP scale with wisdom), and the fighter's wisdom-vs-combat
 choice is arbitrated by the battle simulator against the task monster:
-**wisdom only when it still wins ≥90% and the mean turns to win does not
-increase** (the report's new `turnsToWinMean`) — killing faster beats
+**wisdom only when it still wins 100% of the sample and the mean turns to
+win does not increase** (the report's new `turnsToWinMean`) — killing
+faster beats
 winning marginally more often. The fighter's combat set is ranked **against
 that monster's resistances** (`GearScoring.combatAgainst`), so a resisted
 element never wins on raw stats. One bank trip per upgrade: withdraw, one
@@ -756,7 +762,8 @@ Landed since: **fight-at-nearest** (`RoamingCombatService`) — grind a material
 by fighting the nearest monster that drops it. The drop query resolves the
 monsters (`GET /monsters?drop=`), the pre-rendered world graph gives their
 tiles (same layer first, then Manhattan distance; bosses are never roam
-targets) and the local battle simulator's ≥90% over 30 battles gates each
+targets) and the local battle simulator's certain-wins gate (`SimGate`:
+100% over 30 battles) gates each
 candidate before any travel. The run then travels there, rests under 55% HP,
 fights until the requested quantity is carried, banks a full bag and walks
 back, and ends emptied at the bank. It is wired as work, not as a lone mode:
@@ -1052,9 +1059,9 @@ Execution decisions:
 - **A boss fight is a group-up.** Both `fight` on a `boss` and the explicit
   `group-up` order post a `GroupUpCall` for the fighter + crafter + woodworker
   through `GroupUpService.requestBoss`, gated by the same 3-member simulation
-  (≥90% over 30 battles). Raid bosses are refused: raids belong to #9.
+  (100% over 30 battles, `SimGate`). Raid bosses are refused: raids belong to #9.
 - **Combat is simulation-gated.** A solo fight or grind only fires when the
-  local engine predicts ≥90% wins over 30 battles; an unwinnable order fails
+  local engine predicts 100% wins over 30 battles (`SimGate`); an unwinnable order fails
   with the reason instead of dying. The grind's quota counts the named drop
   (the monster must drop it), banking full bags on the way.
 - **Gather dresses for XP.** The order equips the bank's best wisdom gear

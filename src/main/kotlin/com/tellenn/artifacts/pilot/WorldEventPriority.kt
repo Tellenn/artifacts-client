@@ -29,6 +29,7 @@ import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.ProductionService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.simulation.BattleEngine
+import com.tellenn.artifacts.simulation.SimGate
 import kotlinx.coroutines.CancellationException
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -52,8 +53,8 @@ import java.util.concurrent.ConcurrentHashMap
  *   woodworker, alchemy → alchemist), provided their level covers the
  *   resource.
  * - **Fighting event** ([MapContentType.MONSTER]) — the fighter, only when
- *   the battle simulator clears the same ≥[MIN_WIN_RATE]% gate the task
- *   cycle uses.
+ *   the battle simulator clears the same ≥[SimGate.MIN_WIN_RATE]% gate the
+ *   task cycle uses.
  * - **Merchant event** ([MapContentType.NPC]) — the crafter goes to the
  *   temporary merchant and sells the bank items it buys that no craft uses
  *   ([MerchantTradingService]).
@@ -178,13 +179,13 @@ class WorldEventPriority(
 					val monster = gameApi.docs.monsters.get(content.code)
 					if (monster.level <= bestLevel) continue
 					val report = BattleEngine.runSimulation(
-						gameApi.docs.characters.get(name), monster, iterations = SIM_BATTLES,
+						gameApi.docs.characters.get(name), monster, iterations = SimGate.BATTLES,
 					)
 					log.info(
 						"Event gate: {} vs \"{}\": {}% wins over {} battles (needs >= {}%).",
-						name, monster.code, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
+						name, monster.code, report.winRate, SimGate.BATTLES, SimGate.MIN_WIN_RATE,
 					)
-					if (report.winRate < MIN_WIN_RATE) continue
+					if (!SimGate.passes(report.winRate)) continue
 					best = EventTask.Fight(event, monster)
 					bestLevel = monster.level
 				}
@@ -297,12 +298,6 @@ class WorldEventPriority(
 		"${event.code}:${event.map.mapId}:${event.map.x}:${event.map.y}"
 
 	companion object {
-		/** Battles the fight-event gate runs; the local engine is cheap and needs no API calls. */
-		private const val SIM_BATTLES = 30
-
-		/** Minimum simulated win rate (percent) before a fighting event is attempted. */
-		private const val MIN_WIN_RATE = 90.0
-
 		/** How long a failed event is skipped before retrying. */
 		private val RETRY: Duration = Duration.ofMinutes(10)
 

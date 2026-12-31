@@ -426,7 +426,11 @@ yet.
      loadout could win in the front-end and lose in the runtime.
 - **Fix:** the failed-item backoff is now time-based (30 minutes, clock
   injectable for tests) instead of permanent; the roam gate resolves the
-  equipped utility potions and runs 200 battles instead of 30.
+  equipped utility potions and runs 200 battles instead of 30. *(The
+  200-battle half of this fix was retired on 2026-12-31, when the gate
+  doctrine became certain-wins-only — `simulation/SimGate`, 100% over 30
+  everywhere: at a 100% threshold the sampling noise below is one-sided and
+  can only refuse, which is the doctrine's own answer.)*
 - **Regression tests:** `FighterJobTest` "a failed chunk backs off, then is
   retried after the backoff"; `RoamingCombatServiceTest` "the roam gate fights
   with the equipped potions, like the simulation endpoint".

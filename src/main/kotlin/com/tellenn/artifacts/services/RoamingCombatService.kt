@@ -8,6 +8,7 @@ import com.tellenn.artifacts.api.model.monster.Monster
 import com.tellenn.artifacts.api.model.monster.MonsterType
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.EquippedPotion
+import com.tellenn.artifacts.simulation.SimGate
 import com.tellenn.artifacts.simulation.utilityStacks
 import com.tellenn.artifacts.world.WorldGraphProvider
 import org.slf4j.LoggerFactory
@@ -23,7 +24,7 @@ import kotlin.math.abs
  *  2. walk the pre-rendered world graph from the character outward
  *     (same layer first, then Manhattan distance) and keep the nearest
  *     monster tile whose monster the local battle simulator clears at
- *     [MIN_WIN_RATE] over [SIM_BATTLES] battles (bosses are never roam
+ *     [SimGate.MIN_WIN_RATE] over [SimGate.BATTLES] battles (bosses are never roam
  *     targets — they are group content, #4/#9);
  *  3. travel to the tile ([MovementService.travelTo] — exact routing),
  *     recover (food, then rest) below [REST_HP_RATIO] of max HP,
@@ -77,7 +78,7 @@ class RoamingCombatService(
 		val target = nearestWinnable(dressed, monsters, potions)
 		checkNotNull(target) {
 			"No winnable monster dropping \"$itemCode\" near \"${dressed.name}\" " +
-				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
+				"(needs >= ${SimGate.MIN_WIN_RATE}% wins over ${SimGate.BATTLES} simulated battles)."
 		}
 		val monsterCode = checkNotNull(target.interactions.content).code
 		log.info(
@@ -113,7 +114,7 @@ class RoamingCombatService(
 		}
 		check(winnable(dressed, monster, equippedPotions(dressed))) {
 			"\"${dressed.name}\" cannot beat \"$monsterCode\" safely " +
-				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
+				"(needs >= ${SimGate.MIN_WIN_RATE}% wins over ${SimGate.BATTLES} simulated battles)."
 		}
 		log.info(
 			"{} grinds {} ×\"{}\": fighting \"{}\" at map {} ({},{}).",
@@ -138,7 +139,7 @@ class RoamingCombatService(
 		}
 		check(winnable(current, monster, equippedPotions(current))) {
 			"\"${current.name}\" cannot beat \"$monsterCode\" safely " +
-				"(needs >= $MIN_WIN_RATE% wins over $SIM_BATTLES simulated battles)."
+				"(needs >= ${SimGate.MIN_WIN_RATE}% wins over ${SimGate.BATTLES} simulated battles)."
 		}
 		current = movement.travelTo(current, target)
 		current = restIfWounded(current)
@@ -241,7 +242,7 @@ class RoamingCombatService(
 			EquippedPotion.fromItem(gameApi.docs.items.get(code), quantity)
 		}
 
-	/** The simulator's verdict on one monster: the [MIN_WIN_RATE] gate with the fight's real inputs. */
+	/** The simulator's verdict on one monster: the [SimGate.MIN_WIN_RATE] gate with the fight's real inputs. */
 	private suspend fun winnable(
 		character: Character,
 		monster: Monster,
@@ -251,13 +252,13 @@ class RoamingCombatService(
 			character = character,
 			monster = monster,
 			potions = potions,
-			iterations = SIM_BATTLES,
+			iterations = SimGate.BATTLES,
 		)
 		log.info(
 			"Grind gate: {} vs \"{}\" (level {}) — {}% wins over {} battles (needs >= {}%).",
-			character.name, monster.code, monster.level, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
+			character.name, monster.code, monster.level, report.winRate, SimGate.BATTLES, SimGate.MIN_WIN_RATE,
 		)
-		return report.winRate >= MIN_WIN_RATE
+		return SimGate.passes(report.winRate)
 	}
 
 	/** Every monster dropping [itemCode], following /monsters pagination. */
@@ -284,16 +285,6 @@ class RoamingCombatService(
 	private fun carried(character: Character, itemCode: String): Int = InventoryFill.carried(character, itemCode)
 
 	companion object {
-		/**
-		 * Battles the gate runs: the local engine is cheap, and a 30-battle
-		 * sample flipped a ~90% fighter below the threshold often enough to
-		 * blacklist a killable monster, so the sample is big enough to be stable.
-		 */
-		private const val SIM_BATTLES = 200
-
-		/** Minimum simulated win rate (percent) to fight a monster. */
-		private const val MIN_WIN_RATE = 90.0
-
 		/** Below this fraction of max HP, the fighter rests before fighting again. */
 		private const val REST_HP_RATIO = 0.55
 

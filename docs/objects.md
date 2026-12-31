@@ -430,7 +430,8 @@ sketched, not final) · `pinned` (matches upstream, ready for code).
   is pinned from the catalog and the official logs: at the start of the turn it
   heals the most-wounded *other* character when that one is below 50% HP, never
   the drinker. `PotionResolver` reuses this to answer whether bank potions
-  turn a losing group fight into one that clears the 90%-over-30-battles gate.
+  turn a losing group fight into one that clears the engagement gate
+  (`SimGate`: 100% over 30 battles).
 - **Status:** pinned — `EquippedPotion.fromItem` decoding, unit-tested against
   catalog payloads; team consumption and the resolver are unit-tested.
 

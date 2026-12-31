@@ -8,6 +8,7 @@ import com.tellenn.artifacts.api.model.shared.SimpleItem
 import com.tellenn.artifacts.api.model.task.TaskType
 import com.tellenn.artifacts.simulation.BattleEngine
 import com.tellenn.artifacts.simulation.BattleSimulator
+import com.tellenn.artifacts.simulation.SimGate
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 
@@ -28,8 +29,9 @@ val TaskType.wireName: String
  *     and accepts one;
  *  2. **sim gate** — before any fight fires, the task's monster is simulated
  *     locally ([BattleSimulator] data + [BattleEngine] batch): a monster the
- *     character cannot beat (win rate below [MIN_WIN_RATE] over
- *     [SIM_BATTLES] battles) is never fought — nor is a non-monsters task,
+ *     character cannot beat ([SimGate.MIN_WIN_RATE]% over [SimGate.BATTLES]
+ *     battles — the crew's one engagement gate) is never fought — nor is a
+ *     non-monsters task,
  *     which is not the fighter's business. Bad draws are canceled (1 tasks
  *     coin) and re-drawn, at most [MAX_DRAWS] per pass; if none is fightable
  *     the pass ends, keeping the last task for the next pass;
@@ -142,9 +144,9 @@ class TaskManagementService(
 
 	/**
 	 * A fightable task: a monsters task whose monster the character beats in
-	 * simulation. The gate runs the local engine over [SIM_BATTLES] battles
-	 * and demands a [MIN_WIN_RATE] win rate — the simulator's whole point is
-	 * that an unwin fight is never attempted.
+	 * simulation. The gate runs the local engine over [SimGate.BATTLES]
+	 * battles and demands a [SimGate.MIN_WIN_RATE] win rate — the
+	 * simulator's whole point is that an unwin fight is never attempted.
 	 */
 	private suspend fun isFightable(character: Character): Boolean {
 		if (!character.isMonstersTask) return false
@@ -153,13 +155,13 @@ class TaskManagementService(
 			character = data.character,
 			monster = data.monster,
 			potions = data.potions,
-			iterations = SIM_BATTLES,
+			iterations = SimGate.BATTLES,
 		)
 		log.info(
 			"Sim gate: {} vs \"{}\" — {}% wins over {} battles (needs >= {}%).",
-			character.name, character.task, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
+			character.name, character.task, report.winRate, SimGate.BATTLES, SimGate.MIN_WIN_RATE,
 		)
-		return report.winRate >= MIN_WIN_RATE
+		return SimGate.passes(report.winRate)
 	}
 
 	/**
@@ -291,12 +293,6 @@ class TaskManagementService(
 	companion object {
 		/** Task draws per pass, including a task the character already had. */
 		private const val MAX_DRAWS = 3
-
-		/** Battles the sim gate runs; the local engine is cheap and needs no API calls. */
-		private const val SIM_BATTLES = 30
-
-		/** Minimum simulated win rate (percent) to accept a fight. */
-		private const val MIN_WIN_RATE = 90.0
 
 		/** Below this fraction of max HP, the fighter rests before fighting again. */
 		private const val REST_HP_RATIO = 0.55

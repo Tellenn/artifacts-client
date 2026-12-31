@@ -22,6 +22,7 @@ import com.tellenn.artifacts.observability.ArtifactsClientMetrics
 import com.tellenn.artifacts.services.MovementService
 import com.tellenn.artifacts.services.TaskGearService
 import com.tellenn.artifacts.simulation.BattleEngine
+import com.tellenn.artifacts.simulation.SimGate
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import kotlin.math.abs
@@ -144,9 +145,9 @@ class GroupUpService(
 	 * queued chunk whose item only boss-type monsters drop (the combat lane
 	 * [com.tellenn.artifacts.pilot.jobs.CombatChunkWork], which cannot grind
 	 * it solo). Among the bosses that drop it, nearest first, the first whose
-	 * team fight passes the gate (≥[MIN_WIN_RATE]% over [SIM_BATTLES] battles)
-	 * gets a group-up call, and every participant is flagged for the
-	 * interrupt. Returns true when a call was posted.
+	 * team fight passes the gate (≥[SimGate.MIN_WIN_RATE]% over
+	 * [SimGate.BATTLES] battles) gets a group-up call, and every participant
+	 * is flagged for the interrupt. Returns true when a call was posted.
 	 */
 	suspend fun requestBossFor(itemCode: String, requester: Character): Boolean {
 		if (groupUps.groupUpCall() != null) return false
@@ -183,12 +184,12 @@ class GroupUpService(
 	private suspend fun postCall(boss: Monster, tile: GameMap, requester: Character): Boolean {
 		val team = participants()
 		val leader = CharacterRoster.byRole(CharacterRole.FIGHTER) ?: return false
-		val report = BattleEngine.runTeamSimulation(team, boss, iterations = SIM_BATTLES)
+		val report = BattleEngine.runTeamSimulation(team, boss, iterations = SimGate.BATTLES)
 		log.info(
 			"Boss gate: {} vs \"{}\": {}% wins over {} battles (needs >= {}%).",
-			team.map { it.name }, boss.code, report.winRate, SIM_BATTLES, MIN_WIN_RATE,
+			team.map { it.name }, boss.code, report.winRate, SimGate.BATTLES, SimGate.MIN_WIN_RATE,
 		)
-		if (report.winRate < MIN_WIN_RATE) return false
+		if (!SimGate.passes(report.winRate)) return false
 		groupUps.requestGroupUp(
 			bossCode = boss.code,
 			target = GroupUpTarget(tile.mapId, tile.x, tile.y),
@@ -218,12 +219,4 @@ class GroupUpService(
 	private fun distance(character: Character, tile: GameMap): Int =
 		(if (character.mapId == tile.mapId) 0 else 1000) +
 			abs(character.x - tile.x) + abs(character.y - tile.y)
-
-	companion object {
-		/** Battles the boss gate runs; the local engine is cheap and needs no API calls. */
-		private const val SIM_BATTLES = 30
-
-		/** Minimum simulated team win rate (percent) before a boss is attempted. */
-		private const val MIN_WIN_RATE = 90.0
-	}
 }
